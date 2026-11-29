@@ -313,6 +313,14 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           metaFor(target),
           control.robinRouteSummary(target.spec?.model ?? ''),
         );
+        const syncDefaultMultimodal = (target: LLMProviderEntry): LLMProviderEntry => {
+          if (target.multimodal !== undefined) return target;
+          const image = settingsFor(target).inputs.find(item => item.kind === 'image');
+          if (!image?.available || !image.enabled) return target;
+          const next: LLMProviderEntry = { ...target, multimodal: true };
+          host.save(name, next);
+          return next;
+        };
 
         if (method === 'input-capabilities') {
           const mimes = raw.mimes === undefined ? [] : raw.mimes;
@@ -323,10 +331,12 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           return inputCapabilities(entry, metaFor(entry), mimes as string[]);
         }
         if (method === 'pricing-state') {
+          entry = syncDefaultMultimodal(entry);
           return settingsFor(entry);
         }
         if (method === 'refresh-catalog') {
           await control.refreshCatalog();
+          entry = syncDefaultMultimodal(entry);
           return settingsFor(entry);
         }
         if (method === 'pricing-mirror') {
@@ -349,9 +359,6 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           host.save(name, next);
           return settingsFor(next);
         }
-        if (raw.model !== model) {
-          throw new Error(en ? 'Model changed; refresh pricing before applying' : '模型已变更，请刷新后再应用计价');
-        }
         if (method === 'input-save') {
           const kind = String(raw.kind ?? '');
           const enabled = raw.enabled;
@@ -367,14 +374,22 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           if (kind !== 'image') {
             options[kind === 'audio' ? 'inputAudio' : kind === 'video' ? 'inputVideo' : 'inputFiles'] = enabled;
           }
+          const defaultImage = entry.multimodal === undefined
+            && currentState.inputs.find(item => item.kind === 'image')?.available
+            && currentState.inputs.find(item => item.kind === 'image')?.enabled
+            ? true
+            : undefined;
           const next: LLMProviderEntry = {
             ...entry,
             options,
-            ...(kind === 'image' ? { multimodal: enabled } : {}),
+            ...(kind === 'image' ? { multimodal: enabled } : defaultImage ? { multimodal: true } : {}),
           };
           configuration(next);
           host.save(name, next);
           return settingsFor(next);
+        }
+        if (raw.model !== model) {
+          throw new Error(en ? 'Model changed; refresh pricing before applying' : '模型已变更，请刷新后再应用计价');
         }
         if (method === 'pricing-reset') {
           const next: LLMProviderEntry = {
@@ -424,9 +439,13 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             ? undefined
             : typeof entry.options?.credentialPrefix === 'string' ? entry.options.credentialPrefix : undefined;
           const proxyUrl = typeof entry.options?.proxyUrl === 'string' ? entry.options.proxyUrl : undefined;
+          const multimodal = entry.multimodal ?? (
+            presetId !== 'rpc' || Boolean(entry.options?.uploadEndpoint) ? true : undefined
+          );
           const next: LLMProviderEntry = {
             ...entry,
             baseUrl: preset.baseUrl,
+            ...(multimodal !== undefined ? { multimodal } : {}),
             spec: {
               thinking: entry.spec?.thinking ?? true,
               ...entry.spec,
@@ -496,7 +515,17 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             delete nextOptions.credentialPrefix;
           }
 
-          const next: LLMProviderEntry = { ...entry, baseUrl: nextBaseUrl, options: nextOptions };
+          const multimodal = entry.multimodal ?? (
+            nextOptions.attachments !== 'off' && (nextProtocol !== 'rpc' || Boolean(nextOptions.uploadEndpoint))
+              ? true
+              : undefined
+          );
+          const next: LLMProviderEntry = {
+            ...entry,
+            baseUrl: nextBaseUrl,
+            ...(multimodal !== undefined ? { multimodal } : {}),
+            options: nextOptions,
+          };
           const nextCfg = configuration(next);
           host.save(name, next);
           const control = host.instance(name).control as GatewayInstanceControl;

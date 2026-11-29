@@ -1,5 +1,6 @@
 import type { WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 import type { InputKind, ModelSettings } from './model-settings.ts';
+import { subscribePanelSync } from './panel-sync.ts';
 
 function formatObservedTime(iso: string | undefined): { short: string; full: string } | undefined {
   if (!iso) return undefined;
@@ -49,6 +50,8 @@ export const modelSettingsPanel: WebUiPanel = {
     const inputTypes = ui.h('p', 'tdesc');
     const sourceNote = ui.h('p', 'tdesc');
     const routeNote = ui.h('p', 'tdesc');
+    const tierNotice = ui.h('div', 'ggw-tier-notice');
+    tierNotice.hidden = true;
     const switches = ui.h('div', 'ggw-input-switches');
     switches.style.cssText = 'display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0';
     switches.setAttribute('role', 'group');
@@ -112,14 +115,99 @@ export const modelSettingsPanel: WebUiPanel = {
       applyBtn,
     );
 
-    ctx.root.append(headerRow, routeNote, switches, formatDetails, info, mirror, fields, actions, advanced);
+    ctx.root.append(headerRow, routeNote, tierNotice, switches, formatDetails, info, mirror, fields, actions, advanced);
 
     let state: ModelSettings | undefined;
     let fingerprint = '';
+    let pricingFingerprint = '';
     let busy = false;
     let saving = false;
+    let queuedMutations = 0;
+    let pendingRefresh = false;
+    let mutationSeq = 0;
+    let refreshSeq = 0;
     let jsonDirty = false;
     let rateDirty = false;
+    let syncingHostSwitch = false;
+    let modelInputDebounce: ReturnType<typeof setTimeout> | undefined;
+    const boundHostElements = new WeakSet<HTMLElement>();
+    let mutationChain: Promise<void> = Promise.resolve();
+
+    function enqueueMutation(work: () => Promise<void>): Promise<void> {
+      const next = mutationChain.then(work, work);
+      mutationChain = next.catch(() => {});
+      return next;
+    }
+
+    function findHostControls(): { hostImageSwitch: HTMLInputElement | null; hostModelInput: HTMLInputElement | null } {
+      const flow = ctx.root.closest('.connection-flow');
+      if (!flow) return { hostImageSwitch: null, hostModelInput: null };
+      const hostImageSwitch = flow.querySelector<HTMLInputElement>(
+        ':scope > .connection-step > .connection-section > .foldbody > .connection-toggle input.connection-switch[type="checkbox"]',
+      );
+      const modelFoldBody = hostImageSwitch?.closest('.foldbody');
+      const hostModelInput = modelFoldBody
+        ? modelFoldBody.querySelector<HTMLInputElement>(':scope > .connection-field input[type="text"]')
+        : flow.querySelector<HTMLInputElement>(
+            ':scope > .connection-step > .connection-section > .foldbody > .connection-field input[type="text"]',
+          );
+      return { hostImageSwitch, hostModelInput };
+    }
+
+    function syncHostImageSwitch(enabled: boolean) {
+      const { hostImageSwitch } = findHostControls();
+      if (!hostImageSwitch || hostImageSwitch.checked === enabled) return;
+      syncingHostSwitch = true;
+      try {
+        hostImageSwitch.checked = enabled;
+        hostImageSwitch.dispatchEvent(new Event('change'));
+      } finally {
+        syncingHostSwitch = false;
+      }
+    }
+
+    function bindHostControls() {
+      const { hostImageSwitch, hostModelInput } = findHostControls();
+      if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
+        boundHostElements.add(hostImageSwitch);
+        hostImageSwitch.addEventListener('change', () => {
+          if (syncingHostSwitch || ctx.signal.aborted) return;
+          const desired = hostImageSwitch.checked;
+          const currentEnabled = Boolean(state?.inputs.find(item => item.kind === 'image')?.enabled);
+          if (state && desired !== currentEnabled) {
+            void saveImageFromHost(desired);
+          } else {
+            void refresh();
+          }
+        }, { signal: ctx.signal });
+      }
+      if (hostModelInput && !boundHostElements.has(hostModelInput)) {
+        boundHostElements.add(hostModelInput);
+        const scheduleRefresh = (delayMs: number) => {
+          if (modelInputDebounce !== undefined) {
+            clearTimeout(modelInputDebounce);
+            modelInputDebounce = undefined;
+          }
+          if (delayMs <= 0) {
+            queueMicrotask(() => { if (!ctx.signal.aborted) void refresh(); });
+            return;
+          }
+          modelInputDebounce = setTimeout(() => {
+            modelInputDebounce = undefined;
+            if (!ctx.signal.aborted) void refresh();
+          }, delayMs);
+        };
+        hostModelInput.addEventListener('input', () => scheduleRefresh(180), { signal: ctx.signal });
+        hostModelInput.addEventListener('change', () => scheduleRefresh(0), { signal: ctx.signal });
+      }
+    }
+
+    ctx.signal.addEventListener('abort', () => {
+      if (modelInputDebounce !== undefined) {
+        clearTimeout(modelInputDebounce);
+        modelInputDebounce = undefined;
+      }
+    }, { once: true });
 
     const inputLabels: Record<InputKind, string> = en
       ? { image: 'Images', audio: 'Audio', video: 'Video', file: 'PDF / files' }
@@ -144,11 +232,52 @@ export const modelSettingsPanel: WebUiPanel = {
       }
     };
 
-    function paint(next: ModelSettings) {
-      const key = JSON.stringify(next);
+    function renderTierNotice(next: ModelSettings) {
+      const hint = next.robinRoute?.contextHint;
+      if (!hint) {
+        tierNotice.textContent = '';
+        tierNotice.className = 'ggw-tier-notice';
+        tierNotice.hidden = true;
+        return;
+      }
+      const rawCfg = next.configuredContextWindow;
+      const configured = typeof rawCfg === 'number' && Number.isFinite(rawCfg) && rawCfg > 0
+        ? Math.round(rawCfg)
+        : null;
+      const withinLimit = configured !== null && configured <= hint.recommendedTokens;
+      tierNotice.className = withinLimit ? 'ggw-tier-notice ok' : 'ggw-tier-notice warn';
+      if (en) {
+        tierNotice.textContent = configured === null
+          ? `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens). Please adjust "Context window" above to stay within this limit.`
+          : withinLimit
+            ? `Active account is ${hint.planLabel} tier (context window ${hint.limitLabel} / ${hint.recommendedTokens} tokens); configured Context window (${configured} tokens) is within this limit.`
+            : `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens), smaller than configured ${configured} tokens. Please adjust "Context window" above to ${hint.recommendedTokens} or less.`;
+      } else if (zhHant) {
+        tierNotice.textContent = configured === null
+          ? `目前登入帳號為 ${hint.planLabel} 層級：該層級官方獲得的上下文視窗為 ${hint.limitLabel}（${hint.recommendedTokens} tokens），請注意調整上方「上下文視窗」。`
+          : withinLimit
+            ? `目前登入帳號為 ${hint.planLabel} 層級（上下文視窗為 ${hint.limitLabel} / ${hint.recommendedTokens} tokens），目前「上下文視窗」設定（${configured} tokens）已在該範圍內。`
+            : `目前登入帳號為 ${hint.planLabel} 層級：該層級官方上下文視窗為 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小於目前設定的 ${configured} tokens，請注意將上方「上下文視窗」調降至 ${hint.recommendedTokens} 或以下。`;
+      } else {
+        tierNotice.textContent = configured === null
+          ? `当前登录账号为 ${hint.planLabel} 层级：该层级官方获得的上下文窗口为 ${hint.limitLabel}（${hint.recommendedTokens} tokens），请注意调整上方「上下文窗口」。`
+          : withinLimit
+            ? `当前登录账号为 ${hint.planLabel} 层级（上下文窗口为 ${hint.limitLabel} / ${hint.recommendedTokens} tokens），当前「上下文窗口」配置（${configured} tokens）已在该范围内。`
+            : `当前登录账号为 ${hint.planLabel} 层级：该层级官方上下文窗口为 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小于当前配置的 ${configured} tokens，请注意将上方「上下文窗口」调整为 ${hint.recommendedTokens} 或以下。`;
+      }
+      tierNotice.hidden = false;
+    }
+
+    function paint(next: ModelSettings, opts?: { skipPricingFields?: boolean }) {
       state = next;
-      if (key === fingerprint) return;
-      fingerprint = key;
+      bindHostControls();
+      const imageEnabled = Boolean(next.inputs.find(item => item.kind === 'image')?.enabled);
+      syncHostImageSwitch(imageEnabled);
+
+      const { definitions: _defs, overrides: _overrides, ...topState } = next;
+      const topKey = JSON.stringify(topState);
+      if (topKey !== fingerprint) {
+        fingerprint = topKey;
 
       label.textContent = `${next.model || '—'} · ${next.automatic
         ? (en ? 'Automatic prices' : zhHant ? '自動價格' : '自动价格')
@@ -227,6 +356,7 @@ export const modelSettingsPanel: WebUiPanel = {
         routeNote.title = '';
         routeNote.hidden = true;
       }
+      renderTierNotice(next);
 
       inputTypes.textContent = next.input.join(', ')
         || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : '暂未获得声明，请点击上方「获取声明格式与价格」或先选择模型。');
@@ -318,130 +448,213 @@ export const modelSettingsPanel: WebUiPanel = {
         }
         mirror.append(robinBillingBox);
       }
-
-      fields.replaceChildren();
-      for (const [index, definition] of next.definitions.entries()) {
-        const group = ui.h('div');
-        group.style.margin = '12px 0';
-        group.append(ui.section(
-          `${definition.currency} · ${definition.basis === 'equivalent'
-            ? (en ? 'Subscription equivalent' : '订阅额度折算计价')
-            : (en ? 'Marginal API cost' : '按量费用计价')}`
-          + (definition.source ? ` · ${definition.source}` : ''),
-        ));
-        const grid = ui.h('div');
-        grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px 18px';
-        for (const rule of definition.rules) {
-          const title = en ? rule.meter : meterNames[rule.meter] ?? rule.meter.replace('detail:cache_write_', '缓存写入 / ');
-          const input = ui.input({ type: 'number', value: String(rule.perMillion) });
-          input.min = '0';
-          input.step = 'any';
-          input.setAttribute('aria-label', title);
-          input.addEventListener('input', () => { rateDirty = true; }, { signal: ctx.signal });
-          input.addEventListener('change', () => {
-            if (!state || !input.checkValidity() || !input.value.trim()) return;
-            const definitions = structuredClone(state.definitions).map(value => {
-              const { timeWindows: _, ...editable } = value;
-              return { ...editable, models: [state!.model], source: 'webui' };
-            });
-            definitions[index].rules.find(value => value.meter === rule.meter)!.perMillion = Number(input.value);
-            void save(definitions);
-          }, { signal: ctx.signal });
-          grid.append(ui.field(title, input));
-        }
-        group.append(grid);
-        if (definition.inputBands?.length || definition.timeWindows?.length) {
-          group.append(ui.msgline(en
-            ? 'Context tiers (>200K) / time windows are included in the full rules.'
-            : '含长上下文阶梯（>200K）或时段规则，详见下方完整计价规则。'));
-        }
-        fields.append(group);
       }
 
-      if (!next.definitions.length) {
-        fields.append(ui.msgline(en
-          ? 'No published price for this model; only token usage will be recorded.'
-          : '暂无该模型的已知公开价格，仅记录用量（可在下方手动填写 JSON 规则）。'));
+      if (!opts?.skipPricingFields) {
+        const pKey = JSON.stringify(next.definitions);
+        if (pKey !== pricingFingerprint) {
+          pricingFingerprint = pKey;
+          fields.replaceChildren();
+          for (const [index, definition] of next.definitions.entries()) {
+            const group = ui.h('div');
+            group.style.margin = '12px 0';
+            group.append(ui.section(
+              `${definition.currency} · ${definition.basis === 'equivalent'
+                ? (en ? 'Subscription equivalent' : '订阅额度折算计价')
+                : (en ? 'Marginal API cost' : '按量费用计价')}`
+              + (definition.source ? ` · ${definition.source}` : ''),
+            ));
+            const grid = ui.h('div');
+            grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px 18px';
+            for (const rule of definition.rules) {
+              const title = en ? rule.meter : meterNames[rule.meter] ?? rule.meter.replace('detail:cache_write_', '缓存写入 / ');
+              const input = ui.input({ type: 'number', value: String(rule.perMillion) });
+              input.min = '0';
+              input.step = 'any';
+              input.setAttribute('aria-label', title);
+              input.addEventListener('input', () => { rateDirty = true; }, { signal: ctx.signal });
+              input.addEventListener('change', () => {
+                if (!state || !input.checkValidity() || !input.value.trim()) return;
+                const definitions = structuredClone(state.definitions).map(value => {
+                  const { timeWindows: _, ...editable } = value;
+                  return { ...editable, models: [state!.model], source: 'webui' };
+                });
+                definitions[index].rules.find(value => value.meter === rule.meter)!.perMillion = Number(input.value);
+                void save(definitions);
+              }, { signal: ctx.signal });
+              grid.append(ui.field(title, input));
+            }
+            group.append(grid);
+            if (definition.inputBands?.length || definition.timeWindows?.length) {
+              group.append(ui.msgline(en
+                ? 'Context tiers (>200K) / time windows are included in the full rules.'
+                : '含长上下文阶梯（>200K）或时段规则，详见下方完整计价规则。'));
+            }
+            fields.append(group);
+          }
+
+          if (!next.definitions.length) {
+            fields.append(ui.msgline(en
+              ? 'No published price for this model; only token usage will be recorded.'
+              : '暂无该模型的已知公开价格，仅记录用量（可在下方手动填写 JSON 规则）。'));
+          }
+        }
+        if (!jsonDirty) raw.value = JSON.stringify(next.definitions, null, 2);
       }
-      if (!jsonDirty) raw.value = JSON.stringify(next.definitions, null, 2);
+    }
+
+    async function runMutation(
+      work: (seq: number) => Promise<void>,
+      onError?: (seq: number) => void,
+    ): Promise<void> {
+      const seq = ++mutationSeq;
+      queuedMutations++;
+      saving = true;
+      try {
+        await enqueueMutation(async () => {
+          if (ctx.signal.aborted) return;
+          await work(seq);
+        });
+      } catch (error) {
+        if (seq === mutationSeq && !ctx.signal.aborted) {
+          onError?.(seq);
+          report(error);
+        }
+      } finally {
+        queuedMutations = Math.max(0, queuedMutations - 1);
+        saving = queuedMutations > 0;
+        if (!saving && pendingRefresh && !ctx.signal.aborted) {
+          pendingRefresh = false;
+          queueMicrotask(() => { void refresh(); });
+        }
+      }
     }
 
     async function refresh() {
-      if (busy || saving || jsonDirty || rateDirty || ctx.signal.aborted) return;
+      if (ctx.signal.aborted) return;
+      if (busy || saving) {
+        pendingRefresh = true;
+        return;
+      }
+      const startMutationSeq = mutationSeq;
+      const seq = ++refreshSeq;
       busy = true;
       try {
         const next = await ctx.invoke<ModelSettings>('pricing-state', [{ name }]);
-        if (jsonDirty || rateDirty || saving || ctx.signal.aborted) return;
-        paint(next);
+        if (ctx.signal.aborted || saving || startMutationSeq !== mutationSeq || seq !== refreshSeq) return;
+        paint(next, { skipPricingFields: jsonDirty || rateDirty });
       } catch (error) {
-        report(error);
+        if (!ctx.signal.aborted && !saving && startMutationSeq === mutationSeq) report(error);
       } finally {
         busy = false;
+        if (pendingRefresh && !saving && !ctx.signal.aborted) {
+          pendingRefresh = false;
+          queueMicrotask(() => { void refresh(); });
+        }
       }
     }
 
     async function refreshCatalog() {
-      if (saving || ctx.signal.aborted) return;
-      saving = true;
+      if (ctx.signal.aborted) return;
       refreshBtn.disabled = true;
       status.textContent = en ? 'Fetching model declarations & prices…' : '正在从目录获取模型声明格式与公开价格…';
       status.classList.remove('bad');
       try {
-        const next = await ctx.invoke<ModelSettings>('refresh-catalog', [{ name }]);
-        if (ctx.signal.aborted) return;
-        fingerprint = '';
-        paint(next);
-        status.textContent = en
-          ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).`
-          : `已同步 ${next.input.length} 项声明格式（来源：${next.catalogSource === 'baseline' ? '内置基线' : next.catalogSource}）。`;
-      } catch (error) {
-        report(error);
+        await runMutation(async (seq) => {
+          const next = await ctx.invoke<ModelSettings>('refresh-catalog', [{ name }]);
+          if (ctx.signal.aborted) return;
+          state = next;
+          if (seq === mutationSeq) {
+            fingerprint = '';
+            pricingFingerprint = '';
+            paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            status.textContent = en
+              ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).`
+              : `已同步 ${next.input.length} 项声明格式（来源：${next.catalogSource === 'baseline' ? '内置基线' : next.catalogSource}）。`;
+          }
+        });
       } finally {
-        saving = false;
         refreshBtn.disabled = false;
       }
     }
 
-    async function saveSwitch(method: 'input-save' | 'pricing-mirror' | 'pricing-estimate', toggle: HTMLInputElement, args: Record<string, unknown> = {}) {
-      if (!state || saving) {
+    async function saveSwitch(
+      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate',
+      toggle: HTMLInputElement,
+      args: Record<string, unknown> = {},
+    ) {
+      if (!state || ctx.signal.aborted) {
         toggle.checked = !toggle.checked;
         return;
       }
-      saving = true;
+      const desired = toggle.checked;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
       toggle.disabled = true;
+      if (method === 'input-save' && args.kind === 'image') {
+        syncHostImageSwitch(desired);
+      }
       try {
-        const next = await ctx.invoke<ModelSettings>(method, [{ ...args, name, model: state.model, enabled: toggle.checked }]);
-        if (ctx.signal.aborted) return;
-        fingerprint = '';
-        paint(next);
-        status.textContent = en ? 'Connection draft updated (click Save below)' : '已更新端点草稿（请点击页面底部「保存」生效）';
-        status.classList.remove('bad');
-      } catch (error) {
-        toggle.checked = !toggle.checked;
-        report(error);
+        await runMutation(async (seq) => {
+          const next = await ctx.invoke<ModelSettings>(method, [{ ...args, name, model: modelAtClick, enabled: desired }]);
+          if (ctx.signal.aborted) return;
+          state = next;
+          if (seq === mutationSeq) {
+            fingerprint = '';
+            paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            status.textContent = en ? 'Connection draft updated (click Save below)' : '已更新端点草稿（请点击页面底部「保存」生效）';
+            status.classList.remove('bad');
+          }
+        }, () => {
+          if (state) {
+            fingerprint = '';
+            paint(state, { skipPricingFields: jsonDirty || rateDirty });
+          } else {
+            toggle.checked = !desired;
+          }
+        });
       } finally {
-        saving = false;
         toggle.disabled = false;
       }
     }
 
-    async function save(definitions: unknown[], fromJson = false) {
-      if (!state || saving) return;
-      saving = true;
-      try {
-        const next = await ctx.invoke<ModelSettings>('pricing-save', [{ name, model: state.model, definitions }]);
+    async function saveImageFromHost(enabled: boolean) {
+      if (!state || ctx.signal.aborted) return;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke<ModelSettings>('input-save', [{ name, model: modelAtClick, kind: 'image', enabled }]);
         if (ctx.signal.aborted) return;
+        state = next;
+        if (seq === mutationSeq) {
+          fingerprint = '';
+          paint(next, { skipPricingFields: jsonDirty || rateDirty });
+          status.textContent = en ? 'Connection draft updated (click Save below)' : '已更新端点草稿（请点击页面底部「保存」生效）';
+          status.classList.remove('bad');
+        }
+      }, () => {
+        if (state) {
+          fingerprint = '';
+          paint(state, { skipPricingFields: jsonDirty || rateDirty });
+        }
+      });
+    }
+
+    async function save(definitions: unknown[], fromJson = false) {
+      if (!state || ctx.signal.aborted) return;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke<ModelSettings>('pricing-save', [{ name, model: modelAtClick, definitions }]);
+        if (ctx.signal.aborted) return;
+        state = next;
         rateDirty = false;
         if (fromJson) jsonDirty = false;
-        fingerprint = '';
-        paint(next);
-        status.textContent = en ? 'Custom prices updated (click Save below)' : '已更新自定义价格（请点击页面底部「保存」生效）';
-        status.classList.remove('bad');
-      } catch (error) {
-        report(error);
-      } finally {
-        saving = false;
-      }
+        if (seq === mutationSeq) {
+          fingerprint = '';
+          pricingFingerprint = '';
+          paint(next);
+          status.textContent = en ? 'Custom prices updated (click Save below)' : '已更新自定义价格（请点击页面底部「保存」生效）';
+          status.classList.remove('bad');
+        }
+      });
     }
 
     async function saveRaw() {
@@ -455,26 +668,34 @@ export const modelSettingsPanel: WebUiPanel = {
     }
 
     async function resetPrices() {
-      if (!state || saving) return;
-      saving = true;
-      try {
-        const next = await ctx.invoke<ModelSettings>('pricing-reset', [{ name, model: state.model }]);
+      if (!state || ctx.signal.aborted) return;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke<ModelSettings>('pricing-reset', [{ name, model: modelAtClick }]);
         if (ctx.signal.aborted) return;
+        state = next;
         jsonDirty = false;
         rateDirty = false;
-        fingerprint = '';
-        paint(next);
-        status.textContent = en ? 'Restored automatic prices (click Save below)' : '已恢复自动价格（请点击页面底部「保存」生效）';
-        status.classList.remove('bad');
-      } catch (error) {
-        report(error);
-      } finally {
-        saving = false;
-      }
+        if (seq === mutationSeq) {
+          fingerprint = '';
+          pricingFingerprint = '';
+          paint(next);
+          status.textContent = en ? 'Restored automatic prices (click Save below)' : '已恢复自动价格（请点击页面底部「保存」生效）';
+          status.classList.remove('bad');
+        }
+      });
     }
+
+    subscribePanelSync((ev) => {
+      if (ev.instanceName !== name || ctx.signal.aborted) return;
+      if (ev.kind === 'gateway' || ev.kind === 'quota' || ev.kind === 'routing') {
+        void refresh();
+      }
+    }, ctx.signal);
 
     raw.addEventListener('input', () => { jsonDirty = true; }, { signal: ctx.signal });
     ctx.guardLeave(() => (jsonDirty || rateDirty ? (en ? 'Unapplied model setting changes' : '模型计价修改尚未应用') : null));
+    bindHostControls();
     await refresh();
     ctx.interval(() => { void refresh(); }, 1000);
   },

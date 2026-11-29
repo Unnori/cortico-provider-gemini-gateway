@@ -735,6 +735,8 @@ export class GatewayControl {
             rt.plan = { plan: 'Ultra', userTier: 'TIER2', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
           } else if (policyLower.includes('pro')) {
             rt.plan = { plan: 'Pro', userTier: 'TIER1', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
+          } else if (policyLower.includes('plus') || policyLower.includes('lite') || policyLower.includes('helium')) {
+            rt.plan = { plan: 'Plus', userTier: 'TIER_PLUS', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
           } else if (policyLower.includes('free')) {
             rt.plan = { plan: 'Free', userTier: 'TIER_BASIC', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
           }

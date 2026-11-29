@@ -13,6 +13,49 @@ function maskEmail(value) {
   return chars.length >= 2 ? `${chars[0]}***${chars[chars.length - 1]}` : `${chars[0]}***`;
 }
 
+// src/robin-tier.ts
+function isFreePlan(plan, userTier) {
+  const tier = userTier?.trim().toUpperCase();
+  return tier === "TIER_BASIC" || tier === "TIER_FREE" || tier === "TIER0" || plan?.trim().toLowerCase() === "free";
+}
+function isPlusPlan(plan, userTier) {
+  const tier = userTier?.trim().toUpperCase();
+  return tier === "TIER_PLUS" || tier === "TIER_LITE" || tier === "TIER_HELIUM" || plan?.trim().toLowerCase() === "plus";
+}
+function robinTierContextHint(plan, userTier) {
+  if (isFreePlan(plan, userTier)) {
+    return {
+      tier: "free",
+      planLabel: plan?.trim() || "Free",
+      recommendedTokens: 32768,
+      limitLabel: "32K"
+    };
+  }
+  if (isPlusPlan(plan, userTier)) {
+    return {
+      tier: "plus",
+      planLabel: plan?.trim() || "Plus",
+      recommendedTokens: 131072,
+      limitLabel: "128K"
+    };
+  }
+  return void 0;
+}
+
+// src/webui/panel-sync.ts
+var listeners = /* @__PURE__ */ new Set();
+function broadcastPanelSync(ev) {
+  for (const listener of listeners) listener(ev);
+}
+function subscribePanelSync(listener, signal) {
+  listeners.add(listener);
+  const unsubscribe = () => {
+    listeners.delete(listener);
+  };
+  signal?.addEventListener("abort", unsubscribe, { once: true });
+  return unsubscribe;
+}
+
 // src/webui/model-panel.ts
 function formatObservedTime(iso) {
   if (!iso) return void 0;
@@ -55,6 +98,8 @@ var modelSettingsPanel = {
     const inputTypes = ui.h("p", "tdesc");
     const sourceNote = ui.h("p", "tdesc");
     const routeNote = ui.h("p", "tdesc");
+    const tierNotice = ui.h("div", "ggw-tier-notice");
+    tierNotice.hidden = true;
     const switches = ui.h("div", "ggw-input-switches");
     switches.style.cssText = "display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0";
     switches.setAttribute("role", "group");
@@ -93,13 +138,94 @@ var modelSettingsPanel = {
       raw,
       applyBtn
     );
-    ctx.root.append(headerRow, routeNote, switches, formatDetails, info, mirror, fields, actions, advanced);
+    ctx.root.append(headerRow, routeNote, tierNotice, switches, formatDetails, info, mirror, fields, actions, advanced);
     let state;
     let fingerprint = "";
+    let pricingFingerprint = "";
     let busy = false;
     let saving = false;
+    let queuedMutations = 0;
+    let pendingRefresh = false;
+    let mutationSeq = 0;
+    let refreshSeq = 0;
     let jsonDirty = false;
     let rateDirty = false;
+    let syncingHostSwitch = false;
+    let modelInputDebounce;
+    const boundHostElements = /* @__PURE__ */ new WeakSet();
+    let mutationChain = Promise.resolve();
+    function enqueueMutation(work) {
+      const next = mutationChain.then(work, work);
+      mutationChain = next.catch(() => {
+      });
+      return next;
+    }
+    function findHostControls() {
+      const flow = ctx.root.closest(".connection-flow");
+      if (!flow) return { hostImageSwitch: null, hostModelInput: null };
+      const hostImageSwitch = flow.querySelector(
+        ':scope > .connection-step > .connection-section > .foldbody > .connection-toggle input.connection-switch[type="checkbox"]'
+      );
+      const modelFoldBody = hostImageSwitch?.closest(".foldbody");
+      const hostModelInput = modelFoldBody ? modelFoldBody.querySelector(':scope > .connection-field input[type="text"]') : flow.querySelector(
+        ':scope > .connection-step > .connection-section > .foldbody > .connection-field input[type="text"]'
+      );
+      return { hostImageSwitch, hostModelInput };
+    }
+    function syncHostImageSwitch(enabled) {
+      const { hostImageSwitch } = findHostControls();
+      if (!hostImageSwitch || hostImageSwitch.checked === enabled) return;
+      syncingHostSwitch = true;
+      try {
+        hostImageSwitch.checked = enabled;
+        hostImageSwitch.dispatchEvent(new Event("change"));
+      } finally {
+        syncingHostSwitch = false;
+      }
+    }
+    function bindHostControls() {
+      const { hostImageSwitch, hostModelInput } = findHostControls();
+      if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
+        boundHostElements.add(hostImageSwitch);
+        hostImageSwitch.addEventListener("change", () => {
+          if (syncingHostSwitch || ctx.signal.aborted) return;
+          const desired = hostImageSwitch.checked;
+          const currentEnabled = Boolean(state?.inputs.find((item) => item.kind === "image")?.enabled);
+          if (state && desired !== currentEnabled) {
+            void saveImageFromHost(desired);
+          } else {
+            void refresh();
+          }
+        }, { signal: ctx.signal });
+      }
+      if (hostModelInput && !boundHostElements.has(hostModelInput)) {
+        boundHostElements.add(hostModelInput);
+        const scheduleRefresh = (delayMs) => {
+          if (modelInputDebounce !== void 0) {
+            clearTimeout(modelInputDebounce);
+            modelInputDebounce = void 0;
+          }
+          if (delayMs <= 0) {
+            queueMicrotask(() => {
+              if (!ctx.signal.aborted) void refresh();
+            });
+            return;
+          }
+          modelInputDebounce = setTimeout(() => {
+            modelInputDebounce = void 0;
+            if (!ctx.signal.aborted) void refresh();
+          }, delayMs);
+        };
+        hostModelInput.addEventListener("input", () => scheduleRefresh(180), { signal: ctx.signal });
+        hostModelInput.addEventListener("change", () => scheduleRefresh(0), { signal: ctx.signal });
+      }
+    }
+    ctx.signal.addEventListener("abort", () => {
+      if (modelInputDebounce !== void 0) {
+        clearTimeout(modelInputDebounce);
+        modelInputDebounce = void 0;
+      }
+    }, { once: true });
     const inputLabels = en ? { image: "Images", audio: "Audio", video: "Video", file: "PDF / files" } : zhHant ? { image: "\u63A5\u53D7\u5716\u7247", audio: "\u63A5\u53D7\u97F3\u8A0A", video: "\u63A5\u53D7\u5F71\u7247", file: "\u63A5\u53D7 PDF\uFF0F\u6A94\u6848" } : { image: "\u63A5\u53D7\u56FE\u7247", audio: "\u63A5\u53D7\u97F3\u9891", video: "\u63A5\u53D7\u89C6\u9891", file: "\u63A5\u53D7 PDF\uFF0F\u6587\u4EF6" };
     const meterNames = {
       input: "\u8F93\u5165",
@@ -116,236 +242,340 @@ var modelSettingsPanel = {
         status.classList.add("bad");
       }
     };
-    function paint(next) {
-      const key = JSON.stringify(next);
-      state = next;
-      if (key === fingerprint) return;
-      fingerprint = key;
-      label.textContent = `${next.model || "\u2014"} \xB7 ${next.automatic ? en ? "Automatic prices" : zhHant ? "\u81EA\u52D5\u50F9\u683C" : "\u81EA\u52A8\u4EF7\u683C" : en ? "Custom prices" : zhHant ? "\u542B\u81EA\u8A02\u50F9\u683C" : "\u542B\u81EA\u5B9A\u4E49\u4EF7\u683C"}`;
-      if (next.robinRoute) {
-        const r = next.robinRoute;
-        const parts = [];
-        if (r.plan) parts.push(en ? `Plan: ${r.plan}` : `\u5957\u9910\uFF1A${r.plan}`);
-        if (r.requestedModeCategory !== void 0) {
-          parts.push(en ? `Route: mode ${r.requestedModeCategory}` : `\u8DEF\u7531\uFF1Amode ${r.requestedModeCategory}`);
-        }
-        if (r.officialEntitled === true && r.officialLabel) {
-          parts.push(en ? `Official: ${r.officialLabel}` : `\u5B98\u65B9\u4E0B\u53D1\uFF1A${r.officialLabel}`);
-        } else if (r.ultraOnly && r.officialEntitled === false) {
-          parts.push(en ? "Ultra only (Pro/Free accounts will be downgraded by backend)" : "\u4EC5 Ultra \u53EF\u7528\uFF08Pro/Free \u8D26\u53F7\u9009\u62E9\u4F1A\u88AB\u540E\u7AEF\u964D\u7EA7\uFF09");
-        } else if (r.officialEntitled === false) {
-          parts.push(en ? "Not in account official picker (routed by backend tier)" : "\u4E0D\u5728\u8BE5\u8D26\u53F7\u5B98\u65B9\u4E0B\u62C9\u5217\u8868\uFF08\u7531\u540E\u7AEF\u6309\u5957\u9910\u6743\u76CA\u8DEF\u7531\uFF09");
-        }
-        const titleParts = [];
-        const obsTime = formatObservedTime(r.lastObservedAt);
-        if (obsTime) {
-          titleParts.push(en ? `Last routed at ${obsTime.full}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6642\u9593\uFF1A${obsTime.full}` : `\u6700\u8FD1\u5B9E\u6D4B\u65F6\u95F4\uFF1A${obsTime.full}`);
-        }
-        const resolvedThinkLabel = formatThinkingLevel(r.lastResolvedThinkingLevel, en, zhHant);
-        const requestedThinkLabel = formatThinkingLevel(r.requestedThinkingLevel, en, zhHant);
-        if (resolvedThinkLabel && requestedThinkLabel && r.lastResolvedThinkingLevel !== r.requestedThinkingLevel) {
-          titleParts.push(en ? `Thinking: requested ${requestedThinkLabel} \u2192 actual ${resolvedThinkLabel}` : zhHant ? `\u601D\u8003\u7B49\u7D1A\uFF1A\u8ACB\u6C42 ${requestedThinkLabel} \u2192 \u5BE6\u6E2C ${resolvedThinkLabel}` : `\u601D\u8003\u7B49\u7EA7\uFF1A\u8BF7\u6C42 ${requestedThinkLabel} \u2192 \u5B9E\u6D4B ${resolvedThinkLabel}`);
-        }
-        if (r.lastThoughtChars !== void 0) {
-          titleParts.push(en ? `Thought stream: ${r.lastThoughtChars} chars` : zhHant ? `\u601D\u8003\u6D41\uFF1A${r.lastThoughtChars} \u5B57\u5143` : `\u601D\u8003\u6D41\uFF1A${r.lastThoughtChars} \u5B57\u7B26`);
-        }
-        if (r.lastAttribution || resolvedThinkLabel) {
-          const tags = [];
-          if (r.downgraded) tags.push(en ? "downgraded" : zhHant ? "\u5DF2\u964D\u7D1A/\u56DE\u843D" : "\u5DF2\u964D\u7EA7/\u56DE\u843D");
-          if (resolvedThinkLabel) {
-            const clampedNote = requestedThinkLabel && r.lastResolvedThinkingLevel !== r.requestedThinkingLevel ? en ? `, req ${requestedThinkLabel}` : zhHant ? `\uFF0C\u8ACB\u6C42 ${requestedThinkLabel}` : `\uFF0C\u8BF7\u6C42 ${requestedThinkLabel}` : "";
-            tags.push(en ? `thinking: ${resolvedThinkLabel}${clampedNote}` : zhHant ? `\u5BE6\u6E2C\u601D\u8003\uFF1A${resolvedThinkLabel}${clampedNote}` : `\u5B9E\u6D4B\u601D\u8003\uFF1A${resolvedThinkLabel}${clampedNote}`);
-          }
-          if (obsTime) tags.push(obsTime.short);
-          if (r.lastAccount) tags.push(r.lastAccount);
-          const suffix = tags.length ? en ? ` (${tags.join(" \xB7 ")})` : `\uFF08${tags.join(" \xB7 ")}\uFF09` : "";
-          if (r.lastAttribution) {
-            parts.push(en ? `Last actual model: ${r.lastAttribution}${suffix}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6B78\u5C6C\uFF1A${r.lastAttribution}${suffix}` : `\u6700\u8FD1\u5B9E\u6D4B\u5F52\u5C5E\uFF1A${r.lastAttribution}${suffix}`);
-          } else {
-            parts.push(tags.join(" \xB7 "));
-          }
-        }
-        routeNote.textContent = parts.join(" \xB7 ");
-        routeNote.title = titleParts.join(" \xB7 ");
-        routeNote.hidden = !parts.length;
+    function renderTierNotice(next) {
+      const hint = next.robinRoute?.contextHint;
+      if (!hint) {
+        tierNotice.textContent = "";
+        tierNotice.className = "ggw-tier-notice";
+        tierNotice.hidden = true;
+        return;
+      }
+      const rawCfg = next.configuredContextWindow;
+      const configured = typeof rawCfg === "number" && Number.isFinite(rawCfg) && rawCfg > 0 ? Math.round(rawCfg) : null;
+      const withinLimit = configured !== null && configured <= hint.recommendedTokens;
+      tierNotice.className = withinLimit ? "ggw-tier-notice ok" : "ggw-tier-notice warn";
+      if (en) {
+        tierNotice.textContent = configured === null ? `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens). Please adjust "Context window" above to stay within this limit.` : withinLimit ? `Active account is ${hint.planLabel} tier (context window ${hint.limitLabel} / ${hint.recommendedTokens} tokens); configured Context window (${configured} tokens) is within this limit.` : `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens), smaller than configured ${configured} tokens. Please adjust "Context window" above to ${hint.recommendedTokens} or less.`;
+      } else if (zhHant) {
+        tierNotice.textContent = configured === null ? `\u76EE\u524D\u767B\u5165\u5E33\u865F\u70BA ${hint.planLabel} \u5C64\u7D1A\uFF1A\u8A72\u5C64\u7D1A\u5B98\u65B9\u7372\u5F97\u7684\u4E0A\u4E0B\u6587\u8996\u7A97\u70BA ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8ACB\u6CE8\u610F\u8ABF\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u3002` : withinLimit ? `\u76EE\u524D\u767B\u5165\u5E33\u865F\u70BA ${hint.planLabel} \u5C64\u7D1A\uFF08\u4E0A\u4E0B\u6587\u8996\u7A97\u70BA ${hint.limitLabel} / ${hint.recommendedTokens} tokens\uFF09\uFF0C\u76EE\u524D\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u8A2D\u5B9A\uFF08${configured} tokens\uFF09\u5DF2\u5728\u8A72\u7BC4\u570D\u5167\u3002` : `\u76EE\u524D\u767B\u5165\u5E33\u865F\u70BA ${hint.planLabel} \u5C64\u7D1A\uFF1A\u8A72\u5C64\u7D1A\u5B98\u65B9\u4E0A\u4E0B\u6587\u8996\u7A97\u70BA ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u65BC\u76EE\u524D\u8A2D\u5B9A\u7684 ${configured} tokens\uFF0C\u8ACB\u6CE8\u610F\u5C07\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u8ABF\u964D\u81F3 ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
       } else {
-        routeNote.textContent = "";
-        routeNote.title = "";
-        routeNote.hidden = true;
+        tierNotice.textContent = configured === null ? `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF1A\u8BE5\u5C42\u7EA7\u5B98\u65B9\u83B7\u5F97\u7684\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6CE8\u610F\u8C03\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u3002` : withinLimit ? `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF08\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel} / ${hint.recommendedTokens} tokens\uFF09\uFF0C\u5F53\u524D\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u914D\u7F6E\uFF08${configured} tokens\uFF09\u5DF2\u5728\u8BE5\u8303\u56F4\u5185\u3002` : `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF1A\u8BE5\u5C42\u7EA7\u5B98\u65B9\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u4E8E\u5F53\u524D\u914D\u7F6E\u7684 ${configured} tokens\uFF0C\u8BF7\u6CE8\u610F\u5C06\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u8C03\u6574\u4E3A ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
       }
-      inputTypes.textContent = next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");
-      sourceNote.textContent = next.catalogSource !== "unknown" ? en ? `Declaration source: ${next.catalogSource}` : `\u58F0\u660E\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E Gemini \u57FA\u7EBF\u58F0\u660E" : next.catalogSource}` : "";
-      switches.replaceChildren();
-      for (const setting of next.inputs) {
-        const toggle = ui.h("input", "connection-switch");
-        toggle.type = "checkbox";
-        toggle.setAttribute("role", "switch");
-        toggle.checked = setting.enabled;
-        toggle.disabled = !setting.available;
-        toggle.setAttribute("aria-label", inputLabels[setting.kind]);
-        const title = !setting.declared ? en ? "Not declared by this model" : "\u8BE5\u6A21\u578B\u672A\u58F0\u660E\u652F\u6301\u6B64\u7C7B\u8F93\u5165" : !setting.available ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "This format is outside Robin native upload MIME support; use native Gemini REST or a custom uploadEndpoint" : "\u8BE5\u683C\u5F0F\u6682\u4E0D\u5728 Robin \u539F\u751F\u4E0A\u4F20\u652F\u6301\u5217\u8868\u4E2D\uFF0C\u53EF\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u6216\u914D\u7F6E\u81EA\u5B9A\u4E49 uploadEndpoint" : en ? `Requires native Gemini REST protocol or uploadEndpoint (current: ${next.protocol})` : `\u5F53\u524D ${next.protocol} \u534F\u8BAE\u9700\u914D\u7F6E uploadEndpoint \u6216\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u624D\u53EF\u53D1\u9001\u6B64\u7C7B\u9644\u4EF6` : next.attachmentsEnabled ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "Uploaded automatically via Robin native Scotty upload (images, audio, video, PDF/files) using your signed-in OAuth account; can be disabled manually" : "\u5DF2\u901A\u8FC7 Robin \u9ED8\u8BA4\u4E0A\u4F20\u901A\u9053\u81EA\u52A8\u542F\u7528\uFF08\u652F\u6301\u56FE\u7247/\u97F3\u9891/\u89C6\u9891/PDF \u7B49\uFF0C\u590D\u7528\u5F53\u524D\u767B\u5F55\u8D26\u53F7 OAuth \u9274\u6743\uFF09\uFF0C\u53EF\u6309\u7C7B\u522B\u624B\u52A8\u5173\u95ED" : en ? "Follows the model declaration; can be disabled manually" : "\u6309\u6A21\u578B\u58F0\u660E\u81EA\u52A8\u542F\u7528\uFF0C\u53EF\u624B\u52A8\u5173\u95ED" : en ? "All attachments are disabled; enabling this restores automatic attachments" : "\u5168\u90E8\u9644\u4EF6\u5DF2\u5173\u95ED\uFF1B\u5F00\u542F\u6B64\u9879\u5C06\u6062\u590D\u81EA\u52A8\u9644\u4EF6";
-        const wrapper = ui.field(inputLabels[setting.kind], toggle);
-        wrapper.classList.add("connection-toggle");
-        wrapper.title = title;
-        wrapper.style.cssText = "display:flex;align-items:center;gap:10px;margin:0";
-        toggle.addEventListener("change", () => void saveSwitch("input-save", toggle, { kind: setting.kind }), { signal: ctx.signal });
-        switches.append(wrapper);
-      }
-      mirror.replaceChildren();
-      if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean") {
-        const robinBillingBox = ui.h("div", "ggw-account-card");
-        robinBillingBox.style.cssText = "display:grid;gap:10px;margin:6px 0 10px";
-        const controlsRow = ui.h("div");
-        controlsRow.style.cssText = "display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center";
-        if (typeof next.estimateRobinTokens === "boolean") {
-          const check = ui.h("input");
-          check.type = "checkbox";
-          check.checked = next.estimateRobinTokens;
-          check.style.cssText = "width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0;flex:none";
-          check.setAttribute("aria-label", estimateTitle);
-          check.addEventListener("change", () => void saveSwitch("pricing-estimate", check), { signal: ctx.signal });
-          const checkLabel = ui.h("label");
-          checkLabel.style.cssText = "display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ink)";
-          const badge = ui.h("span", "ggw-tag warn", estimateBadgeText);
-          checkLabel.append(check, ui.h("span", null, estimateTitle), badge);
-          controlsRow.append(checkLabel);
+      tierNotice.hidden = false;
+    }
+    function paint(next, opts) {
+      state = next;
+      bindHostControls();
+      const imageEnabled = Boolean(next.inputs.find((item) => item.kind === "image")?.enabled);
+      syncHostImageSwitch(imageEnabled);
+      const { definitions: _defs, overrides: _overrides, ...topState } = next;
+      const topKey = JSON.stringify(topState);
+      if (topKey !== fingerprint) {
+        fingerprint = topKey;
+        label.textContent = `${next.model || "\u2014"} \xB7 ${next.automatic ? en ? "Automatic prices" : zhHant ? "\u81EA\u52D5\u50F9\u683C" : "\u81EA\u52A8\u4EF7\u683C" : en ? "Custom prices" : zhHant ? "\u542B\u81EA\u8A02\u50F9\u683C" : "\u542B\u81EA\u5B9A\u4E49\u4EF7\u683C"}`;
+        if (next.robinRoute) {
+          const r = next.robinRoute;
+          const parts = [];
+          if (r.plan) parts.push(en ? `Plan: ${r.plan}` : `\u5957\u9910\uFF1A${r.plan}`);
+          if (r.requestedModeCategory !== void 0) {
+            parts.push(en ? `Route: mode ${r.requestedModeCategory}` : `\u8DEF\u7531\uFF1Amode ${r.requestedModeCategory}`);
+          }
+          if (r.officialEntitled === true && r.officialLabel) {
+            parts.push(en ? `Official: ${r.officialLabel}` : `\u5B98\u65B9\u4E0B\u53D1\uFF1A${r.officialLabel}`);
+          } else if (r.ultraOnly && r.officialEntitled === false) {
+            parts.push(en ? "Ultra only (Pro/Free accounts will be downgraded by backend)" : "\u4EC5 Ultra \u53EF\u7528\uFF08Pro/Free \u8D26\u53F7\u9009\u62E9\u4F1A\u88AB\u540E\u7AEF\u964D\u7EA7\uFF09");
+          } else if (r.officialEntitled === false) {
+            parts.push(en ? "Not in account official picker (routed by backend tier)" : "\u4E0D\u5728\u8BE5\u8D26\u53F7\u5B98\u65B9\u4E0B\u62C9\u5217\u8868\uFF08\u7531\u540E\u7AEF\u6309\u5957\u9910\u6743\u76CA\u8DEF\u7531\uFF09");
+          }
+          const titleParts = [];
+          const obsTime = formatObservedTime(r.lastObservedAt);
+          if (obsTime) {
+            titleParts.push(en ? `Last routed at ${obsTime.full}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6642\u9593\uFF1A${obsTime.full}` : `\u6700\u8FD1\u5B9E\u6D4B\u65F6\u95F4\uFF1A${obsTime.full}`);
+          }
+          const resolvedThinkLabel = formatThinkingLevel(r.lastResolvedThinkingLevel, en, zhHant);
+          const requestedThinkLabel = formatThinkingLevel(r.requestedThinkingLevel, en, zhHant);
+          if (resolvedThinkLabel && requestedThinkLabel && r.lastResolvedThinkingLevel !== r.requestedThinkingLevel) {
+            titleParts.push(en ? `Thinking: requested ${requestedThinkLabel} \u2192 actual ${resolvedThinkLabel}` : zhHant ? `\u601D\u8003\u7B49\u7D1A\uFF1A\u8ACB\u6C42 ${requestedThinkLabel} \u2192 \u5BE6\u6E2C ${resolvedThinkLabel}` : `\u601D\u8003\u7B49\u7EA7\uFF1A\u8BF7\u6C42 ${requestedThinkLabel} \u2192 \u5B9E\u6D4B ${resolvedThinkLabel}`);
+          }
+          if (r.lastThoughtChars !== void 0) {
+            titleParts.push(en ? `Thought stream: ${r.lastThoughtChars} chars` : zhHant ? `\u601D\u8003\u6D41\uFF1A${r.lastThoughtChars} \u5B57\u5143` : `\u601D\u8003\u6D41\uFF1A${r.lastThoughtChars} \u5B57\u7B26`);
+          }
+          if (r.lastAttribution || resolvedThinkLabel) {
+            const tags = [];
+            if (r.downgraded) tags.push(en ? "downgraded" : zhHant ? "\u5DF2\u964D\u7D1A/\u56DE\u843D" : "\u5DF2\u964D\u7EA7/\u56DE\u843D");
+            if (resolvedThinkLabel) {
+              const clampedNote = requestedThinkLabel && r.lastResolvedThinkingLevel !== r.requestedThinkingLevel ? en ? `, req ${requestedThinkLabel}` : zhHant ? `\uFF0C\u8ACB\u6C42 ${requestedThinkLabel}` : `\uFF0C\u8BF7\u6C42 ${requestedThinkLabel}` : "";
+              tags.push(en ? `thinking: ${resolvedThinkLabel}${clampedNote}` : zhHant ? `\u5BE6\u6E2C\u601D\u8003\uFF1A${resolvedThinkLabel}${clampedNote}` : `\u5B9E\u6D4B\u601D\u8003\uFF1A${resolvedThinkLabel}${clampedNote}`);
+            }
+            if (obsTime) tags.push(obsTime.short);
+            if (r.lastAccount) tags.push(r.lastAccount);
+            const suffix = tags.length ? en ? ` (${tags.join(" \xB7 ")})` : `\uFF08${tags.join(" \xB7 ")}\uFF09` : "";
+            if (r.lastAttribution) {
+              parts.push(en ? `Last actual model: ${r.lastAttribution}${suffix}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6B78\u5C6C\uFF1A${r.lastAttribution}${suffix}` : `\u6700\u8FD1\u5B9E\u6D4B\u5F52\u5C5E\uFF1A${r.lastAttribution}${suffix}`);
+            } else {
+              parts.push(tags.join(" \xB7 "));
+            }
+          }
+          routeNote.textContent = parts.join(" \xB7 ");
+          routeNote.title = titleParts.join(" \xB7 ");
+          routeNote.hidden = !parts.length;
+        } else {
+          routeNote.textContent = "";
+          routeNote.title = "";
+          routeNote.hidden = true;
         }
-        if (typeof next.mirrorSubscriptionSpend === "boolean") {
+        renderTierNotice(next);
+        inputTypes.textContent = next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");
+        sourceNote.textContent = next.catalogSource !== "unknown" ? en ? `Declaration source: ${next.catalogSource}` : `\u58F0\u660E\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E Gemini \u57FA\u7EBF\u58F0\u660E" : next.catalogSource}` : "";
+        switches.replaceChildren();
+        for (const setting of next.inputs) {
           const toggle = ui.h("input", "connection-switch");
           toggle.type = "checkbox";
-          toggle.checked = next.mirrorSubscriptionSpend;
           toggle.setAttribute("role", "switch");
-          toggle.setAttribute("aria-label", mirrorTitle);
-          toggle.addEventListener("change", () => void saveSwitch("pricing-mirror", toggle), { signal: ctx.signal });
-          const wrapper = ui.field(mirrorTitle, toggle);
+          toggle.checked = setting.enabled;
+          toggle.disabled = !setting.available;
+          toggle.setAttribute("aria-label", inputLabels[setting.kind]);
+          const title = !setting.declared ? en ? "Not declared by this model" : "\u8BE5\u6A21\u578B\u672A\u58F0\u660E\u652F\u6301\u6B64\u7C7B\u8F93\u5165" : !setting.available ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "This format is outside Robin native upload MIME support; use native Gemini REST or a custom uploadEndpoint" : "\u8BE5\u683C\u5F0F\u6682\u4E0D\u5728 Robin \u539F\u751F\u4E0A\u4F20\u652F\u6301\u5217\u8868\u4E2D\uFF0C\u53EF\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u6216\u914D\u7F6E\u81EA\u5B9A\u4E49 uploadEndpoint" : en ? `Requires native Gemini REST protocol or uploadEndpoint (current: ${next.protocol})` : `\u5F53\u524D ${next.protocol} \u534F\u8BAE\u9700\u914D\u7F6E uploadEndpoint \u6216\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u624D\u53EF\u53D1\u9001\u6B64\u7C7B\u9644\u4EF6` : next.attachmentsEnabled ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "Uploaded automatically via Robin native Scotty upload (images, audio, video, PDF/files) using your signed-in OAuth account; can be disabled manually" : "\u5DF2\u901A\u8FC7 Robin \u9ED8\u8BA4\u4E0A\u4F20\u901A\u9053\u81EA\u52A8\u542F\u7528\uFF08\u652F\u6301\u56FE\u7247/\u97F3\u9891/\u89C6\u9891/PDF \u7B49\uFF0C\u590D\u7528\u5F53\u524D\u767B\u5F55\u8D26\u53F7 OAuth \u9274\u6743\uFF09\uFF0C\u53EF\u6309\u7C7B\u522B\u624B\u52A8\u5173\u95ED" : en ? "Follows the model declaration; can be disabled manually" : "\u6309\u6A21\u578B\u58F0\u660E\u81EA\u52A8\u542F\u7528\uFF0C\u53EF\u624B\u52A8\u5173\u95ED" : en ? "All attachments are disabled; enabling this restores automatic attachments" : "\u5168\u90E8\u9644\u4EF6\u5DF2\u5173\u95ED\uFF1B\u5F00\u542F\u6B64\u9879\u5C06\u6062\u590D\u81EA\u52A8\u9644\u4EF6";
+          const wrapper = ui.field(inputLabels[setting.kind], toggle);
           wrapper.classList.add("connection-toggle");
+          wrapper.title = title;
           wrapper.style.cssText = "display:flex;align-items:center;gap:10px;margin:0";
-          controlsRow.append(wrapper);
+          toggle.addEventListener("change", () => void saveSwitch("input-save", toggle, { kind: setting.kind }), { signal: ctx.signal });
+          switches.append(wrapper);
         }
-        robinBillingBox.append(controlsRow);
-        if (typeof next.estimateRobinTokens === "boolean") {
-          const estDesc = ui.h("p", "tdesc", estimateHint);
-          estDesc.style.margin = "0";
-          robinBillingBox.append(estDesc);
+        mirror.replaceChildren();
+        if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean") {
+          const robinBillingBox = ui.h("div", "ggw-account-card");
+          robinBillingBox.style.cssText = "display:grid;gap:10px;margin:6px 0 10px";
+          const controlsRow = ui.h("div");
+          controlsRow.style.cssText = "display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center";
+          if (typeof next.estimateRobinTokens === "boolean") {
+            const check = ui.h("input");
+            check.type = "checkbox";
+            check.checked = next.estimateRobinTokens;
+            check.style.cssText = "width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0;flex:none";
+            check.setAttribute("aria-label", estimateTitle);
+            check.addEventListener("change", () => void saveSwitch("pricing-estimate", check), { signal: ctx.signal });
+            const checkLabel = ui.h("label");
+            checkLabel.style.cssText = "display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ink)";
+            const badge = ui.h("span", "ggw-tag warn", estimateBadgeText);
+            checkLabel.append(check, ui.h("span", null, estimateTitle), badge);
+            controlsRow.append(checkLabel);
+          }
+          if (typeof next.mirrorSubscriptionSpend === "boolean") {
+            const toggle = ui.h("input", "connection-switch");
+            toggle.type = "checkbox";
+            toggle.checked = next.mirrorSubscriptionSpend;
+            toggle.setAttribute("role", "switch");
+            toggle.setAttribute("aria-label", mirrorTitle);
+            toggle.addEventListener("change", () => void saveSwitch("pricing-mirror", toggle), { signal: ctx.signal });
+            const wrapper = ui.field(mirrorTitle, toggle);
+            wrapper.classList.add("connection-toggle");
+            wrapper.style.cssText = "display:flex;align-items:center;gap:10px;margin:0";
+            controlsRow.append(wrapper);
+          }
+          robinBillingBox.append(controlsRow);
+          if (typeof next.estimateRobinTokens === "boolean") {
+            const estDesc = ui.h("p", "tdesc", estimateHint);
+            estDesc.style.margin = "0";
+            robinBillingBox.append(estDesc);
+          }
+          if (typeof next.mirrorSubscriptionSpend === "boolean") {
+            const mirDesc = ui.h("p", "tdesc", mirrorHint);
+            mirDesc.style.margin = "0";
+            robinBillingBox.append(mirDesc);
+          }
+          mirror.append(robinBillingBox);
         }
-        if (typeof next.mirrorSubscriptionSpend === "boolean") {
-          const mirDesc = ui.h("p", "tdesc", mirrorHint);
-          mirDesc.style.margin = "0";
-          robinBillingBox.append(mirDesc);
-        }
-        mirror.append(robinBillingBox);
       }
-      fields.replaceChildren();
-      for (const [index, definition] of next.definitions.entries()) {
-        const group = ui.h("div");
-        group.style.margin = "12px 0";
-        group.append(ui.section(
-          `${definition.currency} \xB7 ${definition.basis === "equivalent" ? en ? "Subscription equivalent" : "\u8BA2\u9605\u989D\u5EA6\u6298\u7B97\u8BA1\u4EF7" : en ? "Marginal API cost" : "\u6309\u91CF\u8D39\u7528\u8BA1\u4EF7"}` + (definition.source ? ` \xB7 ${definition.source}` : "")
-        ));
-        const grid = ui.h("div");
-        grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px 18px";
-        for (const rule of definition.rules) {
-          const title = en ? rule.meter : meterNames[rule.meter] ?? rule.meter.replace("detail:cache_write_", "\u7F13\u5B58\u5199\u5165 / ");
-          const input = ui.input({ type: "number", value: String(rule.perMillion) });
-          input.min = "0";
-          input.step = "any";
-          input.setAttribute("aria-label", title);
-          input.addEventListener("input", () => {
-            rateDirty = true;
-          }, { signal: ctx.signal });
-          input.addEventListener("change", () => {
-            if (!state || !input.checkValidity() || !input.value.trim()) return;
-            const definitions = structuredClone(state.definitions).map((value) => {
-              const { timeWindows: _, ...editable } = value;
-              return { ...editable, models: [state.model], source: "webui" };
-            });
-            definitions[index].rules.find((value) => value.meter === rule.meter).perMillion = Number(input.value);
-            void save(definitions);
-          }, { signal: ctx.signal });
-          grid.append(ui.field(title, input));
+      if (!opts?.skipPricingFields) {
+        const pKey = JSON.stringify(next.definitions);
+        if (pKey !== pricingFingerprint) {
+          pricingFingerprint = pKey;
+          fields.replaceChildren();
+          for (const [index, definition] of next.definitions.entries()) {
+            const group = ui.h("div");
+            group.style.margin = "12px 0";
+            group.append(ui.section(
+              `${definition.currency} \xB7 ${definition.basis === "equivalent" ? en ? "Subscription equivalent" : "\u8BA2\u9605\u989D\u5EA6\u6298\u7B97\u8BA1\u4EF7" : en ? "Marginal API cost" : "\u6309\u91CF\u8D39\u7528\u8BA1\u4EF7"}` + (definition.source ? ` \xB7 ${definition.source}` : "")
+            ));
+            const grid = ui.h("div");
+            grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px 18px";
+            for (const rule of definition.rules) {
+              const title = en ? rule.meter : meterNames[rule.meter] ?? rule.meter.replace("detail:cache_write_", "\u7F13\u5B58\u5199\u5165 / ");
+              const input = ui.input({ type: "number", value: String(rule.perMillion) });
+              input.min = "0";
+              input.step = "any";
+              input.setAttribute("aria-label", title);
+              input.addEventListener("input", () => {
+                rateDirty = true;
+              }, { signal: ctx.signal });
+              input.addEventListener("change", () => {
+                if (!state || !input.checkValidity() || !input.value.trim()) return;
+                const definitions = structuredClone(state.definitions).map((value) => {
+                  const { timeWindows: _, ...editable } = value;
+                  return { ...editable, models: [state.model], source: "webui" };
+                });
+                definitions[index].rules.find((value) => value.meter === rule.meter).perMillion = Number(input.value);
+                void save(definitions);
+              }, { signal: ctx.signal });
+              grid.append(ui.field(title, input));
+            }
+            group.append(grid);
+            if (definition.inputBands?.length || definition.timeWindows?.length) {
+              group.append(ui.msgline(en ? "Context tiers (>200K) / time windows are included in the full rules." : "\u542B\u957F\u4E0A\u4E0B\u6587\u9636\u68AF\uFF08>200K\uFF09\u6216\u65F6\u6BB5\u89C4\u5219\uFF0C\u8BE6\u89C1\u4E0B\u65B9\u5B8C\u6574\u8BA1\u4EF7\u89C4\u5219\u3002"));
+            }
+            fields.append(group);
+          }
+          if (!next.definitions.length) {
+            fields.append(ui.msgline(en ? "No published price for this model; only token usage will be recorded." : "\u6682\u65E0\u8BE5\u6A21\u578B\u7684\u5DF2\u77E5\u516C\u5F00\u4EF7\u683C\uFF0C\u4EC5\u8BB0\u5F55\u7528\u91CF\uFF08\u53EF\u5728\u4E0B\u65B9\u624B\u52A8\u586B\u5199 JSON \u89C4\u5219\uFF09\u3002"));
+          }
         }
-        group.append(grid);
-        if (definition.inputBands?.length || definition.timeWindows?.length) {
-          group.append(ui.msgline(en ? "Context tiers (>200K) / time windows are included in the full rules." : "\u542B\u957F\u4E0A\u4E0B\u6587\u9636\u68AF\uFF08>200K\uFF09\u6216\u65F6\u6BB5\u89C4\u5219\uFF0C\u8BE6\u89C1\u4E0B\u65B9\u5B8C\u6574\u8BA1\u4EF7\u89C4\u5219\u3002"));
+        if (!jsonDirty) raw.value = JSON.stringify(next.definitions, null, 2);
+      }
+    }
+    async function runMutation(work, onError) {
+      const seq = ++mutationSeq;
+      queuedMutations++;
+      saving = true;
+      try {
+        await enqueueMutation(async () => {
+          if (ctx.signal.aborted) return;
+          await work(seq);
+        });
+      } catch (error) {
+        if (seq === mutationSeq && !ctx.signal.aborted) {
+          onError?.(seq);
+          report(error);
         }
-        fields.append(group);
+      } finally {
+        queuedMutations = Math.max(0, queuedMutations - 1);
+        saving = queuedMutations > 0;
+        if (!saving && pendingRefresh && !ctx.signal.aborted) {
+          pendingRefresh = false;
+          queueMicrotask(() => {
+            void refresh();
+          });
+        }
       }
-      if (!next.definitions.length) {
-        fields.append(ui.msgline(en ? "No published price for this model; only token usage will be recorded." : "\u6682\u65E0\u8BE5\u6A21\u578B\u7684\u5DF2\u77E5\u516C\u5F00\u4EF7\u683C\uFF0C\u4EC5\u8BB0\u5F55\u7528\u91CF\uFF08\u53EF\u5728\u4E0B\u65B9\u624B\u52A8\u586B\u5199 JSON \u89C4\u5219\uFF09\u3002"));
-      }
-      if (!jsonDirty) raw.value = JSON.stringify(next.definitions, null, 2);
     }
     async function refresh() {
-      if (busy || saving || jsonDirty || rateDirty || ctx.signal.aborted) return;
+      if (ctx.signal.aborted) return;
+      if (busy || saving) {
+        pendingRefresh = true;
+        return;
+      }
+      const startMutationSeq = mutationSeq;
+      const seq = ++refreshSeq;
       busy = true;
       try {
         const next = await ctx.invoke("pricing-state", [{ name }]);
-        if (jsonDirty || rateDirty || saving || ctx.signal.aborted) return;
-        paint(next);
+        if (ctx.signal.aborted || saving || startMutationSeq !== mutationSeq || seq !== refreshSeq) return;
+        paint(next, { skipPricingFields: jsonDirty || rateDirty });
       } catch (error) {
-        report(error);
+        if (!ctx.signal.aborted && !saving && startMutationSeq === mutationSeq) report(error);
       } finally {
         busy = false;
+        if (pendingRefresh && !saving && !ctx.signal.aborted) {
+          pendingRefresh = false;
+          queueMicrotask(() => {
+            void refresh();
+          });
+        }
       }
     }
     async function refreshCatalog() {
-      if (saving || ctx.signal.aborted) return;
-      saving = true;
+      if (ctx.signal.aborted) return;
       refreshBtn.disabled = true;
       status.textContent = en ? "Fetching model declarations & prices\u2026" : "\u6B63\u5728\u4ECE\u76EE\u5F55\u83B7\u53D6\u6A21\u578B\u58F0\u660E\u683C\u5F0F\u4E0E\u516C\u5F00\u4EF7\u683C\u2026";
       status.classList.remove("bad");
       try {
-        const next = await ctx.invoke("refresh-catalog", [{ name }]);
-        if (ctx.signal.aborted) return;
-        fingerprint = "";
-        paint(next);
-        status.textContent = en ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).` : `\u5DF2\u540C\u6B65 ${next.input.length} \u9879\u58F0\u660E\u683C\u5F0F\uFF08\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E\u57FA\u7EBF" : next.catalogSource}\uFF09\u3002`;
-      } catch (error) {
-        report(error);
+        await runMutation(async (seq) => {
+          const next = await ctx.invoke("refresh-catalog", [{ name }]);
+          if (ctx.signal.aborted) return;
+          state = next;
+          if (seq === mutationSeq) {
+            fingerprint = "";
+            pricingFingerprint = "";
+            paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            status.textContent = en ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).` : `\u5DF2\u540C\u6B65 ${next.input.length} \u9879\u58F0\u660E\u683C\u5F0F\uFF08\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E\u57FA\u7EBF" : next.catalogSource}\uFF09\u3002`;
+          }
+        });
       } finally {
-        saving = false;
         refreshBtn.disabled = false;
       }
     }
     async function saveSwitch(method, toggle, args = {}) {
-      if (!state || saving) {
+      if (!state || ctx.signal.aborted) {
         toggle.checked = !toggle.checked;
         return;
       }
-      saving = true;
+      const desired = toggle.checked;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
       toggle.disabled = true;
+      if (method === "input-save" && args.kind === "image") {
+        syncHostImageSwitch(desired);
+      }
       try {
-        const next = await ctx.invoke(method, [{ ...args, name, model: state.model, enabled: toggle.checked }]);
-        if (ctx.signal.aborted) return;
-        fingerprint = "";
-        paint(next);
-        status.textContent = en ? "Connection draft updated (click Save below)" : "\u5DF2\u66F4\u65B0\u7AEF\u70B9\u8349\u7A3F\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
-        status.classList.remove("bad");
-      } catch (error) {
-        toggle.checked = !toggle.checked;
-        report(error);
+        await runMutation(async (seq) => {
+          const next = await ctx.invoke(method, [{ ...args, name, model: modelAtClick, enabled: desired }]);
+          if (ctx.signal.aborted) return;
+          state = next;
+          if (seq === mutationSeq) {
+            fingerprint = "";
+            paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            status.textContent = en ? "Connection draft updated (click Save below)" : "\u5DF2\u66F4\u65B0\u7AEF\u70B9\u8349\u7A3F\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
+            status.classList.remove("bad");
+          }
+        }, () => {
+          if (state) {
+            fingerprint = "";
+            paint(state, { skipPricingFields: jsonDirty || rateDirty });
+          } else {
+            toggle.checked = !desired;
+          }
+        });
       } finally {
-        saving = false;
         toggle.disabled = false;
       }
     }
-    async function save(definitions, fromJson = false) {
-      if (!state || saving) return;
-      saving = true;
-      try {
-        const next = await ctx.invoke("pricing-save", [{ name, model: state.model, definitions }]);
+    async function saveImageFromHost(enabled) {
+      if (!state || ctx.signal.aborted) return;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke("input-save", [{ name, model: modelAtClick, kind: "image", enabled }]);
         if (ctx.signal.aborted) return;
+        state = next;
+        if (seq === mutationSeq) {
+          fingerprint = "";
+          paint(next, { skipPricingFields: jsonDirty || rateDirty });
+          status.textContent = en ? "Connection draft updated (click Save below)" : "\u5DF2\u66F4\u65B0\u7AEF\u70B9\u8349\u7A3F\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
+          status.classList.remove("bad");
+        }
+      }, () => {
+        if (state) {
+          fingerprint = "";
+          paint(state, { skipPricingFields: jsonDirty || rateDirty });
+        }
+      });
+    }
+    async function save(definitions, fromJson = false) {
+      if (!state || ctx.signal.aborted) return;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke("pricing-save", [{ name, model: modelAtClick, definitions }]);
+        if (ctx.signal.aborted) return;
+        state = next;
         rateDirty = false;
         if (fromJson) jsonDirty = false;
-        fingerprint = "";
-        paint(next);
-        status.textContent = en ? "Custom prices updated (click Save below)" : "\u5DF2\u66F4\u65B0\u81EA\u5B9A\u4E49\u4EF7\u683C\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
-        status.classList.remove("bad");
-      } catch (error) {
-        report(error);
-      } finally {
-        saving = false;
-      }
+        if (seq === mutationSeq) {
+          fingerprint = "";
+          pricingFingerprint = "";
+          paint(next);
+          status.textContent = en ? "Custom prices updated (click Save below)" : "\u5DF2\u66F4\u65B0\u81EA\u5B9A\u4E49\u4EF7\u683C\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
+          status.classList.remove("bad");
+        }
+      });
     }
     async function saveRaw() {
       try {
@@ -357,27 +587,34 @@ var modelSettingsPanel = {
       }
     }
     async function resetPrices() {
-      if (!state || saving) return;
-      saving = true;
-      try {
-        const next = await ctx.invoke("pricing-reset", [{ name, model: state.model }]);
+      if (!state || ctx.signal.aborted) return;
+      const modelAtClick = findHostControls().hostModelInput?.value.trim() || state.model;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke("pricing-reset", [{ name, model: modelAtClick }]);
         if (ctx.signal.aborted) return;
+        state = next;
         jsonDirty = false;
         rateDirty = false;
-        fingerprint = "";
-        paint(next);
-        status.textContent = en ? "Restored automatic prices (click Save below)" : "\u5DF2\u6062\u590D\u81EA\u52A8\u4EF7\u683C\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
-        status.classList.remove("bad");
-      } catch (error) {
-        report(error);
-      } finally {
-        saving = false;
-      }
+        if (seq === mutationSeq) {
+          fingerprint = "";
+          pricingFingerprint = "";
+          paint(next);
+          status.textContent = en ? "Restored automatic prices (click Save below)" : "\u5DF2\u6062\u590D\u81EA\u52A8\u4EF7\u683C\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
+          status.classList.remove("bad");
+        }
+      });
     }
+    subscribePanelSync((ev) => {
+      if (ev.instanceName !== name || ctx.signal.aborted) return;
+      if (ev.kind === "gateway" || ev.kind === "quota" || ev.kind === "routing") {
+        void refresh();
+      }
+    }, ctx.signal);
     raw.addEventListener("input", () => {
       jsonDirty = true;
     }, { signal: ctx.signal });
     ctx.guardLeave(() => jsonDirty || rateDirty ? en ? "Unapplied model setting changes" : "\u6A21\u578B\u8BA1\u4EF7\u4FEE\u6539\u5C1A\u672A\u5E94\u7528" : null);
+    bindHostControls();
     await refresh();
     ctx.interval(() => {
       void refresh();
@@ -387,10 +624,6 @@ var modelSettingsPanel = {
 
 // src/webui/client.ts
 var isZh = (ctx) => ctx.language === "zh" || ctx.language === "zh-Hant";
-var panelSyncListeners = /* @__PURE__ */ new Set();
-function broadcastPanelSync(ev) {
-  for (const listener of panelSyncListeners) listener(ev);
-}
 function setPanelTitle(root, title) {
   const heading = root.closest("details.connection-section")?.querySelector(":scope > summary h3");
   if (heading && heading.textContent !== title) {
@@ -988,6 +1221,13 @@ var authPanel = {
         card.append(renderInlineAccountQuota(acct, routing, barMode));
       }
       card.append(meta);
+      const tierHint = protocol === "robin" ? robinTierContextHint(acct.plan) : void 0;
+      if (tierHint) {
+        card.append(ui.h("div", "ggw-tier-inline", t(
+          `${tierHint.planLabel} \u5C42\u7EA7\u5B98\u65B9\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${tierHint.limitLabel}\uFF08${tierHint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6CE8\u610F\u5728\u4E0B\u65B9\u6A21\u578B\u8BBE\u7F6E\u4E2D\u8C03\u6574\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u3002`,
+          `${tierHint.planLabel} tier official context window is ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens); please adjust Context window below.`
+        )));
+      }
       if (acct.authInvalidReason || acct.cooldownReason || acct.lastError) {
         const errText = acct.authInvalid ? t(
           `\u8BA4\u8BC1\u5DF2\u5931\u6548\u5E76\u5DF2\u6682\u505C\u8C03\u5EA6\uFF08\u8BF7\u91CD\u65B0\u8BA4\u8BC1\u6216\u79FB\u9664\uFF09\uFF1A${acct.authInvalidReason || acct.lastError || ""}`,
@@ -1242,8 +1482,7 @@ var authPanel = {
         void refresh();
       }
     };
-    panelSyncListeners.add(onPanelSync);
-    signal.addEventListener("abort", () => panelSyncListeners.delete(onPanelSync), { once: true });
+    subscribePanelSync(onPanelSync, signal);
     await refresh();
     ctx.interval(() => {
       void refresh();
@@ -1595,9 +1834,16 @@ var quotaPanel = {
         }
         card.append(bars);
       }
-      if (acct.creditsRemaining !== void 0 || acct.userTier) {
+      const tierHint = currentProtocol === "robin" ? robinTierContextHint(acct.plan, acct.userTier) : void 0;
+      if (acct.creditsRemaining !== void 0 || acct.userTier || tierHint) {
         const foot = ui.h("div", "ggw-quota-card-foot");
         if (acct.userTier) foot.append(ui.h("span", "mono", acct.userTier));
+        if (tierHint) {
+          foot.append(ui.h("span", "ggw-tier-inline", t(
+            `\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF1A${tierHint.limitLabel}\uFF08${tierHint.recommendedTokens} tokens\uFF0C\u6CE8\u610F\u8C03\u6574\uFF09`,
+            `Context limit: ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens; adjust accordingly)`
+          )));
+        }
         if (acct.creditsRemaining !== void 0) {
           foot.append(ui.h("span", "", t(`\u8D85\u989D Credits\uFF1A${acct.creditsRemaining}`, `Overage Credits: ${acct.creditsRemaining}`)));
         }
@@ -1738,8 +1984,7 @@ var quotaPanel = {
         void fetchQuota(false);
       }
     };
-    panelSyncListeners.add(onPanelSync);
-    signal.addEventListener("abort", () => panelSyncListeners.delete(onPanelSync), { once: true });
+    subscribePanelSync(onPanelSync, signal);
     const initialRoutes = await loadRoutesState();
     if (!initialRoutes || initialRoutes.protocol === "robin" || initialRoutes.quotaEndpoint.trim()) {
       await fetchQuota(false);

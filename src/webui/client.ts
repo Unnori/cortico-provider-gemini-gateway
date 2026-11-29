@@ -2,8 +2,10 @@ import type { WebUiClientBundle, WebUiPanel, WebUiPanelContext } from 'cortico/w
 import type { AccountRoutingMode, AuthMode } from '../options.ts';
 import type { AccountQuotaSnapshot, QuotaBarMode, QuotaSnapshot, QuotaWindow } from '../quota.ts';
 import { maskEmail } from '../redact.ts';
+import { robinTierContextHint } from '../robin-tier.ts';
 import type { GatewayProtocol } from '../shim.ts';
 import { modelSettingsPanel } from './model-panel.ts';
+import { broadcastPanelSync, subscribePanelSync, type PanelSyncEvent } from './panel-sync.ts';
 import type {
   AuthAccountItem,
   AuthPanelStatus,
@@ -15,17 +17,6 @@ import type {
 import './style.css';
 
 const isZh = (ctx: WebUiPanelContext) => ctx.language === 'zh' || ctx.language === 'zh-Hant';
-
-type PanelSyncEvent =
-  | { kind: 'mask'; instanceName: string; source: 'auth' | 'quota' }
-  | { kind: 'quota-bar-mode'; instanceName: string; mode: QuotaBarMode }
-  | { kind: 'routing'; instanceName: string; routing: AccountRoutingMode }
-  | { kind: 'quota'; instanceName: string; source: 'auth' | 'quota' }
-  | { kind: 'gateway'; instanceName: string; protocol: GatewayProtocol; isOfficialGemini: boolean; authMode: AuthMode; authEnabled: boolean };
-const panelSyncListeners = new Set<(ev: PanelSyncEvent) => void>();
-function broadcastPanelSync(ev: PanelSyncEvent): void {
-  for (const listener of panelSyncListeners) listener(ev);
-}
 
 function setPanelTitle(root: HTMLElement, title: string): void {
   const heading = root.closest('details.connection-section')?.querySelector(':scope > summary h3');
@@ -698,6 +689,13 @@ const authPanel: WebUiPanel = {
         card.append(renderInlineAccountQuota(acct, routing, barMode));
       }
       card.append(meta);
+      const tierHint = protocol === 'robin' ? robinTierContextHint(acct.plan) : undefined;
+      if (tierHint) {
+        card.append(ui.h('div', 'ggw-tier-inline', t(
+          `${tierHint.planLabel} 层级官方上下文窗口为 ${tierHint.limitLabel}（${tierHint.recommendedTokens} tokens），请注意在下方模型设置中调整「上下文窗口」。`,
+          `${tierHint.planLabel} tier official context window is ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens); please adjust Context window below.`,
+        )));
+      }
       if (acct.authInvalidReason || acct.cooldownReason || acct.lastError) {
         const errText = acct.authInvalid
           ? t(
@@ -1007,8 +1005,7 @@ const authPanel: WebUiPanel = {
         void refresh();
       }
     };
-    panelSyncListeners.add(onPanelSync);
-    signal.addEventListener('abort', () => panelSyncListeners.delete(onPanelSync), { once: true });
+    subscribePanelSync(onPanelSync, signal);
 
     await refresh();
     ctx.interval(() => { void refresh(); }, 2000);
@@ -1426,9 +1423,16 @@ const quotaPanel: WebUiPanel = {
         card.append(bars);
       }
 
-      if (acct.creditsRemaining !== undefined || acct.userTier) {
+      const tierHint = currentProtocol === 'robin' ? robinTierContextHint(acct.plan, acct.userTier) : undefined;
+      if (acct.creditsRemaining !== undefined || acct.userTier || tierHint) {
         const foot = ui.h('div', 'ggw-quota-card-foot');
         if (acct.userTier) foot.append(ui.h('span', 'mono', acct.userTier));
+        if (tierHint) {
+          foot.append(ui.h('span', 'ggw-tier-inline', t(
+            `上下文窗口：${tierHint.limitLabel}（${tierHint.recommendedTokens} tokens，注意调整）`,
+            `Context limit: ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens; adjust accordingly)`,
+          )));
+        }
         if (acct.creditsRemaining !== undefined) {
           foot.append(ui.h('span', '', t(`超额 Credits：${acct.creditsRemaining}`, `Overage Credits: ${acct.creditsRemaining}`)));
         }
@@ -1590,8 +1594,7 @@ const quotaPanel: WebUiPanel = {
         void fetchQuota(false);
       }
     };
-    panelSyncListeners.add(onPanelSync);
-    signal.addEventListener('abort', () => panelSyncListeners.delete(onPanelSync), { once: true });
+    subscribePanelSync(onPanelSync, signal);
 
     const initialRoutes = await loadRoutesState();
     if (!initialRoutes || initialRoutes.protocol === 'robin' || initialRoutes.quotaEndpoint.trim()) {

@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { geminiBaseline } from '../src/catalog.ts';
 import provider from '../src/index.ts';
 import { automaticPriceForModel, resolveProviderPrices } from '../src/pricing.ts';
+import { buildRobinRouteSummary, robinTierContextHint } from '../src/robin-models.ts';
 import {
   inputCapabilities,
   MODEL_SETTINGS_PANEL,
@@ -214,5 +215,132 @@ describe('model declared formats and automatic pricing (opencode style)', () => 
     expect(provider.accepts(restricted, restricted.spec!, 'audio/wav')).toBe(false);
     expect(provider.accepts(restricted, restricted.spec!, 'video/mp4')).toBe(false);
     expect(provider.accepts(restricted, restricted.spec!, 'application/pdf')).toBe(false);
+  });
+
+  it('defaults multimodal images on when omitted, preserves explicit false, and syncs on manual model changes', async () => {
+    const legacyRobin: LLMProviderEntry = {
+      kind: provider.id,
+      baseUrl: 'https://robinfrontend-pa.googleapis.com',
+      spec: { model: 'gemini-robin-fast', thinking: true, contextWindow: 65_536 },
+      options: { protocol: 'robin', authMode: 'oauth' },
+    };
+    expect(provider.accepts(legacyRobin, legacyRobin.spec!, 'image/png')).toBe(true);
+    expect(provider.normalize!(legacyRobin).multimodal).toBe(true);
+
+    const disabledRobin: LLMProviderEntry = { ...legacyRobin, multimodal: false };
+    expect(provider.accepts(disabledRobin, disabledRobin.spec!, 'image/png')).toBe(false);
+    expect(provider.normalize!(disabledRobin).multimodal).toBe(false);
+
+    const textOnlyRpc: LLMProviderEntry = {
+      kind: provider.id,
+      baseUrl: 'https://rpc.example.com',
+      spec: { model: 'gemini-2.5-pro', thinking: true },
+      options: { protocol: 'rpc', generationEndpoint: '/gen' },
+    };
+    expect(provider.accepts(textOnlyRpc, textOnlyRpc.spec!, 'image/png')).toBe(false);
+    expect(provider.normalize!(textOnlyRpc).multimodal).toBeUndefined();
+
+    const uploadRpc: LLMProviderEntry = {
+      ...textOnlyRpc,
+      options: { ...textOnlyRpc.options, uploadEndpoint: '/upload' },
+    };
+    expect(provider.accepts(uploadRpc, uploadRpc.spec!, 'image/png')).toBe(true);
+    expect(provider.normalize!(uploadRpc).multimodal).toBe(true);
+
+    const root = mkdtempSync(join(tmpdir(), 'gemini-gateway-model-default-'));
+    try {
+      let currentEntry: LLMProviderEntry = structuredClone(legacyRobin);
+      const ui = provider.webUi!({
+        language: 'zh',
+        editing: true,
+        entries: () => [{ name: 'local-robin', entry: currentEntry }],
+        instance: name => provider.create(name, currentEntry, {
+          stateDir: join(root, name),
+          secret: () => 'test-key',
+          readBlob: () => null,
+          keepThinking: () => false,
+          log: nullLogger(),
+        }),
+        save: (_name, next) => { currentEntry = structuredClone(next); },
+      });
+
+      const initialState = await ui.invoke!(MODEL_SETTINGS_PANEL, 'pricing-state', [{ name: 'local-robin' }]) as ModelSettings;
+      expect(initialState.inputs.find(i => i.kind === 'image')?.enabled).toBe(true);
+      expect(initialState.configuredContextWindow).toBe(65_536);
+
+      // Simulate user manually typing a new model name directly into host input before toggling another switch.
+      currentEntry.spec = { ...currentEntry.spec!, model: 'gemini-2.5-flash' };
+      const afterAudioToggle = await ui.invoke!(MODEL_SETTINGS_PANEL, 'input-save', [{
+        name: 'local-robin',
+        model: 'gemini-robin-fast',
+        kind: 'audio',
+        enabled: false,
+      }]) as ModelSettings;
+      expect(afterAudioToggle.model).toBe('gemini-2.5-flash');
+      expect(afterAudioToggle.inputs.find(i => i.kind === 'image')?.enabled).toBe(true);
+      expect(afterAudioToggle.inputs.find(i => i.kind === 'audio')?.enabled).toBe(false);
+      expect(currentEntry.multimodal).toBe(true);
+
+      // Explicit opt-out persists cleanly.
+      const optedOut = await ui.invoke!(MODEL_SETTINGS_PANEL, 'input-save', [{
+        name: 'local-robin',
+        model: 'gemini-2.5-flash',
+        kind: 'image',
+        enabled: false,
+      }]) as ModelSettings;
+      expect(optedOut.inputs.find(i => i.kind === 'image')?.enabled).toBe(false);
+      expect(currentEntry.multimodal).toBe(false);
+
+      // Applying preset restores image support only when not explicitly disabled or sets default on fresh entries.
+      delete currentEntry.multimodal;
+      await ui.invoke!('gateway', 'apply-preset', [{ name: 'local-robin', preset: 'gemini' }]);
+      expect(currentEntry.multimodal).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports verified Robin context window limits for Free (32K) and Plus (128K) plans', () => {
+    expect(robinTierContextHint('Free', 'TIER_BASIC')).toEqual({
+      tier: 'free',
+      planLabel: 'Free',
+      recommendedTokens: 32_768,
+      limitLabel: '32K',
+    });
+    expect(robinTierContextHint(undefined, 'TIER0')).toMatchObject({
+      tier: 'free',
+      recommendedTokens: 32_768,
+      limitLabel: '32K',
+    });
+    expect(robinTierContextHint('Plus', 'TIER_PLUS')).toEqual({
+      tier: 'plus',
+      planLabel: 'Plus',
+      recommendedTokens: 131_072,
+      limitLabel: '128K',
+    });
+    expect(robinTierContextHint(undefined, 'TIER_LITE')).toMatchObject({
+      tier: 'plus',
+      recommendedTokens: 131_072,
+      limitLabel: '128K',
+    });
+    expect(robinTierContextHint(undefined, 'TIER_HELIUM')).toMatchObject({
+      tier: 'plus',
+      recommendedTokens: 131_072,
+      limitLabel: '128K',
+    });
+    expect(robinTierContextHint('Pro', 'TIER1')).toBeUndefined();
+    expect(robinTierContextHint('Ultra', 'TIER2')).toBeUndefined();
+
+    const freeSummary = buildRobinRouteSummary({
+      model: 'gemini-robin-fast',
+      plan: 'Free',
+      userTier: 'TIER_BASIC',
+    });
+    expect(freeSummary.contextHint).toEqual({
+      tier: 'free',
+      planLabel: 'Free',
+      recommendedTokens: 32_768,
+      limitLabel: '32K',
+    });
   });
 });

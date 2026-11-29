@@ -32,6 +32,7 @@ export interface InputCapabilities extends ModelInputs {
 }
 
 export interface ModelSettings extends ModelInputs {
+  configuredContextWindow?: number | null;
   automatic: boolean;
   mirrorSubscriptionSpend: boolean | null;
   estimateRobinTokens: boolean | null;
@@ -58,7 +59,7 @@ export function acceptsGatewayMime(entry: LLMProviderEntry, meta: ModelMetadata 
   const type = canonicalMime(mime);
   if (type !== 'text/plain' && cfg.attachments === 'off') return false;
   if (!protocolSupportsMime(entry, type)) return false;
-  if (type.startsWith('image/') && !entry.multimodal) return false;
+  if (type.startsWith('image/') && entry.multimodal === false) return false;
   if (type.startsWith('audio/') && cfg.inputAudio === false) return false;
   if (type.startsWith('video/') && cfg.inputVideo === false) return false;
   if (!/^(image|audio|video)\//.test(type) && type !== 'text/plain' && cfg.inputFiles === false) return false;
@@ -129,6 +130,7 @@ export function modelSettings(
   const estimateRobinTokens = cfg.protocol === 'robin' ? cfg.estimateRobinTokens !== false : null;
   return {
     ...inputs,
+    configuredContextWindow: entry.spec?.contextWindow ?? null,
     automatic: !matching.length,
     mirrorSubscriptionSpend,
     estimateRobinTokens,

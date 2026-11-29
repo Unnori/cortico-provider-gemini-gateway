@@ -252,6 +252,29 @@
   color: var(--danger);
   word-break: break-word;
 }
+.ggw-tier-notice {
+  margin: 4px 0 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--sheet-2);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.ggw-tier-notice.warn {
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--line-2));
+  background: color-mix(in srgb, var(--warn) 10%, var(--sheet-2));
+}
+.ggw-tier-notice.ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2));
+  background: color-mix(in srgb, var(--ok) 7%, var(--sheet-2));
+}
+.ggw-tier-inline {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--warn);
+}
 
 /* The model-settings panel owns multimodal toggles too. Hide the host's duplicate
    switch only after our toggles render inside this connection's flow. */

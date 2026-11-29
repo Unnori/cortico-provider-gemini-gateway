@@ -1,0 +1,639 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ModelSettings } from '../src/webui/model-settings.ts';
+import { broadcastPanelSync } from '../src/webui/panel-sync.ts';
+
+type ListenerEntry = {
+  fn: (ev: Event) => void;
+  once: boolean;
+};
+
+class FakeClassList {
+  private readonly tokens = new Set<string>();
+
+  add(...names: string[]): void {
+    for (const name of names) {
+      for (const token of name.split(/\s+/)) {
+        if (token) this.tokens.add(token);
+      }
+    }
+  }
+
+  remove(...names: string[]): void {
+    for (const name of names) {
+      this.tokens.delete(name);
+    }
+  }
+
+  toggle(name: string, force?: boolean): boolean {
+    if (force === true) {
+      this.tokens.add(name);
+      return true;
+    }
+    if (force === false) {
+      this.tokens.delete(name);
+      return false;
+    }
+    if (this.tokens.has(name)) {
+      this.tokens.delete(name);
+      return false;
+    }
+    this.tokens.add(name);
+    return true;
+  }
+
+  contains(name: string): boolean {
+    return this.tokens.has(name);
+  }
+
+  toString(): string {
+    return [...this.tokens].join(' ');
+  }
+}
+
+class FakeElement {
+  readonly tagName: string;
+  readonly classList = new FakeClassList();
+  readonly children: FakeElement[] = [];
+  readonly attributes = new Map<string, string>();
+  readonly style: { cssText: string; margin: string } = { cssText: '', margin: '' };
+  parent: FakeElement | null = null;
+  textContent = '';
+  hidden = false;
+  title = '';
+  type = '';
+  checked = false;
+  disabled = false;
+  value = '';
+  min = '';
+  step = '';
+  rows = 0;
+  private readonly listeners = new Map<string, ListenerEntry[]>();
+
+  constructor(tag: string, cls?: string | null, text?: string) {
+    this.tagName = tag.toLowerCase();
+    if (cls) this.className = cls;
+    if (text !== undefined) this.textContent = text;
+  }
+
+  get className(): string {
+    return this.classList.toString();
+  }
+
+  set className(value: string) {
+    for (const token of this.className.split(/\s+/)) {
+      if (token) this.classList.remove(token);
+    }
+    this.classList.add(value);
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, String(value));
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  checkValidity(): boolean {
+    return true;
+  }
+
+  append(...nodes: Array<FakeElement | string>): void {
+    for (const node of nodes) {
+      if (typeof node === 'string') {
+        this.textContent += node;
+      } else {
+        node.parent = this;
+        this.children.push(node);
+      }
+    }
+  }
+
+  replaceChildren(...nodes: Array<FakeElement | string>): void {
+    for (const child of this.children) {
+      child.parent = null;
+    }
+    this.children.length = 0;
+    this.append(...nodes);
+  }
+
+  addEventListener(type: string, fn: (ev: Event) => void, opts?: { signal?: AbortSignal; once?: boolean }): void {
+    if (opts?.signal?.aborted) return;
+    const list = this.listeners.get(type) ?? [];
+    const entry: ListenerEntry = { fn, once: Boolean(opts?.once) };
+    list.push(entry);
+    this.listeners.set(type, list);
+    opts?.signal?.addEventListener('abort', () => {
+      const cur = this.listeners.get(type);
+      if (!cur) return;
+      const idx = cur.indexOf(entry);
+      if (idx >= 0) cur.splice(idx, 1);
+    }, { once: true });
+  }
+
+  dispatchEvent(ev: Event): boolean {
+    const list = [...(this.listeners.get(ev.type) ?? [])];
+    for (const entry of list) {
+      if (entry.once) {
+        const cur = this.listeners.get(ev.type);
+        const idx = cur?.indexOf(entry) ?? -1;
+        if (cur && idx >= 0) cur.splice(idx, 1);
+      }
+      entry.fn(ev);
+    }
+    return true;
+  }
+
+  closest(selector: string): FakeElement | null {
+    let cur: FakeElement | null = this;
+    while (cur) {
+      if (matchesSimpleSelector(cur, selector)) return cur;
+      cur = cur.parent;
+    }
+    return null;
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const branches = selector.split(',').map(s => s.trim()).filter(Boolean);
+    const out: FakeElement[] = [];
+    for (const branch of branches) {
+      for (const hit of querySelectorSingle(this, branch)) {
+        if (!out.includes(hit)) out.push(hit);
+      }
+    }
+    return out;
+  }
+}
+
+function matchesSimpleSelector(el: FakeElement, selector: string): boolean {
+  let rest = selector.trim();
+  if (!rest) return false;
+
+  const attrMatches: Array<[string, string]> = [];
+  rest = rest.replace(/\[([^=\]]+)="([^"]*)"\]/g, (_m, k: string, v: string) => {
+    attrMatches.push([k.trim(), v]);
+    return '';
+  });
+
+  const parts = rest.split('.');
+  const tag = parts[0]?.trim().toLowerCase();
+  if (tag && el.tagName !== tag) return false;
+  for (let i = 1; i < parts.length; i++) {
+    const cls = parts[i]?.trim();
+    if (cls && !el.classList.contains(cls)) return false;
+  }
+  for (const [k, v] of attrMatches) {
+    const actual = k === 'type' ? (el.type || el.getAttribute('type') || '') : (el.getAttribute(k) ?? '');
+    if (actual !== v) return false;
+  }
+  return true;
+}
+
+function collectDescendants(el: FakeElement, acc: FakeElement[] = []): FakeElement[] {
+  for (const child of el.children) {
+    acc.push(child);
+    collectDescendants(child, acc);
+  }
+  return acc;
+}
+
+function querySelectorSingle(scope: FakeElement, selector: string): FakeElement[] {
+  const tokens: Array<{ combinator: '>' | ' '; simple: string }> = [];
+  const rawParts = selector.split(/\s+/);
+  let start = 0;
+  let nextComb: '>' | ' ' = ' ';
+  if (rawParts[0] === ':scope') {
+    start = 1;
+    if (rawParts[1] === '>') {
+      nextComb = '>';
+      start = 2;
+    }
+  }
+  for (let i = start; i < rawParts.length; i++) {
+    const part = rawParts[i];
+    if (part === '>') {
+      nextComb = '>';
+      continue;
+    }
+    tokens.push({ combinator: nextComb, simple: part });
+    nextComb = ' ';
+  }
+
+  let current: FakeElement[] = [scope];
+  for (const token of tokens) {
+    const next: FakeElement[] = [];
+    for (const parent of current) {
+      const candidates = token.combinator === '>' ? parent.children : collectDescendants(parent);
+      for (const candidate of candidates) {
+        if (matchesSimpleSelector(candidate, token.simple) && !next.includes(candidate)) {
+          next.push(candidate);
+        }
+      }
+    }
+    current = next;
+  }
+  return current;
+}
+
+function createMockUi() {
+  return {
+    h(tag: string, cls?: string | null, text?: string) {
+      return new FakeElement(tag, cls, text);
+    },
+    rowbar() {
+      return new FakeElement('div', 'rowbar');
+    },
+    button(label: string, opts?: { size?: string; variant?: string; onClick?: () => void }) {
+      const btn = new FakeElement('button', undefined, label);
+      if (opts?.onClick) btn.addEventListener('click', () => opts.onClick!());
+      return btn;
+    },
+    field(label: string, control: FakeElement) {
+      const wrap = new FakeElement('div', 'field');
+      wrap.setAttribute('data-label', label);
+      wrap.append(new FakeElement('span', 'field-label', label), control);
+      return wrap;
+    },
+    input(opts?: { type?: string; value?: string }) {
+      const el = new FakeElement('input');
+      el.type = opts?.type ?? 'text';
+      el.value = opts?.value ?? '';
+      return el;
+    },
+    textarea(opts?: { rows?: number; cls?: string }) {
+      const el = new FakeElement('textarea', opts?.cls);
+      el.rows = opts?.rows ?? 4;
+      return el;
+    },
+    msgline(text?: string) {
+      return new FakeElement('p', 'msgline', text);
+    },
+    section(text: string) {
+      return new FakeElement('div', 'section-title', text);
+    },
+  };
+}
+
+function makeSettings(overrides: Partial<ModelSettings> = {}): ModelSettings {
+  return {
+    model: 'gemini-robin-fast',
+    input: ['text/plain', 'image/png', 'audio/wav', 'video/mp4', 'application/pdf'],
+    inputs: [
+      { kind: 'image', declared: true, available: true, enabled: true },
+      { kind: 'audio', declared: true, available: true, enabled: true },
+      { kind: 'video', declared: true, available: true, enabled: true },
+      { kind: 'file', declared: true, available: true, enabled: true },
+    ],
+    protocol: 'robin',
+    attachmentsEnabled: true,
+    hasUploadEndpoint: false,
+    catalogSource: 'baseline',
+    configuredContextWindow: null,
+    automatic: true,
+    mirrorSubscriptionSpend: false,
+    estimateRobinTokens: true,
+    definitions: [{
+      models: ['gemini-robin-fast'],
+      currency: 'USD',
+      basis: 'equivalent',
+      source: 'models.dev',
+      rules: [{ meter: 'uncachedInput', perMillion: 1.5 }],
+    }],
+    overrides: [],
+    ...overrides,
+  };
+}
+
+interface MountFixture {
+  flow: FakeElement;
+  root: FakeElement;
+  hostModelInput: FakeElement;
+  hostImageSwitch: FakeElement;
+  controller: AbortController;
+  intervals: Array<() => void>;
+  hostChanges: boolean[];
+  dispose: () => void;
+}
+
+async function mountPanel(
+  invoke: (method: string, args?: unknown[]) => Promise<unknown>,
+  opts: {
+    initialHostImageChecked?: boolean;
+    initialHostModel?: string;
+    language?: 'zh' | 'en' | 'zh-Hant';
+    instanceName?: string;
+  } = {},
+): Promise<MountFixture> {
+  // Dynamically load model-panel.ts so root tsconfig (without DOM lib) stays clean while Vite transforms TS.
+  const panelUrl = new URL('../src/webui/model-panel.ts', import.meta.url).href;
+  const { modelSettingsPanel } = await import(panelUrl) as {
+    modelSettingsPanel: { mount: (ctx: unknown) => Promise<void> };
+  };
+
+  const flow = new FakeElement('div', 'connection-flow');
+  const stepModel = new FakeElement('div', 'connection-step');
+  const secModel = new FakeElement('div', 'connection-section');
+  const bodyModel = new FakeElement('div', 'foldbody');
+
+  const modelField = new FakeElement('div', 'connection-field');
+  const hostModelInput = new FakeElement('input');
+  hostModelInput.type = 'text';
+  hostModelInput.value = opts.initialHostModel ?? 'gemini-robin-fast';
+  modelField.append(hostModelInput);
+
+  const imageToggleWrap = new FakeElement('div', 'connection-toggle');
+  const hostImageSwitch = new FakeElement('input', 'connection-switch');
+  hostImageSwitch.type = 'checkbox';
+  hostImageSwitch.setAttribute('role', 'switch');
+  hostImageSwitch.checked = opts.initialHostImageChecked ?? false;
+  imageToggleWrap.append(hostImageSwitch);
+
+  bodyModel.append(modelField, imageToggleWrap);
+  secModel.append(bodyModel);
+  stepModel.append(secModel);
+
+  const stepPanel = new FakeElement('div', 'connection-step');
+  const secPanel = new FakeElement('div', 'connection-section');
+  const bodyPanel = new FakeElement('div', 'foldbody');
+  const root = new FakeElement('div');
+  bodyPanel.append(root);
+  secPanel.append(bodyPanel);
+  stepPanel.append(secPanel);
+  flow.append(stepModel, stepPanel);
+
+  const hostChanges: boolean[] = [];
+  hostImageSwitch.addEventListener('change', () => {
+    hostChanges.push(hostImageSwitch.checked);
+  });
+
+  const controller = new AbortController();
+  const intervals: Array<() => void> = [];
+  const ctx = {
+    pageId: 'providers',
+    panelId: 'model-settings',
+    language: opts.language ?? 'zh',
+    root,
+    signal: controller.signal,
+    scope: { instance: opts.instanceName ?? 'gemini-main' },
+    ui: createMockUi(),
+    invoke,
+    guardLeave: () => {},
+    interval: (fn: () => void) => {
+      intervals.push(fn);
+      return { dispose: () => {} };
+    },
+  };
+
+  await modelSettingsPanel.mount(ctx);
+
+  return {
+    flow,
+    root,
+    hostModelInput,
+    hostImageSwitch,
+    controller,
+    intervals,
+    hostChanges,
+    dispose: () => controller.abort(),
+  };
+}
+
+function findPanelToggle(root: FakeElement, ariaLabel: string): FakeElement {
+  const switches = root.querySelector('.ggw-input-switches');
+  const inputs = switches?.querySelectorAll('input.connection-switch') ?? [];
+  const match = inputs.find(input => input.getAttribute('aria-label') === ariaLabel);
+  if (!match) {
+    throw new Error(`Missing panel switch for ${ariaLabel}`);
+  }
+  return match;
+}
+
+describe('model-panel host switch sync, manual model updates, and tier notices', () => {
+  const cleanups: Array<() => void> = [];
+  afterEach(() => {
+    while (cleanups.length) cleanups.pop()?.();
+    vi.useRealTimers();
+  });
+
+  it('syncs hidden host switch on mount without feedback invoke and tracks manual model changes even when rateDirty', async () => {
+    let serverModel = 'gemini-robin-fast';
+    const invoke = vi.fn(async (method: string) => {
+      if (method === 'pricing-state') {
+        return makeSettings({ model: serverModel });
+      }
+      throw new Error(`Unexpected invoke: ${method}`);
+    });
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: false });
+    cleanups.push(fx.dispose);
+
+    expect(fx.hostImageSwitch.checked).toBe(true);
+    expect(fx.hostChanges).toEqual([true]);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0][0]).toBe('pricing-state');
+
+    // Simulate user editing a numeric rate input (sets rateDirty = true), then typing a model name manually.
+    const rateInput = fx.root.querySelector('.ggw-pricing input[type="number"]');
+    expect(rateInput).toBeTruthy();
+    rateInput!.value = '99';
+    rateInput!.dispatchEvent(new Event('input'));
+
+    serverModel = 'gemini-2.5-pro';
+    fx.hostModelInput.value = 'gemini-2.5-pro';
+    fx.hostModelInput.dispatchEvent(new Event('change'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fx.root.querySelector('.ggw-model-label')?.textContent).toContain('gemini-2.5-pro');
+    // Unsaved pricing field edit stays preserved while model label & switches update!
+    expect(fx.root.querySelector('.ggw-pricing input[type="number"]')?.value).toBe('99');
+  });
+
+  it('synchronizes bidirectional toggles between model-settings Image switch and host hidden switch', async () => {
+    let imageEnabled = true;
+    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
+      if (method === 'input-save') {
+        const req = (args?.[0] ?? {}) as { kind?: string; enabled?: boolean };
+        if (req.kind === 'image') imageEnabled = Boolean(req.enabled);
+      }
+      return makeSettings({
+        inputs: [
+          { kind: 'image', declared: true, available: true, enabled: imageEnabled },
+          { kind: 'audio', declared: true, available: true, enabled: true },
+          { kind: 'video', declared: true, available: true, enabled: true },
+          { kind: 'file', declared: true, available: true, enabled: true },
+        ],
+      });
+    });
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true });
+    cleanups.push(fx.dispose);
+
+    // 1. Toggle OFF in model-settings -> host switch flips immediately and input-save persists.
+    const panelImage = findPanelToggle(fx.root, '接受图片');
+    panelImage.checked = false;
+    panelImage.dispatchEvent(new Event('change'));
+    expect(fx.hostImageSwitch.checked).toBe(false);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(imageEnabled).toBe(false);
+    expect(fx.hostImageSwitch.checked).toBe(false);
+    expect(findPanelToggle(fx.root, '接受图片').checked).toBe(false);
+
+    // 2. Toggle ON directly on host switch -> input-save persists and model-settings switch updates.
+    fx.hostImageSwitch.checked = true;
+    fx.hostImageSwitch.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(imageEnabled).toBe(true);
+    expect(fx.hostImageSwitch.checked).toBe(true);
+    expect(findPanelToggle(fx.root, '接受图片').checked).toBe(true);
+  });
+
+  it('serializes rapid toggles, prevents stale refresh clobber, and recovers cleanly after an error', async () => {
+    let imageEnabled = true;
+    let audioEnabled = true;
+    const deferredSaves: Array<{ resolve: (val: ModelSettings) => void; reject: (err: Error) => void; args: Record<string, unknown> }> = [];
+
+    const currentSnapshot = () => makeSettings({
+      inputs: [
+        { kind: 'image', declared: true, available: true, enabled: imageEnabled },
+        { kind: 'audio', declared: true, available: true, enabled: audioEnabled },
+        { kind: 'video', declared: true, available: true, enabled: true },
+        { kind: 'file', declared: true, available: true, enabled: true },
+      ],
+    });
+
+    const invoke = vi.fn((method: string, args?: unknown[]) => {
+      if (method === 'pricing-state') {
+        return Promise.resolve(currentSnapshot());
+      }
+      if (method === 'input-save') {
+        return new Promise<ModelSettings>((resolve, reject) => {
+          deferredSaves.push({ resolve, reject, args: ((args?.[0] ?? {}) as Record<string, unknown>) });
+        });
+      }
+      return Promise.reject(new Error(`Unexpected method: ${method}`));
+    });
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true });
+    cleanups.push(fx.dispose);
+
+    const imgToggle = findPanelToggle(fx.root, '接受图片');
+    const audioToggle = findPanelToggle(fx.root, '接受音频');
+
+    // Rapid clicks on Image (seq=1) and Audio (seq=2) before either finishes.
+    imgToggle.checked = false;
+    imgToggle.dispatchEvent(new Event('change'));
+    audioToggle.checked = false;
+    audioToggle.dispatchEvent(new Event('change'));
+
+    // Only the first queued mutation is sent so far.
+    await Promise.resolve();
+    expect(deferredSaves).toHaveLength(1);
+    expect(deferredSaves[0].args.kind).toBe('image');
+    expect(fx.hostImageSwitch.checked).toBe(false);
+
+    // Background polling refresh during mutation must NOT run or overwrite state.
+    fx.intervals[0]();
+    await Promise.resolve();
+    expect(invoke.mock.calls.filter(c => c[0] === 'pricing-state')).toHaveLength(1);
+
+    // Resolve Image=false -> Audio=false now dispatches.
+    imageEnabled = false;
+    deferredSaves[0].resolve(currentSnapshot());
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(deferredSaves).toHaveLength(2);
+    expect(deferredSaves[1].args.kind).toBe('audio');
+
+    // Reject Audio mutation -> error shows, Image stays false, Audio reverts to true and is interactive!
+    deferredSaves[1].reject(new Error('save failed'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const newImg = findPanelToggle(fx.root, '接受图片');
+    const newAudio = findPanelToggle(fx.root, '接受音频');
+    expect(newImg.checked).toBe(false);
+    expect(fx.hostImageSwitch.checked).toBe(false);
+    expect(newAudio.checked).toBe(true);
+    expect(newAudio.disabled).toBe(false);
+    expect(fx.root.querySelector('.msgline.bad')?.textContent).toContain('save failed');
+
+    // Subsequent click works immediately (nothing stuck in saving=true).
+    newAudio.checked = false;
+    newAudio.dispatchEvent(new Event('change'));
+    await Promise.resolve();
+    expect(deferredSaves).toHaveLength(3);
+    audioEnabled = false;
+    deferredSaves[2].resolve(currentSnapshot());
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(findPanelToggle(fx.root, '接受音频').checked).toBe(false);
+  });
+
+  it('displays Free (32K) and Plus (128K) context window warnings and reacts to panel-sync updates', async () => {
+    let settings = makeSettings({
+      configuredContextWindow: null,
+      robinRoute: {
+        plan: 'Free',
+        userTier: 'TIER_BASIC',
+        contextHint: {
+          tier: 'free',
+          planLabel: 'Free',
+          recommendedTokens: 32_768,
+          limitLabel: '32K',
+        },
+      },
+    });
+
+    const invoke = vi.fn(async () => settings);
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true, instanceName: 'tier-inst' });
+    cleanups.push(fx.dispose);
+
+    const notice = fx.root.querySelector('.ggw-tier-notice')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.classList.contains('warn')).toBe(true);
+    expect(notice.textContent).toContain('32K');
+    expect(notice.textContent).toContain('32768');
+
+    // Configured too high -> still warning showing configured size.
+    settings = makeSettings({
+      configuredContextWindow: 1_000_000,
+      robinRoute: settings.robinRoute,
+    });
+    broadcastPanelSync({ kind: 'gateway', instanceName: 'tier-inst', protocol: 'robin', isOfficialGemini: false, authMode: 'oauth', authEnabled: true });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(notice.classList.contains('warn')).toBe(true);
+    expect(notice.textContent).toContain('1000000');
+
+    // Adjusted to 32768 -> turns ok.
+    settings = makeSettings({
+      configuredContextWindow: 32_768,
+      robinRoute: settings.robinRoute,
+    });
+    broadcastPanelSync({ kind: 'quota', instanceName: 'tier-inst', source: 'quota' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(notice.classList.contains('ok')).toBe(true);
+    expect(notice.classList.contains('warn')).toBe(false);
+
+    // Switch to Plus account with 200K configured -> warns 128K (131072).
+    settings = makeSettings({
+      configuredContextWindow: 200_000,
+      robinRoute: {
+        plan: 'Plus',
+        userTier: 'TIER_PLUS',
+        contextHint: {
+          tier: 'plus',
+          planLabel: 'Plus',
+          recommendedTokens: 131_072,
+          limitLabel: '128K',
+        },
+      },
+    });
+    broadcastPanelSync({ kind: 'quota', instanceName: 'tier-inst', source: 'auth' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(notice.classList.contains('warn')).toBe(true);
+    expect(notice.textContent).toContain('128K');
+    expect(notice.textContent).toContain('131072');
+  });
+});

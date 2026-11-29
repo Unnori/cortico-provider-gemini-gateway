@@ -6,6 +6,14 @@ import {
   type RobinRoutingObservation,
   type RobinUserStatus,
 } from './robin-grpc.ts';
+import {
+  isFreePlan,
+  isPlusPlan,
+  robinTierContextHint,
+  type RobinTierContextHint,
+} from './robin-tier.ts';
+
+export { robinTierContextHint, type RobinTierContextHint };
 
 export const ROBIN_PRO_MODEL_ID = 'gemini-robin-pro';
 export const ROBIN_FAST_MODEL_ID = 'gemini-robin-fast';
@@ -20,6 +28,7 @@ export interface RobinRouteSummary {
   officialEntitled?: boolean;
   officialLabel?: string;
   ultraOnly?: boolean;
+  contextHint?: RobinTierContextHint;
   lastAttribution?: string;
   lastObservedAt?: string;
   lastAccount?: string;
@@ -52,8 +61,8 @@ export function planTierRank(plan?: string, userTier?: string): number {
   const tier = userTier?.trim().toUpperCase();
   const p = plan?.trim().toLowerCase();
   if (tier === 'TIER1' || tier === 'TIER_PRO' || tier === 'TIER_PREMIUM' || p === 'pro') return 3;
-  if (tier === 'TIER_LITE' || tier === 'TIER_PLUS' || tier === 'TIER_HELIUM' || p === 'plus') return 2;
-  if (tier === 'TIER_BASIC' || tier === 'TIER_FREE' || tier === 'TIER0' || p === 'free') return 1;
+  if (isPlusPlan(plan, userTier)) return 2;
+  if (isFreePlan(plan, userTier)) return 1;
   return p ? 1 : 0;
 }
 
@@ -117,10 +126,6 @@ export function detectRobinDowngrade(input: RobinDowngradeCheckInput): string | 
     }
   }
   return null;
-}
-
-function isFreePlan(plan?: string, userTier?: string): boolean {
-  return userTier === 'TIER_BASIC' || plan?.toLowerCase() === 'free';
 }
 
 function isPaidTier(plan?: string, userTier?: string): boolean {
@@ -351,6 +356,7 @@ export function buildRobinRouteSummary(opts: {
   );
   const downgraded = Boolean(observed && detectRobinDowngrade(observed));
   const requestedThinkingLevel = observed?.requestedThinkingLevel ?? resolved.thinkingLevel;
+  const contextHint = robinTierContextHint(plan, userTier);
   return {
     ...(plan ? { plan } : {}),
     ...(userTier ? { userTier } : {}),
@@ -360,6 +366,7 @@ export function buildRobinRouteSummary(opts: {
     ...(userStatus ? { officialEntitled: Boolean(official) } : {}),
     ...(official ? { officialLabel: `${official.modelName} (mode ${official.modeCategory})` } : {}),
     ...(ultraOnly ? { ultraOnly: true } : {}),
+    ...(contextHint ? { contextHint } : {}),
     ...(observed?.attribution ? { lastAttribution: observed.attribution } : {}),
     ...(observed?.observedAt ? { lastObservedAt: observed.observedAt } : {}),
     ...(observedAccount ? { lastAccount: observedAccount } : {}),

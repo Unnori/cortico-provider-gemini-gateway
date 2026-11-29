@@ -59,10 +59,21 @@ function tiers(language: Language): ReasoningTier[] {
 }
 
 function normalize(entry: LLMProviderEntry): LLMProviderEntry {
-  const spec = entry.spec;
-  if (spec === undefined) return entry;
+  const proto = entry.options?.protocol;
+  const uploadEp = entry.options?.uploadEndpoint;
+  const attachmentsOff = entry.options?.attachments === 'off';
+  const supportsImagesByDefault = !attachmentsOff && (
+    proto === 'robin'
+    || proto === 'gemini'
+    || ((proto === 'rpc' || proto === undefined) && typeof uploadEp === 'string' && uploadEp.trim().length > 0)
+  );
+  const baseEntry = entry.multimodal === undefined && supportsImagesByDefault
+    ? { ...entry, multimodal: true }
+    : entry;
+  const spec = baseEntry.spec;
+  if (spec === undefined) return baseEntry;
   const model = (spec as { model?: unknown }).model;
-  if (typeof model !== 'string' || !model.trim()) return { ...entry, spec: undefined };
+  if (typeof model !== 'string' || !model.trim()) return { ...baseEntry, spec: undefined };
   const nextSpec = { ...spec };
   const rawEffort = typeof nextSpec.reasoningEffort === 'string' ? nextSpec.reasoningEffort.trim().toLowerCase() : undefined;
   if (!nextSpec.thinking) {
@@ -77,7 +88,7 @@ function normalize(entry: LLMProviderEntry): LLMProviderEntry {
   } else if (rawEffort === 'max' || rawEffort === 'xhigh') {
     nextSpec.reasoningEffort = 'high';
   }
-  return { ...entry, spec: nextSpec };
+  return { ...baseEntry, spec: nextSpec };
 }
 
 export interface GatewayInstanceControl {
