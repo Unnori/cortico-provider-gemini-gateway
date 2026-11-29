@@ -1753,7 +1753,22 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       evfResult('evf_1', '[1 new event] sent image'),
       { role: 'model', parts: [{ functionCall: { name: 'read_file', id: 'c_read', args: { path: 'a.ts' } } }] },
       { role: 'user', parts: [{ functionResponse: { name: 'read_file', id: 'c_read', response: { output: 'export const x = 1;' } } }] },
+    ])).toBe(0);
+
+    expect(findLatestMediaBatchStart([
+      evfCall('evf_1'),
+      evfResult('evf_1', '[1 new event] sent image'),
+      { role: 'model', parts: [{ functionCall: { name: 'wechat_send', id: 'c_send', args: {} } }, { functionCall: { name: 'end_turn', id: 'c_end', args: {} } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'wechat_send', id: 'c_send', response: { output: 'ok' } } }, { functionResponse: { name: 'end_turn', id: 'c_end', response: { output: '[turn ended]' } } }] },
+      evfCall('evf_2'),
+      evfResult('evf_2', '[1 new event] next turn'),
     ])).toBe(3);
+
+    expect(findLatestMediaBatchStart([
+      { role: 'user', parts: [{ text: 'sent image' }] },
+      { role: 'model', parts: [{ text: 'Done.' }] },
+      { role: 'user', parts: [{ text: 'follow up' }] },
+    ])).toBe(2);
 
     expect(findLatestMediaBatchStart([
       { role: 'user', parts: [{ text: 'part 1' }] },
@@ -1940,6 +1955,38 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       ]);
       expect(receivedTextsPerTurn[4]).toContain('[Attachment omitted: oversized or excess image omitted]');
       expect(receivedTextsPerTurn[4]).not.toContain('[Earlier image omitted]');
+
+      // 6) Intermediate non-terminal tool call (e.g. web_search before answering) preserves current batch
+      //    media via cache with zero re-uploads until end_turn closes the conversational turn.
+      const duringToolLoop: GeminiRequest = {
+        model: 'gemini-4-neon',
+        contents: [
+          ...beforePreempt.contents,
+          { role: 'model', parts: [{ functionCall: { name: 'web_search', id: 'c_search', args: { q: 'flow credits' } } }] },
+          { role: 'user', parts: [{ functionResponse: { name: 'web_search', id: 'c_search', response: { output: 'Flow credits result' } } }] },
+        ],
+      };
+      await consume(client.stream(duringToolLoop));
+      expect(uploadedContentTypes).toEqual(['image/png', 'audio/wav', 'image/png', 'image/png', 'image/png', 'image/png']);
+      expect(receivedAttachmentsPerTurn[5]).toEqual([
+        { blobId: '/contrib_service/ttl_1d/batch-1', mimeType: 'image/png', name: 'image-1.png' },
+      ]);
+      expect(receivedTextsPerTurn[5]).toContain('[Attached image: image-1.png (image/png)]');
+      expect(receivedTextsPerTurn[5]).toContain('Flow credits result');
+
+      const afterToolTurnEnded: GeminiRequest = {
+        model: 'gemini-4-neon',
+        contents: [
+          ...duringToolLoop.contents,
+          { role: 'model', parts: [{ functionCall: { name: 'wechat_send', id: 'c_send', args: {} } }, { functionCall: { name: 'end_turn', id: 'c_end2', args: {} } }] },
+          { role: 'user', parts: [{ functionResponse: { name: 'wechat_send', id: 'c_send', response: { output: 'sent' } } }, { functionResponse: { name: 'end_turn', id: 'c_end2', response: { output: '[turn ended]' } } }] },
+          evfCall('evf_6'),
+          evfResult('evf_6', '[1 new event] thanks'),
+        ],
+      };
+      await consume(client.stream(afterToolTurnEnded));
+      expect(receivedAttachmentsPerTurn[6]).toEqual([]);
+      expect(receivedTextsPerTurn[6]).toContain('[Earlier image omitted]');
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

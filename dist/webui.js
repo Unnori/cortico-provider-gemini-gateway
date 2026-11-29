@@ -172,13 +172,13 @@ var modelSettingsPanel = {
       );
       return { hostImageSwitch, hostModelInput };
     }
-    function syncHostImageSwitch(enabled) {
+    function syncHostImageSwitch(enabled, notifyDraft = true) {
       const { hostImageSwitch } = findHostControls();
       if (!hostImageSwitch || hostImageSwitch.checked === enabled) return;
       syncingHostSwitch = true;
       try {
         hostImageSwitch.checked = enabled;
-        hostImageSwitch.dispatchEvent(new Event("change"));
+        if (notifyDraft) hostImageSwitch.dispatchEvent(new Event("change"));
       } finally {
         syncingHostSwitch = false;
       }
@@ -266,8 +266,10 @@ var modelSettingsPanel = {
     function paint(next, opts) {
       state = next;
       bindHostControls();
-      const imageEnabled = Boolean(next.inputs.find((item) => item.kind === "image")?.enabled);
-      syncHostImageSwitch(imageEnabled);
+      const imageSetting = next.inputs.find((item) => item.kind === "image");
+      const imageEnabled = Boolean(imageSetting?.enabled);
+      const imageConfigurable = Boolean(imageSetting?.available && imageSetting?.declared);
+      syncHostImageSwitch(imageEnabled, imageConfigurable || imageEnabled);
       const { definitions: _defs, overrides: _overrides, ...topState } = next;
       const topKey = JSON.stringify(topState);
       if (topKey !== fingerprint) {

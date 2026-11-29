@@ -179,6 +179,26 @@ function hasAbortedRoundToolMarker(turn: GeminiRequest['contents'][number] | und
   return false;
 }
 
+function isIntermediateToolTurn(
+  turn: GeminiRequest['contents'][number],
+  nextTurn: GeminiRequest['contents'][number] | undefined,
+): boolean {
+  if (turn.role !== 'model' || !nextTurn || nextTurn.role !== 'user') return false;
+  let hasFunctionCall = false;
+  for (const part of turn.parts) {
+    if (part.thought) continue;
+    if (part.functionCall) {
+      if (part.functionCall.name === 'end_turn') return false;
+      hasFunctionCall = true;
+      continue;
+    }
+    if (typeof part.text === 'string') continue;
+    return false;
+  }
+  if (!hasFunctionCall) return false;
+  return nextTurn.parts.some(part => Boolean(part.functionResponse));
+}
+
 /**
  * Returns the starting index in `contents` of the latest trailing input batch whose
  * multimodal attachments have not yet received a completed model response.
@@ -188,7 +208,11 @@ function hasAbortedRoundToolMarker(turn: GeminiRequest['contents'][number] | und
  * 2. Cortico's synthetic `external_event_frame` carrier turns (`role === 'model'`
  *    containing only `external_event_frame` calls), so back-to-back events that
  *    preempt an unfinished model generation retain media sent earlier in the batch.
- * 3. Interrupted or mid-stream-aborted model rounds whose immediately following
+ * 3. Intermediate non-terminal tool-call turns (`role === 'model'` invoking tools
+ *    such as `web_search` / `read_file` without `end_turn`, followed by `user` tool
+ *    results), so multi-step tool loops retain the user's current media until the
+ *    turn finishes rather than dropping it mid-reply.
+ * 4. Interrupted or mid-stream-aborted model rounds whose immediately following
  *    `user` turn carries a Cortico interrupt/abort tool marker, so speaking to
  *    interrupt right after sending media still carries that media into the new request.
  */
@@ -201,6 +225,10 @@ export function findLatestMediaBatchStart(contents: GeminiRequest['contents']): 
       continue;
     }
     if (isSyntheticEventFrameTurn(turn)) {
+      start = i;
+      continue;
+    }
+    if (isIntermediateToolTurn(turn, contents[i + 1])) {
       start = i;
       continue;
     }

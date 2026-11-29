@@ -636,4 +636,32 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(notice.textContent).toContain('128K');
     expect(notice.textContent).toContain('131072');
   });
+
+  it('visually clears host image switch on unavailable models without emitting a false draft opt-out', async () => {
+    let settings = makeSettings();
+    const invoke = vi.fn(async () => settings);
+    const fx = await mountPanel(invoke, { initialHostImageChecked: false, instanceName: 'tts-inst' });
+    cleanups.push(fx.dispose);
+
+    expect(fx.hostImageSwitch.checked).toBe(true);
+    expect(fx.hostChanges).toEqual([true]);
+
+    // User temporarily types a TTS-only model whose image input is undeclared/unavailable.
+    settings = makeSettings({
+      model: 'gemini-2.5-pro-preview-tts',
+      inputs: [
+        { kind: 'image', declared: false, available: false, enabled: false },
+        { kind: 'audio', declared: false, available: false, enabled: false },
+        { kind: 'video', declared: false, available: false, enabled: false },
+        { kind: 'file', declared: false, available: false, enabled: false },
+      ],
+    });
+    fx.hostModelInput.value = 'gemini-2.5-pro-preview-tts';
+    fx.hostModelInput.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // Checkbox visually updates to false, without dispatching a change event that would set entry.multimodal = false.
+    expect(fx.hostImageSwitch.checked).toBe(false);
+    expect(fx.hostChanges).toEqual([true]);
+  });
 });

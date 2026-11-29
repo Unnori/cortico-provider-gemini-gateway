@@ -291,9 +291,14 @@ describe('model declared formats and automatic pricing (opencode style)', () => 
       expect(optedOut.inputs.find(i => i.kind === 'image')?.enabled).toBe(false);
       expect(currentEntry.multimodal).toBe(false);
 
-      // Applying preset restores image support only when not explicitly disabled or sets default on fresh entries.
+      // Applying preset restores image support when omitted or upgrading from a non-upload protocol.
       delete currentEntry.multimodal;
       await ui.invoke!('gateway', 'apply-preset', [{ name: 'local-robin', preset: 'gemini' }]);
+      expect(currentEntry.multimodal).toBe(true);
+
+      await ui.invoke!('gateway', 'apply-preset', [{ name: 'local-robin', preset: 'rpc' }]);
+      currentEntry.multimodal = false;
+      await ui.invoke!('gateway', 'apply-preset', [{ name: 'local-robin', preset: 'robin' }]);
       expect(currentEntry.multimodal).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });

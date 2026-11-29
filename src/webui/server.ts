@@ -419,6 +419,20 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
 
       if (panel === 'gateway') {
         entry = ensureDraftDefaults(name, entry);
+        const supportsUpload = (protocol: string, uploadEndpoint?: unknown) => protocol === 'robin'
+          || protocol === 'gemini'
+          || (protocol === 'rpc' && typeof uploadEndpoint === 'string' && uploadEndpoint.trim().length > 0);
+        const nextPresetMultimodal = (
+          prevEntry: LLMProviderEntry,
+          nextProtocol: GatewayProtocol,
+          nextOpts: Record<string, unknown>,
+        ): boolean | undefined => {
+          const prevCfg = configuration(prevEntry);
+          const wasCapable = supportsUpload(prevCfg.protocol, prevCfg.uploadEndpoint);
+          const willCapable = nextOpts.attachments !== 'off' && supportsUpload(nextProtocol, nextOpts.uploadEndpoint);
+          if (!wasCapable && willCapable) return true;
+          return prevEntry.multimodal ?? (willCapable ? true : undefined);
+        };
         if (method === 'state') {
           const control = host.instance(name).control as GatewayInstanceControl;
           return asGatewayState(entry, control.oauth.authEnabled(entry));
@@ -439,9 +453,16 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             ? undefined
             : typeof entry.options?.credentialPrefix === 'string' ? entry.options.credentialPrefix : undefined;
           const proxyUrl = typeof entry.options?.proxyUrl === 'string' ? entry.options.proxyUrl : undefined;
-          const multimodal = entry.multimodal ?? (
-            presetId !== 'rpc' || Boolean(entry.options?.uploadEndpoint) ? true : undefined
-          );
+          const nextOptions: Record<string, unknown> = {
+            ...preset.options,
+            ...(oauthProfile ? { oauthProfile } : {}),
+            ...(accountRouting ? { accountRouting } : {}),
+            ...(apiKeyConfigured !== undefined ? { apiKeyConfigured } : {}),
+            ...(credentialHeader ? { credentialHeader } : {}),
+            ...(credentialPrefix ? { credentialPrefix } : {}),
+            ...(proxyUrl ? { proxyUrl } : {}),
+          };
+          const multimodal = nextPresetMultimodal(entry, preset.options.protocol as GatewayProtocol, nextOptions);
           const next: LLMProviderEntry = {
             ...entry,
             baseUrl: preset.baseUrl,
@@ -451,15 +472,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
               ...entry.spec,
               model: entry.spec?.model || preset.model,
             },
-            options: {
-              ...preset.options,
-              ...(oauthProfile ? { oauthProfile } : {}),
-              ...(accountRouting ? { accountRouting } : {}),
-              ...(apiKeyConfigured !== undefined ? { apiKeyConfigured } : {}),
-              ...(credentialHeader ? { credentialHeader } : {}),
-              ...(credentialPrefix ? { credentialPrefix } : {}),
-              ...(proxyUrl ? { proxyUrl } : {}),
-            },
+            options: nextOptions,
           };
           configuration(next);
           host.save(name, next);
@@ -515,11 +528,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             delete nextOptions.credentialPrefix;
           }
 
-          const multimodal = entry.multimodal ?? (
-            nextOptions.attachments !== 'off' && (nextProtocol !== 'rpc' || Boolean(nextOptions.uploadEndpoint))
-              ? true
-              : undefined
-          );
+          const multimodal = nextPresetMultimodal(entry, nextProtocol, nextOptions);
           const next: LLMProviderEntry = {
             ...entry,
             baseUrl: nextBaseUrl,

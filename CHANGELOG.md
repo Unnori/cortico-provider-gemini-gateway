@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10
+
+🖼️ 修复工具调用循环中多模态附件在续轮请求被提前省略、以及切换协议/无图模型后图片开关状态残留的问题：
+- **在非终结工具调用轮次间保留当前批媒体附件**：`findLatestMediaBatchStart()` 新增 `isIntermediateToolTurn()` 判断，当模型在正式结束当前轮次（`end_turn` 或直接文本回复）之前先发起 `web_search`、`read_file`、`office_inspect` 等工具调用并接收工具回执继续推理时，本轮刚传入的图片、音频、视频与 PDF 附件会继续保留（直接命中 10 分钟 SHA-256 上传缓存，不重复上传），避免模型查完资料回来后原本的图片被替换成 `[Earlier image omitted]`；收到 `end_turn` 或直接回复后，后续新轮次仍按原策略省略历史附件。
+- **防止切换协议或临时输入纯文本/TTS 模型时写坏 `multimodal` 草稿**：在 WebUI `model-panel.ts` 中，当当前模型或协议不支持图片上传时仅同步宿主隐藏开关的视觉勾选状态，不再触发 `change` 事件将 `entry.multimodal` 覆写为 `false`；同时在 `apply-preset` 与 `save-options` 从无上传能力的 `rpc` 切换至 `robin` / `gemini` / `official`（或配置 `uploadEndpoint`）时自动恢复启用图片支持。
+
 ## 0.2.9
 
 🖼️ 修复多模态「接受图片」开关与宿主隐藏开关不同步、手动改模型及并发点击状态问题，并新增 Robin 账号层级官方上下文窗口提示：
