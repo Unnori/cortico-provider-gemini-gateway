@@ -12,6 +12,7 @@ import {
   shouldHoldRobinCannedCandidate,
 } from '../src/client.ts';
 import { GatewayControl } from '../src/control.ts';
+import { configuration } from '../src/options.ts';
 import provider from '../src/index.ts';
 import { OAUTH_ACCOUNTS_FILE, type DesktopOAuthConfig } from '../src/oauth.ts';
 import {
@@ -642,6 +643,186 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
         'Your request may go against my [guidelines](https://gemini.google/policy-guidelines/). Would you like to try something else? 这是引用原文。',
       );
     } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('keeps firstProgressTimeoutMs disabled by default for silent-thinking streams, wires options.robinFirstProgressTimeoutMs, and caps 504/502 failover cascades', async () => {
+    // 1. configuration() validates and forwards options.robinFirstProgressTimeoutMs.
+    const baseEntry: LLMProviderEntry = {
+      kind: 'gemini-gateway',
+      baseUrl: 'https://robinfrontend-pa.googleapis.com',
+      spec: { model: 'gemini-4-neon', thinking: true },
+      options: { protocol: 'robin', authMode: 'oauth' },
+    };
+    expect(configuration(baseEntry).robinFirstProgressTimeoutMs).toBeUndefined();
+    expect(configuration({
+      ...baseEntry,
+      options: { ...baseEntry.options, robinFirstProgressTimeoutMs: 0 },
+    }).robinFirstProgressTimeoutMs).toBe(0);
+    expect(configuration({
+      ...baseEntry,
+      options: { ...baseEntry.options, robinFirstProgressTimeoutMs: 120_000 },
+    }).robinFirstProgressTimeoutMs).toBe(120_000);
+    expect(() => configuration({
+      ...baseEntry,
+      options: { ...baseEntry.options, robinFirstProgressTimeoutMs: -1 },
+    })).toThrow(/non-negative number/i);
+    expect(() => configuration({
+      ...baseEntry,
+      options: { ...baseEntry.options, robinFirstProgressTimeoutMs: '60000' as unknown as number },
+    })).toThrow(/non-negative number/i);
+
+    // 2. Local HTTP/2 server testing default opt-in behavior, provider option forwarding, and 504/502 cascade guards.
+    type Mode = 'silent-think-then-ok' | 'hang-all' | '502-empty-all';
+    let mode: Mode = 'silent-think-then-ok';
+    const seenTokens: string[] = [];
+    const openStreams: http2.ServerHttp2Stream[] = [];
+    const server = http2.createServer();
+
+    server.on('stream', (stream, headers) => {
+      stream.on('error', () => {});
+      if (headers[':path'] !== ROBIN_GRPC_PROCESS_QUERY) {
+        stream.respond({ ':status': 404 });
+        stream.end();
+        return;
+      }
+      openStreams.push(stream);
+      const token = String(headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      stream.resume();
+      stream.on('end', () => {
+        seenTokens.push(token);
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        if (mode === 'silent-think-then-ok') {
+          // Simulate Robin high-reasoning silent thinking: empty heartbeat frame, then 160ms silence before visible text.
+          stream.write(frameGrpcMessage(lengthDelimited(1014, Buffer.from('hb'))));
+          setTimeout(() => {
+            if (stream.closed || stream.destroyed) return;
+            stream.write(frameGrpcMessage(encodeProcessQueryResponse({
+              responseId: 'rc_silent_ok',
+              text: '静音深思考完成',
+              completed: true,
+            })));
+            stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+            stream.end();
+          }, 160);
+          return;
+        }
+        if (mode === 'hang-all') {
+          return;
+        }
+        // 502-empty-all
+        stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+        stream.end();
+      });
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const req: GeminiRequest = { model: 'gemini-4-neon', contents: [{ role: 'user', parts: [{ text: 'hi' }] }] };
+
+    try {
+      // 2a. Default streamRobinGrpc (firstProgressTimeoutMs omitted -> 0) survives silent thinking.
+      const frames = await consume(streamRobinGrpc({
+        baseUrl,
+        headers: new Headers({ authorization: 'Bearer tok-default' }),
+        userText: 'hi',
+        model: 'gemini-4-neon',
+        timeoutMs: 2_000,
+      }));
+      expect(frames.some(f => f.text === '静音深思考完成')).toBe(true);
+
+      // 2b. End-to-end provider.create() forwards options.robinFirstProgressTimeoutMs when explicitly configured.
+      const dir = mkdtempSync(join(tmpdir(), 'ggw-opt-first-progress-'));
+      try {
+        new GatewayControl(dir).saveOAuthConfig(JSON.stringify(TEST_OAUTH_CFG));
+        writeFileSync(join(dir, OAUTH_ACCOUNTS_FILE), JSON.stringify({
+          version: 2,
+          profile: profileHash(TEST_OAUTH_CFG),
+          primaryId: 'acct_A',
+          accounts: [
+            { id: 'acct_A', email: 'a@example.com', accessToken: 'tok-A', refreshToken: 'ra', expiresAt: Date.now() + 3_600_000 },
+          ],
+        }));
+        const optEntry: LLMProviderEntry = {
+          kind: 'gemini-gateway',
+          baseUrl,
+          spec: { model: 'gemini-4-neon', thinking: true },
+          options: {
+            protocol: 'robin',
+            authMode: 'oauth',
+            generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+            robinFirstProgressTimeoutMs: 70,
+          },
+        };
+        const instance = provider.create('gemini-gateway', optEntry, {
+          stateDir: dir,
+          secret: () => '',
+          readBlob: () => null,
+          keepThinking: () => false,
+          currentEntry: () => optEntry,
+          log: nullLogger(),
+        });
+        mode = 'hang-all';
+        seenTokens.length = 0;
+        const t0 = Date.now();
+        await expect(instance.client.respond({
+          model: 'gemini-4-neon',
+          input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'opt-in' }] }],
+        }, { origin: { instance: 'gemini-gateway', module: 'gemini-gateway', model: 'gemini-4-neon', compatibilityDomain: 'test' } })).rejects.toThrow(/timed out waiting for progress/i);
+        expect(Date.now() - t0).toBeLessThan(1_000);
+        expect(seenTokens).toEqual(['tok-A']);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+
+      // 2c. 3-account healthy pool all timing out (504): caps failover to 1 backup (2 attempts total), cools only acct_A, never touches acct_C.
+      mode = 'hang-all';
+      seenTokens.length = 0;
+      const cooled = new Set<string>();
+      const failures: { accountId: string; status: number | null }[] = [];
+      const poolClient = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinFirstProgressTimeoutMs: 70,
+        auth: {
+          accessToken: async () => 'tok-A',
+          selectAccounts: () => ['acct_A', 'acct_B', 'acct_C'],
+          isAccountCoolingDown: id => cooled.has(id),
+          accessTokenFor: async id => `tok-${id.slice(-1)}`,
+          onAccountFailure: (accountId, status) => {
+            cooled.add(accountId);
+            failures.push({ accountId, status });
+          },
+        },
+      });
+      await expect(consume(poolClient.stream(req))).rejects.toMatchObject({ name: 'GatewayError', status: 504 });
+      expect(seenTokens).toEqual(['tok-A', 'tok-B']);
+      expect(failures).toEqual([{ accountId: 'acct_A', status: 504 }]);
+      expect([...cooled]).toEqual(['acct_A']);
+
+      // 2d. When all remaining backups are already in cooldown, pre-output 504 and 502 do NOT cascade into cooled accounts.
+      seenTokens.length = 0;
+      failures.length = 0;
+      cooled.clear();
+      cooled.add('acct_B');
+      cooled.add('acct_C');
+      await expect(consume(poolClient.stream(req))).rejects.toMatchObject({ name: 'GatewayError', status: 504 });
+      expect(seenTokens).toEqual(['tok-A']);
+      expect(failures).toEqual([{ accountId: 'acct_A', status: 504 }]);
+
+      mode = '502-empty-all';
+      seenTokens.length = 0;
+      failures.length = 0;
+      await expect(consume(poolClient.stream(req))).rejects.toMatchObject({ name: 'GatewayError', status: 502 });
+      expect(seenTokens).toEqual(['tok-A']);
+      expect(failures).toEqual([{ accountId: 'acct_A', status: 502 }]);
+    } finally {
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
