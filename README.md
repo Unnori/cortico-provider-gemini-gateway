@@ -18,7 +18,7 @@
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 小提示：刚发新版未满 24 小时想抢鲜体验，记得把版本号带上，比如 `cortico-provider-gemini-gateway@0.2.11`。
+   > 小提示：刚发新版未满 24 小时想抢鲜体验，记得把版本号带上，比如 `cortico-provider-gemini-gateway@0.2.12`。
 3. 点 **「安装」**，装完 **重启 Coopanion**，去 **模型供应商 → 新建** 选它就能开喂啦！
 
 **装不上？先看这两条避坑小纸条：**
@@ -114,6 +114,7 @@
 
 - **知更鸟（Robin）模式**走的是非官方消费级接口，请合理控制频率、善用多账号分摊，别把心爱的账号累到吃红牌；要绝对稳妥直接切 **Web2API 模式** 上官方 API Key 就好。
 - 本扩展采用 **MIT** 协议开源，欢迎提 Issue 或一起来玩。
+- **贡献者致谢**：感谢 [@rtmhjx](https://github.com/rtmhjx) 等社区贡献者对稳定性与多账号调度提出的改进 PR。
 
 ---
 

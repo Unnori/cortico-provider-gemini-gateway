@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.12
+
+🛡️ 合入社区贡献者 [@rtmhjx](https://github.com/rtmhjx) 提交的稳定性改进（[#3](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/3)、[#4](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/4)），进一步优化 Robin 长对话超时容错、误触发冷却及政策拒答模板识别：
+- **新增 Robin 首帧/思考进展超时控制与 `504`/`502` 未输出前自动换号（PR [#3](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/3) by [@rtmhjx](https://github.com/rtmhjx)）**：
+  - `streamRobinGrpc()` 新增 `firstProgressTimeoutMs`（默认 `60_000` 毫秒，可通过 `<= 0` 关闭）：若请求发出后持续未收到可见正文或结束信号且无新的思考流进展（空心跳帧不计入进展），将提前判定为 `504` 超时，减少黑洞连接卡死至 180 秒整轮超时的情况；仍在持续产生思考内容时会自动延后计时。
+  - 将流完全未收到有效回包（`!received`）规范包装为 `GatewayError(502, 'generation', ...)`；当尚未向下游输出任何部分内容（`!observed`）时遇到 `504` 或 `502`，在多账号模式下可尝试切换其余账号重试并将异常账号置入 `90` 秒短冷却（已输出部分内容后仍保持不重放）。
+  - 扩展 Robin 外审/政策拒答模板识别与流式暂存前缀（补充 `'i can help with'` 开头及 `Would you like [me] to try/help/assist ... else?` 结尾变体），同时保持引用拒答原文后的正常回复放行。
+- **区分同档位思考深度限制（`downgradeReason=8`）并避免全池冷却后级联空转（PR [#4](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/4) by [@rtmhjx](https://github.com/rtmhjx)）**：
+  - 新增 `isRobinThinkingClampOnly()` 并在 `detectRobinRoutingMismatch()` 与 `recordRouting()` 中对「请求与实测 `modeCategory` 一致、无 `fallback=1`、归属未指向低阶模型系列且 `downgradeReason === 8`」的情况按同档位思考深度调整处理，仅记录 `info` 级别日志，不再作为模型不符触发换号或 `5` 分钟冷却。
+  - `GatewayControl` 新增 `isAccountCoolingDown()` 并在 `GatewayClient.stream()` 中接入检查：当剩余候选账号均已处于冷却状态时，不再因软性路由差异继续中止并级联重试其余冷却号，直接完成当前响应。
+
 ## 0.2.11
 
 🛠️ 优化 Robin 路由不一致判断与模型列表拉取逻辑，减少 `3.5 Flash-Lite` 误判与预设残留：
