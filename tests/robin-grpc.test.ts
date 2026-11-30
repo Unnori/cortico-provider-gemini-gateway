@@ -2029,7 +2029,71 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     }
   });
 
-  it('intercepts HTTP 200 Robin safety/policy refusals (including 2-frame replacement), fails over across accounts, and throws 422 without polluting history', async () => {
+  it('requires usable output despite completion signals and suppresses broken tool-call markup', async () => {
+    let frame: Parameters<typeof encodeProcessQueryResponse>[0] = {};
+    let nextFrame: typeof frame | undefined;
+    let attempts = 0;
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      attempts++;
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+        stream.end(frameGrpcMessage(encodeProcessQueryResponse({ attribution: 'Used 4 Neon model', ...frame })));
+        if (nextFrame) {
+          frame = nextFrame;
+          nextFrame = undefined;
+        }
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const client = new GatewayClient({
+        baseUrl: `http://127.0.0.1:${port}`, protocol: 'robin', generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        strictModelRouting: true, robinTransientRetryDelayMs: 0, auth: { accessToken: async () => 'mock' },
+      });
+      const request = () => consume(client.stream({
+        model: 'gemini-4-neon', contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+      }));
+      for (frame of [
+        { completed: true },
+        { text: '  ', completed: true },
+        { thought: 'Thinking', completed: true },
+        { text: '<tool_call>{"name":"send","args":{}', completed: true },
+        { text: '<tool_call>{"name":"send","args":{}</tool_call>', completed: false },
+        { thought: 'Thinking', text: '<tool_call>', completed: true },
+      ]) {
+        await expect(request()).rejects.toMatchObject({ status: 502 });
+      }
+      frame = { text: 'Some text\n<tool_call>{"name":"send"', completed: true };
+      const partial = await request();
+      expect(partial.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text).join('').trim()).toBe('Some text');
+      expect(partial.at(-1)?.candidates?.[0]?.finishReason).toBe('MAX_TOKENS');
+
+      frame = { text: 'Use the symbol <', completed: true };
+      const complete = await request();
+      expect(complete.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text).join('')).toBe(frame.text);
+      expect(complete.at(-1)?.candidates?.[0]?.finishReason).toBe('STOP');
+
+      frame = { text: '<tool_call>{"name":"done","args":{}}</tool_call>\n[User 0002]\n<tool_call>{bad}</tool_call>', completed: true };
+      const cleanTurn = await request();
+      expect(cleanTurn.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([{ functionCall: { name: 'done', args: {} } }]);
+      expect(cleanTurn.at(-1)?.candidates?.[0]?.finishReason).toBe('STOP');
+
+      attempts = 0;
+      frame = { thought: 'Unusable thought', completed: true };
+      nextFrame = { text: 'Recovered', completed: true };
+      const retried = await request();
+      expect(retried.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([{ text: 'Recovered' }]);
+      expect(attempts).toBe(2);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('returns upstream policy refusals once and preserves the last cumulative frame', async () => {
     // 1. Unit classification checks (positives and negatives).
     expect(classifyRobinCannedRejection("I'm just a language model and can't help with that.")).toBe('safety-refusal');
     expect(classifyRobinCannedRejection(
@@ -2050,214 +2114,54 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       'Let me explain the policy.\n\nSee [guidelines](https://gemini.google/policy-guidelines/) for full details.',
     )).toBeNull();
 
-    type Mode =
-      | 'multi-3-failover-ok'
-      | 'multi-3-persistent'
-      | 'single-retry-ok'
-      | 'single-persistent'
-      | 'frame2-recovered-text'
-      | 'quoted-plus-explanation'
-      | 'refusal-then-tool';
-    let mode: Mode = 'multi-3-failover-ok';
-    let callCount = 0;
-    const seenTokens: string[] = [];
+    let frames: string[] = [];
+    const requests: string[] = [];
     const server = http2.createServer();
-
     server.on('stream', (stream, headers) => {
-      if (headers[':path'] !== ROBIN_GRPC_PROCESS_QUERY) {
-        stream.respond({ ':status': 404 });
-        stream.end();
-        return;
-      }
-      callCount += 1;
-      const attemptNo = callCount;
-      seenTokens.push(String(headers.authorization ?? ''));
+      requests.push(String(headers.authorization));
       stream.resume();
       stream.on('end', () => {
         stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
-        const send = (text: string, completed = false) => {
+        for (const [index, text] of frames.entries()) {
           stream.write(frameGrpcMessage(encodeProcessQueryResponse({
-            text,
-            responseId: `rc_refusal_${attemptNo}`,
-            attribution: 'Used 4 Neon Medium model',
-            completed,
+            text, attribution: 'Used 4 Neon model', completed: index === frames.length - 1,
           })));
-        };
-
-        if (mode === 'multi-3-failover-ok') {
-          if (attemptNo === 1) {
-            send("I'm just a language model and can't help with that.");
-            send('It appears this one would go against my [guidelines](https://gemini.google/policy-guidelines/). Is there something else I can try for you?', true);
-          } else if (attemptNo === 2) {
-            send("I'm just a language model and can't help with that.");
-            send("I'm unable to assist with that particular request, as it may go against my [guidelines](https://gemini.google/policy-guidelines/).", true);
-          } else {
-            send('<tool_call>{"name":"wechat_send","args":{"text":"三号账号正常接力回复！"}}</tool_call>', true);
-          }
-        } else if (mode === 'multi-3-persistent') {
-          send("I'm just a language model and can't help with that.");
-          send('It appears this one would go against my [guidelines](https://gemini.google/policy-guidelines/). Is there something else I can try for you?', true);
-        } else if (mode === 'single-retry-ok') {
-          if (attemptNo === 1) {
-            send("I'm just a language model and can't help with that.", true);
-          } else {
-            send('<tool_call>{"name":"wechat_send","args":{"text":"单号重试避开外审啦！"}}</tool_call>', true);
-          }
-        } else if (mode === 'single-persistent') {
-          send('That request may go against my [guidelines](https://gemini.google/policy-guidelines/).', true);
-        } else if (mode === 'frame2-recovered-text') {
-          send("I'm just a language model and can't help with that.");
-          send('正常恢复后的回复', true);
-        } else if (mode === 'quoted-plus-explanation') {
-          send("I'm just a language model and can't help with that. 这句只是在引用外审日志。", true);
-        } else {
-          send("I'm just a language model and can't help with that.");
-          send("I'm just a language model and can't help with that.\n<tool_call>{\"name\":\"wechat_send\",\"args\":{\"text\":\"附带工具调用\"}}</tool_call>", true);
         }
-
         stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
         stream.end();
       });
     });
-
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const addr = server.address();
-    if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
-    const baseUrl = `http://127.0.0.1:${addr.port}`;
-
+    const port = (server.address() as { port: number }).port;
+    const refusal = "I'm just a language model and can't help with that.";
+    const revised = 'That request may go against my [guidelines](https://gemini.google/policy-guidelines/).';
+    const transient = vi.fn();
     try {
-      // 2. 3-account pool failover across 2-frame policy refusals without putting accounts into cooldown.
-      const failedAccounts: string[] = [];
-      const succeededAccounts: string[] = [];
-      const transientEvents: { accountId?: string; action: string; detail: string }[] = [];
-      const multiClient = new GatewayClient({
-        baseUrl,
-        protocol: 'robin',
-        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
-        robinTransientRetryDelayMs: 0,
-        onRobinTransientError: info => transientEvents.push({
-          accountId: info.accountId,
-          action: info.action,
-          detail: info.detail,
-        }),
-        auth: {
-          accessToken: async () => 'tok-default',
-          selectAccounts: () => ['acct_1', 'acct_2', 'acct_3'],
-          accessTokenFor: async id => `tok-${id}`,
-          onAccountFailure: id => failedAccounts.push(id),
-          onAccountSuccess: id => succeededAccounts.push(id),
-        },
-      });
-
-      mode = 'multi-3-failover-ok';
-      callCount = 0;
-      seenTokens.length = 0;
-      const res2 = await consume(multiClient.stream({
-        model: 'gemini-4-neon',
-        tools: [{ functionDeclarations: [{ name: 'wechat_send', parametersJsonSchema: { type: 'object' } }] }],
-        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-      }));
-      expect(res2.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
-        { functionCall: { name: 'wechat_send', args: { text: '三号账号正常接力回复！' } } },
-      ]);
-      expect(seenTokens).toEqual(['Bearer tok-acct_1', 'Bearer tok-acct_2', 'Bearer tok-acct_3']);
-      expect(failedAccounts).toEqual([]);
-      expect(succeededAccounts).toEqual(['acct_3']);
-      expect(transientEvents.map(e => ({ accountId: e.accountId, action: e.action }))).toEqual([
-        { accountId: 'acct_1', action: 'failover' },
-        { accountId: 'acct_2', action: 'failover' },
-      ]);
-
-      // 3. Persistent refusal across 3-account pool emits zero chunks and throws status 422.
-      mode = 'multi-3-persistent';
-      callCount = 0;
-      seenTokens.length = 0;
-      transientEvents.length = 0;
-      const emittedOnFail: unknown[] = [];
-      await expect((async () => {
-        for await (const chunk of multiClient.stream({
-          model: 'gemini-4-neon',
-          contents: [{ role: 'user', parts: [{ text: 'sensitive' }] }],
-        })) {
-          emittedOnFail.push(chunk);
+      for (const accounts of [['A'], ['A', 'B']]) {
+        const client = new GatewayClient({
+          baseUrl: `http://127.0.0.1:${port}`, protocol: 'robin', generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+          strictModelRouting: true, robinTransientRetryDelayMs: 0, onRobinTransientError: transient,
+          auth: {
+            accessToken: async () => 'default', selectAccounts: () => accounts, accessTokenFor: async id => id,
+          },
+        });
+        for (const scenario of [
+          { frames: [refusal], text: refusal },
+          { frames: [refusal, revised], text: revised },
+          { frames: [refusal, 'Normal reply'], text: 'Normal reply' },
+          { frames: [refusal, refusal + ' A quotation.'], text: refusal + ' A quotation.' },
+        ]) {
+          frames = scenario.frames;
+          requests.length = 0;
+          const chunks = await consume(client.stream({
+            model: 'gemini-4-neon', contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+          }));
+          expect(chunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text).join('')).toBe(scenario.text);
+          expect(chunks.at(-1)?.candidates?.[0]?.finishReason).toBe('STOP');
+          expect(requests).toEqual(['Bearer A']);
+          expect(transient).not.toHaveBeenCalled();
         }
-      })()).rejects.toMatchObject({ status: 422 });
-      expect(callCount).toBe(3);
-      expect(seenTokens).toEqual(['Bearer tok-acct_1', 'Bearer tok-acct_2', 'Bearer tok-acct_3']);
-      expect(emittedOnFail).toEqual([]);
-      expect(transientEvents.map(e => ({ accountId: e.accountId, action: e.action }))).toEqual([
-        { accountId: 'acct_1', action: 'failover' },
-        { accountId: 'acct_2', action: 'failover' },
-        { accountId: 'acct_3', action: 'fail' },
-      ]);
-
-      // 4. Single-account refusal retries once cleanly and throws 422 when persistent.
-      const singleEvents: { action: string }[] = [];
-      const singleClient = new GatewayClient({
-        baseUrl,
-        protocol: 'robin',
-        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
-        robinTransientRetryDelayMs: 0,
-        onRobinTransientError: info => singleEvents.push({ action: info.action }),
-        auth: { accessToken: async () => 'tok-single' },
-      });
-      mode = 'single-retry-ok';
-      callCount = 0;
-      const singleRecovered = await consume(singleClient.stream({
-        model: 'gemini-4-neon',
-        tools: [{ functionDeclarations: [{ name: 'wechat_send', parametersJsonSchema: { type: 'object' } }] }],
-        contents: [{ role: 'user', parts: [{ text: 'retry' }] }],
-      }));
-      expect(singleRecovered.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
-        { functionCall: { name: 'wechat_send', args: { text: '单号重试避开外审啦！' } } },
-      ]);
-      expect(callCount).toBe(2);
-      expect(singleEvents).toEqual([{ action: 'retry' }]);
-
-      mode = 'single-persistent';
-      callCount = 0;
-      singleEvents.length = 0;
-      await expect(consume(singleClient.stream({
-        model: 'gemini-4-neon',
-        contents: [{ role: 'user', parts: [{ text: 'still blocked' }] }],
-      }))).rejects.toMatchObject({ status: 422 });
-      expect(callCount).toBe(2);
-      expect(singleEvents).toEqual([{ action: 'retry' }, { action: 'fail' }]);
-
-      // 5. Frame-1 refusal replaced by Frame-2 normal text drops Frame 1 completely.
-      mode = 'frame2-recovered-text';
-      callCount = 0;
-      const recoveredText = await consume(singleClient.stream({
-        model: 'gemini-4-neon',
-        contents: [{ role: 'user', parts: [{ text: 'recover' }] }],
-      }));
-      expect(recoveredText.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe('正常恢复后的回复');
-      expect(callCount).toBe(1);
-
-      // 6. Quoted refusal with commentary or accompanied by tool calls passes through intact without retry.
-      mode = 'quoted-plus-explanation';
-      callCount = 0;
-      const quoted = await consume(singleClient.stream({
-        model: 'gemini-4-neon',
-        contents: [{ role: 'user', parts: [{ text: 'explain' }] }],
-      }));
-      expect(quoted.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe(
-        "I'm just a language model and can't help with that. 这句只是在引用外审日志。",
-      );
-      expect(callCount).toBe(1);
-
-      mode = 'refusal-then-tool';
-      callCount = 0;
-      const withTool = await consume(singleClient.stream({
-        model: 'gemini-4-neon',
-        tools: [{ functionDeclarations: [{ name: 'wechat_send', parametersJsonSchema: { type: 'object' } }] }],
-        contents: [{ role: 'user', parts: [{ text: 'tool' }] }],
-      }));
-      expect(withTool.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
-        { text: "I'm just a language model and can't help with that." },
-        { functionCall: { name: 'wechat_send', args: { text: '附带工具调用' } } },
-      ]);
-      expect(callCount).toBe(1);
+      }
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

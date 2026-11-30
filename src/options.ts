@@ -132,6 +132,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     inputFiles,
     mirrorSubscriptionSpend,
     estimateRobinTokens,
+    strictModelRouting: boolOpt('strictModelRouting'),
   };
 }
 

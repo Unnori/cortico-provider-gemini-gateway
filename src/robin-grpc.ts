@@ -436,6 +436,8 @@ export interface RobinModeOption {
 
 export interface RobinUserStatus {
   policy?: string;
+  /** Indicates whether account policy supplied model entitlements. */
+  hasEntitlementPolicy?: boolean;
   modes: RobinModeOption[];
   thinkingOptions: RobinThinkingOption[];
   fetchedAt: string;
@@ -1463,6 +1465,7 @@ export function decodeRobinUserStatus(bytes: Buffer, fetchedAt = new Date().toIS
 
   return {
     ...(policy ? { policy } : {}),
+    hasEntitlementPolicy: policyModeCategories.size > 0,
     modes: annotatedModes,
     thinkingOptions,
     fetchedAt,

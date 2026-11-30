@@ -277,12 +277,14 @@ describe('gateway WebUI browser OAuth, persistence, direct call, and quota panel
       expect(genNoEst.attempts[0].meters.cachedInput).toBeNull();
 
       // 5. Switch presets & options cleanly — baseUrl switches automatically with protocol!
+      currentEntry = { ...currentEntry, options: { ...currentEntry.options, strictModelRouting: true } };
       const geminiState = await ui.invoke!('gateway', 'apply-preset', [{ name: 'my-robin', preset: 'gemini' }]) as GatewayPanelState;
       expect(geminiState.protocol).toBe('gemini');
       expect(geminiState.authMode).toBe('api-key');
       expect(geminiState.baseUrl).toBe(localRobinUrl);
       const backToRobin = await ui.invoke!('gateway', 'apply-preset', [{ name: 'my-robin', preset: 'robin' }]) as GatewayPanelState;
       expect(backToRobin.protocol).toBe('robin');
+      expect(currentEntry.options?.strictModelRouting).toBe(true);
       expect(backToRobin.baseUrl).toBe('https://robinfrontend-pa.googleapis.com');
       const switchedToRpc = await ui.invoke!('gateway', 'apply-preset', [{ name: 'my-robin', preset: 'rpc' }]) as GatewayPanelState;
       expect(switchedToRpc.protocol).toBe('rpc');

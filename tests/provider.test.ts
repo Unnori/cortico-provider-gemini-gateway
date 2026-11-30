@@ -107,6 +107,7 @@ it('validates legacy thinking-without-effort configs and normalizes reasoning ef
 
 it('eagerly emits output_item.done for closed tool calls before the HTTP/2 stream finishes closing', async () => {
   const openStreams: http2.ServerHttp2Stream[] = [];
+  let sentAt = 0;
   const server = http2.createServer();
   server.on('stream', (stream, headers) => {
     if (headers[':path'] !== ROBIN_GRPC_PROCESS_QUERY) {
@@ -130,6 +131,7 @@ it('eagerly emits output_item.done for closed tool calls before the HTTP/2 strea
       ]);
       const frame = lengthDelimited(1003, lengthDelimited(1, clientParts));
       // Send complete tool call with completed=0 and deliberately keep HTTP/2 stream hanging open!
+      sentAt = Date.now();
       stream.write(frameGrpcMessage(frame));
     });
   });
@@ -156,7 +158,6 @@ it('eagerly emits output_item.done for closed tool calls before the HTTP/2 strea
       log: nullLogger(),
     }, () => () => true);
 
-    const startedAt = Date.now();
     const doneOrder: Array<{ index: number; type: string; status?: string; at: number }> = [];
     const result = await customProvider.respond({
       model: 'gemini-robin-fast',
@@ -170,12 +171,12 @@ it('eagerly emits output_item.done for closed tool calls before the HTTP/2 strea
             index: event.output_index,
             type: event.item.type,
             status: 'status' in event.item ? String(event.item.status) : undefined,
-            at: Date.now() - startedAt,
+            at: Date.now(),
           });
         }
       },
     });
-    const totalMs = Date.now() - startedAt;
+    const finishedAt = Date.now();
 
     // Reasoning (index 0) and pet_say (index 1) must BOTH emit output_item.done IMMEDIATELY,
     // well before the 450ms background tool idle timer ends the HTTP/2 stream!
@@ -183,8 +184,8 @@ it('eagerly emits output_item.done for closed tool calls before the HTTP/2 strea
       { index: 0, type: 'reasoning', status: undefined },
       { index: 1, type: 'function_call', status: 'completed' },
     ]);
-    expect(doneOrder[1].at).toBeLessThan(250);
-    expect(totalMs - doneOrder[1].at).toBeGreaterThanOrEqual(300);
+    expect(doneOrder[1].at - sentAt).toBeLessThan(250);
+    expect(finishedAt - doneOrder[1].at).toBeGreaterThanOrEqual(300);
     expect(result.response.status).toBe('completed');
     expect(result.response.output).toEqual([
       expect.objectContaining({ type: 'reasoning' }),

@@ -564,8 +564,8 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       'I can help with all sorts of things, but that request may go against my [guidelines](https://gemini.google/policy-guidelines/).\n\n以上是上游安全过滤器返回的一句常见拒答。',
     )).toBe(false);
 
-    // Streaming end-to-end verification: partial chunks held -> failover on 422 -> genuine quoted reply intact.
-    let mode: 'refusal-failover' | 'quoted-intact' = 'refusal-failover';
+    // Streaming end-to-end verification: partial refusal chunks are combined and returned intact.
+    let mode: 'refusal' | 'quoted-intact' = 'refusal';
     let attempt = 0;
     const seenTokens: string[] = [];
     const server = http2.createServer();
@@ -590,16 +590,9 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
             completed,
           })));
         };
-        if (mode === 'refusal-failover') {
-          if (curAttempt === 1) {
-            send('I can help with');
-            send('I can help with all sorts of things, but that request may go against my [guidelines](https://gemini.google/policy-guidelines/).', true);
-          } else if (curAttempt === 2) {
-            send('Your request may go against my [guidelines](https://gemini.google/policy-guidelines/). ');
-            send('Your request may go against my [guidelines](https://gemini.google/policy-guidelines/). Would you like to try something else?', true);
-          } else {
-            send('三号账号正常回复！', true);
-          }
+        if (mode === 'refusal') {
+          send('I can help with');
+          send(variants[1], true);
         } else {
           send('Your request may go against my [guidelines](https://gemini.google/policy-guidelines/). Would you like to try something else? 这是引用原文。', true);
         }
@@ -627,8 +620,8 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
         model: 'gemini-4-neon',
         contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
       }));
-      expect(seenTokens).toEqual(['Bearer tok-acct_1', 'Bearer tok-acct_2', 'Bearer tok-acct_3']);
-      expect(res.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe('三号账号正常回复！');
+      expect(seenTokens).toEqual(['Bearer tok-acct_1']);
+      expect(res.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe(variants[1]);
 
       mode = 'quoted-intact';
       attempt = 0;

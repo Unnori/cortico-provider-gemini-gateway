@@ -329,8 +329,8 @@ async function mountPanel(
   } = {},
 ): Promise<MountFixture> {
   // Dynamically load model-panel.ts so root tsconfig (without DOM lib) stays clean while Vite transforms TS.
-  const panelUrl = new URL('../src/webui/model-panel.ts', import.meta.url).href;
-  const { modelSettingsPanel } = await import(panelUrl) as {
+  const panelModule = '../src/webui/model-panel.ts';
+  const { modelSettingsPanel } = await import(panelModule) as {
     modelSettingsPanel: { mount: (ctx: unknown) => Promise<void> };
   };
 

@@ -455,6 +455,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const proxyUrl = typeof entry.options?.proxyUrl === 'string' ? entry.options.proxyUrl : undefined;
           const nextOptions: Record<string, unknown> = {
             ...preset.options,
+            ...(typeof entry.options?.strictModelRouting === 'boolean' ? { strictModelRouting: entry.options.strictModelRouting } : {}),
             ...(oauthProfile ? { oauthProfile } : {}),
             ...(accountRouting ? { accountRouting } : {}),
             ...(apiKeyConfigured !== undefined ? { apiKeyConfigured } : {}),
@@ -488,6 +489,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const nextOptions: Record<string, unknown> = protocolChanged
             ? {
                 ...preset.options,
+                ...(typeof entry.options?.strictModelRouting === 'boolean' ? { strictModelRouting: entry.options.strictModelRouting } : {}),
                 ...(typeof entry.options?.oauthProfile === 'string' ? { oauthProfile: entry.options.oauthProfile } : {}),
                 ...(typeof entry.options?.accountRouting === 'string' ? { accountRouting: entry.options.accountRouting } : {}),
                 ...(typeof entry.options?.apiKeyConfigured === 'boolean' ? { apiKeyConfigured: entry.options.apiKeyConfigured } : {}),

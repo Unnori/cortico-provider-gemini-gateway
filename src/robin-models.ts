@@ -162,6 +162,35 @@ export function detectRobinRoutingMismatch(input: RobinDowngradeCheckInput): str
   return detectRobinAttributionMismatch(input);
 }
 
+// These aliases have an explicit mapping in resolveRobinMode. Other model IDs must
+// come from the upstream catalog before strict routing can encode them.
+export function knownRobinModel(model: string): boolean {
+  return /^gemini-(?:4-(?:carbon|neon|hydrogen|argon)|robin-(?:pro|fast|flash-lite)|3\.5-flash-lite|flash-lite)$/i.test(geminiModelId(model));
+}
+
+export function checkStrictRobinRoute(input: RobinDowngradeCheckInput): 'confirmed' | 'unconfirmed' | 'different' {
+  const requested = input.requestedModeCategory;
+  const resolved = input.resolvedModeCategory;
+  const attr = input.attribution?.trim().toLowerCase() ?? '';
+  // ProcessQuery normally says "Used 4 Neon model". Only grant a positive
+  // match for a recognized full label, never for a substring in arbitrary text.
+  const label = attr.replace(/^used /, '').replace(/ model$/, '').replace(/^gemini[ -]/, '')
+    .replace(/[- ](?:low|medium|high)$/, '').replace(/\s+/g, '-');
+  const family = geminiModelId(input.requestedModel).toLowerCase().replace(/^gemini-/, '');
+  // Named models and dynamic catalog models must agree with any explicit known attribution.
+  const aliases: Record<string, string> = {
+    'robin-pro': '4-neon', 'robin-fast': '4-hydrogen',
+    'robin-flash-lite': '3.5-flash-lite', 'flash-lite': '3.5-flash-lite',
+  };
+  const expected = aliases[family] ?? family;
+  if (label === 'legacy' && expected !== 'legacy') return 'different';
+  if (label && label !== expected && /^(?:\d+(?:\.\d+)?)-(?:neon|hydrogen|carbon|argon|pro|flash(?:-lite)?)$/.test(label)) {
+    return 'different';
+  }
+  if (requested !== undefined && resolved !== undefined) return resolved === requested ? 'confirmed' : 'different';
+  return label && label === expected ? 'confirmed' : 'unconfirmed';
+}
+
 /** Backwards-compatible alias for `detectRobinRoutingMismatch`. */
 export function detectRobinDowngrade(input: RobinDowngradeCheckInput): string | null {
   return detectRobinRoutingMismatch(input);
