@@ -33,6 +33,7 @@ export interface GatewayAuthProvider {
   accessToken(force?: boolean): Promise<string>;
   enabled?: () => boolean;
   selectAccounts?: (model?: string) => string[];
+  isAccountCoolingDown?: (accountId: string) => boolean;
   accessTokenFor?: (accountId: string, force?: boolean) => Promise<string>;
   onAccountSuccess?: (accountId: string) => void;
   onAccountFailure?: (accountId: string, status: number | null, detail?: string) => void;
@@ -1044,6 +1045,13 @@ export class GatewayClient {
       for (let accountIndex = 0; accountIndex < accountCandidates.length; accountIndex++) {
         const accountId = accountCandidates[accountIndex];
         const hasNextAccount = accountIndex + 1 < accountCandidates.length;
+        // Skip abort-and-failover on soft model downgrades when every remaining candidate is already in cooldown.
+        const hasHealthyBackup = accountCandidates
+          .slice(accountIndex + 1)
+          .some(id => id !== undefined && !this.options.auth?.isAccountCoolingDown?.(id));
+        const allowDowngradeFailover = this.options.auth?.isAccountCoolingDown
+          ? hasHealthyBackup
+          : hasNextAccount;
         let body: string | undefined;
         let failoverToNext = false;
         let forceRefresh = false;
@@ -1086,7 +1094,7 @@ export class GatewayClient {
                 if (meta.observed) observed = true;
                 if (meta.completed) completed = true;
                 if (meta.downgraded !== undefined) downgradedDetail = meta.downgraded;
-              }, accountId, hasNextAccount)) {
+              }, accountId, allowDowngradeFailover)) {
                 yield chunk;
               }
               if (accountId) {
@@ -1164,9 +1172,9 @@ export class GatewayClient {
               this.options.onRobinTransientError?.({
                 accountId,
                 detail: error.message,
-                action: hasNextAccount ? 'failover' : 'fail',
+                action: allowDowngradeFailover ? 'failover' : 'fail',
               });
-              if (hasNextAccount) {
+              if (allowDowngradeFailover) {
                 failoverToNext = true;
                 break;
               }
