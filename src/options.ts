@@ -109,6 +109,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     protocol,
     authMode,
     accountRouting,
+    strictModelRouting: boolOpt('strictModelRouting'),
     generationEndpoint,
     uploadEndpoint,
     deleteEndpoint,
@@ -132,7 +133,6 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     inputFiles,
     mirrorSubscriptionSpend,
     estimateRobinTokens,
-    strictModelRouting: boolOpt('strictModelRouting'),
   };
 }
 
