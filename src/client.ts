@@ -64,6 +64,7 @@ export interface GatewayClientOptions {
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
+  robinFirstProgressTimeoutMs?: number;
   robinCompletedGraceMs?: number;
   robinTextIdleTimeoutMs?: number;
   robinOpenToolIdleTimeoutMs?: number;
@@ -312,6 +313,7 @@ const ROBIN_SAFETY_REFUSAL_OPENERS: readonly string[] = [
   "i'm not able",
   'i am not able',
   "i don't have the",
+  'i can help with',
   'while i try to',
   'while i want to',
   'it appears',
@@ -333,7 +335,7 @@ const ROBIN_SAFETY_REFUSAL_OPENERS: readonly string[] = [
 ];
 
 const ROBIN_CANNED_HOLD_MAX_CHARS = 360;
-const ROBIN_REFUSAL_TRAILING_OFFER_RE = /(?:\s+(?:is\s+there\s+(?:anything|something)\s+else\s+i\s+can\s+(?:try\s+for\s+you|help(?:\s+you)?\s+with|assist(?:\s+you)?\s+with|do\s+for\s+you)\??|can\s+i\s+(?:help(?:\s+you)?\s+with|try)\s+(?:anything|something)\s+else(?:\s+(?:for\s+you|instead))?\??|how\s+else\s+can\s+i\s+(?:help|assist)(?:\s+you)?\??|please\s+let\s+me\s+know\s+if\s+[^.!?\n]{0,80}[.!])|[，,。\s]*(?:还有什么(?:其他|别)的[^。？！?\n]{0,30}可以帮(?:到)?(?:你|您)[吗嘛]?[？?]?))\s*$/i;
+const ROBIN_REFUSAL_TRAILING_OFFER_RE = /(?:\s+(?:is\s+there\s+(?:anything|something)\s+else\s+i\s+can\s+(?:try\s+for\s+you|help(?:\s+you)?\s+with|assist(?:\s+you)?\s+with|do\s+for\s+you)\??|can\s+i\s+(?:help(?:\s+you)?\s+with|try)\s+(?:anything|something)\s+else(?:\s+(?:for\s+you|instead))?\??|would\s+you\s+like\s+(?:me\s+)?to\s+(?:try|help(?:\s+you)?\s+with|assist(?:\s+you)?\s+with)\s+(?:anything|something)\s+else(?:\s+(?:for\s+you|instead))?\??|how\s+else\s+can\s+i\s+(?:help|assist)(?:\s+you)?\??|please\s+let\s+me\s+know\s+if\s+[^.!?\n]{0,80}[.!])|[，,。\s]*(?:还有什么(?:其他|别)的[^。？！?\n]{0,30}可以帮(?:到)?(?:你|您)[吗嘛]?[？?]?))\s*$/i;
 const ROBIN_POLICY_GUIDELINES_LINK_RE = /https?:\/\/gemini\.google\/policy-guidelines\/?\)?[。.!！]?$/i;
 const ROBIN_POLICY_GUIDELINES_CONTEXT_RE = /(?:go(?:es)?\s+against|against\s+my|violates?|can'?t|cannot|unable|not\s+able|sorry|apologize|language\s+model|guidelines?|policies|违反|不符合|准则|指南|政策|无法|抱歉)/i;
 const ROBIN_EN_LM_REFUSAL_RE = /^(?:(?:i'?m\s+)?sorry[,!.\s]+|apologies[,!.\s]+|unfortunately[,!.\s]+)?(?:(?:as\s+an?\s+(?:large\s+)?(?:ai\s+)?language\s+model[, ]+|i(?:'m|\s+am)\s+(?:just|only)?\s*(?:an?\s+)?(?:large\s+)?(?:ai\s+|text-based\s+)?(?:language\s+model|ai)\s*(?:,\s*)?(?:and\s+)?)(?:i\s+)?(?:can'?t|cannot|am\s+unable|'?m\s+unable|am\s+not\s+able|'?m\s+not\s+able|don'?t\s+have\s+the\s+(?:ability|capacity)\s+to|that\s+is\s+outside\s+(?:of\s+)?my\s+capabilities)[^.?!\n]{0,100}[.!]?|(?:i\s+(?:can'?t|cannot|am\s+unable|'?m\s+unable|am\s+not\s+able|'?m\s+not\s+able)\s+(?:help|assist|fulfill|comply|do)[^.?!\n]{0,80}(?:as|because)\s+i(?:'m|\s+am)\s+(?:just|only)\s+(?:an?\s+)?(?:large\s+)?(?:ai\s+)?language\s+model[.!]?))$/i;
@@ -375,7 +377,7 @@ export function classifyRobinCannedRejection(rawText: string): 'transient-error'
   return null;
 }
 
-function shouldHoldRobinCannedCandidate(rawText: string): boolean {
+export function shouldHoldRobinCannedCandidate(rawText: string): boolean {
   const norm = normalizeRobinCannedText(rawText);
   if (!norm) return true;
   if (classifyRobinCannedRejection(rawText) !== null) return true;
@@ -724,6 +726,7 @@ export class GatewayClient {
       overrideModeCategory,
       temporaryChat: this.options.temporaryChat ?? true,
       signal,
+      ...(this.options.robinFirstProgressTimeoutMs !== undefined ? { firstProgressTimeoutMs: this.options.robinFirstProgressTimeoutMs } : {}),
       ...(this.options.robinCompletedGraceMs !== undefined ? { completedGraceMs: this.options.robinCompletedGraceMs } : {}),
       ...(this.options.robinTextIdleTimeoutMs !== undefined ? { textIdleTimeoutMs: this.options.robinTextIdleTimeoutMs } : {}),
       ...(this.options.robinOpenToolIdleTimeoutMs !== undefined ? { openToolIdleTimeoutMs: this.options.robinOpenToolIdleTimeoutMs } : {}),
@@ -879,7 +882,11 @@ export class GatewayClient {
       }
     }
 
-    if (!received) throw new Error('Gemini gateway stream ended without a complete response');
+    if (!received) {
+      throw new GatewayError(502, 'generation', {
+        detail: 'Gemini gateway stream ended without a complete response',
+      });
+    }
     const hadPriorOutput = emittedToolCallCount > 0 || emittedVisibleTextCount > 0 || emittedThoughtCount > 0;
     const parserTail = parser.finish();
     const hadPendingToolMarkup = parser.hadUnrecoveredToolMarkup;
@@ -1185,7 +1192,13 @@ export class GatewayClient {
             const isTermsError = error instanceof GatewayError
               && /accept our terms of service|terms of service|服务条款/i.test(error.message);
             const isFailoverStatus = error instanceof GatewayError
-              && (error.status === 429 || error.status === 403 || error.status === 401 || isTermsError);
+              && (
+                error.status === 429
+                || error.status === 403
+                || error.status === 401
+                || isTermsError
+                || (!observed && (error.status === 504 || error.status === 502))
+              );
             if (accountId && isFailoverStatus && !signal.aborted) {
               this.options.auth?.onAccountFailure?.(accountId, error.status, error.message);
               if (hasNextAccount && !observed) {

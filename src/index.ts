@@ -292,6 +292,8 @@ export const GEMINI_GATEWAY = {
             cooldownMs = 15 * 60_000;
           } else if (status === 401) {
             cooldownMs = 10 * 60_000;
+          } else if (status === 504 || status === 502) {
+            cooldownMs = 90_000;
           }
           const label = detail?.trim() || (status ? `HTTP ${status}` : '请求失败');
           oauth.markAccountCooldown(accountId, cooldownMs, label);

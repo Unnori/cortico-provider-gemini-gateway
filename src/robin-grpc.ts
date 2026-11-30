@@ -823,6 +823,8 @@ export interface StreamRobinGrpcOptions {
   temporaryChat?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Max time to wait before initial progress (or between thought-only progress chunks) before visible text or completion arrives (`<= 0` disables). */
+  firstProgressTimeoutMs?: number;
   /** Max time to wait for trailing frames / HTTP/2 END_STREAM after receiving `completed: true`. */
   completedGraceMs?: number;
   /** Max idle time after visible text starts arriving when `completed` has not yet arrived. */
@@ -871,6 +873,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const origin = new URL(options.baseUrl).origin;
   const path = normalizeGrpcPath(options.path ?? ROBIN_GRPC_PROCESS_QUERY);
   const timeoutMs = options.timeoutMs ?? 180_000;
+  const firstProgressTimeoutMs = options.firstProgressTimeoutMs ?? 60_000;
   const completedGraceMs = options.completedGraceMs ?? 1_000;
   const textIdleTimeoutMs = options.textIdleTimeoutMs ?? 12_000;
   const openToolIdleTimeoutMs = options.openToolIdleTimeoutMs
@@ -912,6 +915,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
 
   let req: http2.ClientHttp2Stream | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let firstProgressTimer: ReturnType<typeof setTimeout> | undefined;
   let completedTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -927,8 +931,10 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
 
   const stop = (normal: boolean) => {
     clearTimeout(timer);
+    clearTimeout(firstProgressTimer);
     clearTimeout(completedTimer);
     clearTimeout(idleTimer);
+    firstProgressTimer = undefined;
     completedTimer = undefined;
     idleTimer = undefined;
     options.signal?.removeEventListener('abort', onAbort);
@@ -972,6 +978,27 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       resolve({ value: undefined, done: true });
     }
     stop(true);
+  };
+
+  const clearFirstProgressTimer = () => {
+    clearTimeout(firstProgressTimer);
+    firstProgressTimer = undefined;
+  };
+
+  const armFirstProgressTimer = () => {
+    clearFirstProgressTimer();
+    if (closed || sawVisibleText || sawCompleted || firstProgressTimeoutMs <= 0) return;
+    firstProgressTimer = setTimeout(() => {
+      if (closed || sawVisibleText || sawCompleted) return;
+      if (grpcStatus !== null && grpcStatus !== 0) {
+        const mapped = grpcStatusToHttp(grpcStatus);
+        const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
+        fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
+        return;
+      }
+      fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out waiting for progress' }));
+    }, firstProgressTimeoutMs);
+    firstProgressTimer.unref();
   };
 
   const armCompletedTimer = () => {
@@ -1066,6 +1093,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
   }, timeoutMs);
   timer.unref();
+  armFirstProgressTimer();
   options.signal?.addEventListener('abort', onAbort, { once: true });
 
   req.on('response', inspectHeaders);
@@ -1101,11 +1129,18 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
             sawCompleted = true;
             clearTimeout(idleTimer);
             idleTimer = undefined;
+            clearFirstProgressTimer();
             if (!completedTimer) {
               armCompletedTimer();
             }
           }
         }
+      }
+      // Clear firstProgressTimer once visible text or completion arrives; otherwise reset it only on real thought progress.
+      if (sawVisibleText || sawCompleted) {
+        clearFirstProgressTimer();
+      } else if (madeProgress) {
+        armFirstProgressTimer();
       }
       // Reset the completed grace countdown if a trailing frame still delivers new text/thought content,
       // while ignoring empty/heartbeat frames so a stalled END_STREAM still closes cleanly after completedGraceMs.
