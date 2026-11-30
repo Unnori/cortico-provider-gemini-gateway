@@ -20,6 +20,7 @@ import {
   buildRobinListedModels,
   buildRobinRouteSummary,
   detectRobinRoutingMismatch,
+  isRobinThinkingClampOnly,
   robinCatalogLookupIds,
   type RobinRouteSummary,
 } from './robin-models.ts';
@@ -218,6 +219,7 @@ export const GEMINI_GATEWAY = {
           oauth.setProxyUrl(configuration(current()).proxyUrl);
           return oauth.pickAccountOrder(configuration(current()).accountRouting, model);
         },
+        isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
         accessTokenFor: (accountId, force) => {
           oauth.refreshBundledConfig();
           oauth.setProxyUrl(configuration(current()).proxyUrl);
@@ -322,6 +324,8 @@ export const GEMINI_GATEWAY = {
         host.log.debug('Robin routing observed', routingData);
         if (detectRobinRoutingMismatch(obs)) {
           host.log.warn('Robin routing differed from requested model', routingData);
+        } else if (isRobinThinkingClampOnly(obs)) {
+          host.log.info('Robin thinking level clamped by backend', routingData);
         }
       },
       onRobinTransientError: info => host.log.warn('Robin backend transient failure', info),

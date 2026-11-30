@@ -27,7 +27,13 @@ import {
 import { configuration, resolveHeaders, shouldUseOAuth, type AccountRoutingMode } from './options.ts';
 import { GatewayError } from './queue.ts';
 import { geminiModelId } from './catalog.ts';
-import { detectRobinRoutingMismatch, isUltraOnlyRobinModel, isUltraPlan, planTierRank } from './robin-models.ts';
+import {
+  detectRobinRoutingMismatch,
+  isRobinThinkingClampOnly,
+  isUltraOnlyRobinModel,
+  isUltraPlan,
+  planTierRank,
+} from './robin-models.ts';
 import {
   type AccountQuotaOption,
   type AccountQuotaSnapshot,
@@ -137,7 +143,7 @@ export function isPermanentOAuthFailure(detail?: string): boolean {
 }
 
 const ROBIN_STATUS_TTL_MS = 5 * 60_000;
-const ROBIN_QUOTA_DOWNGRADE_REASONS = new Set([2, 3, 6, 8]);
+const ROBIN_QUOTA_DOWNGRADE_REASONS = new Set([2, 3, 6]);
 export const ROBIN_DOWNGRADE_COOLDOWN_MS = 5 * 60_000;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -625,6 +631,10 @@ export class GatewayControl {
     return this.rankAccounts(routing, model, false)[0] ?? this.auth.primaryAccountId();
   }
 
+  isAccountCoolingDown(accountId: string): boolean {
+    return Boolean(this.activeCooldown(this.accountRuntime.get(accountId)));
+  }
+
   recordRouting(observation: RobinRoutingObservation, accountId?: string): void {
     const key = geminiModelId(observation.requestedModel).toLowerCase();
     this.observedRouting.set(key, {
@@ -635,10 +645,13 @@ export class GatewayControl {
       const oldest = this.observedRouting.keys().next().value;
       if (oldest !== undefined) this.observedRouting.delete(oldest);
     }
-    const mismatchDetail = detectRobinRoutingMismatch(observation)
-      ?? (observation.downgradeReason !== undefined && ROBIN_QUOTA_DOWNGRADE_REASONS.has(observation.downgradeReason)
-        ? `code ${observation.downgradeReason}`
-        : null);
+    const thinkingClampOnly = isRobinThinkingClampOnly(observation);
+    const mismatchDetail = thinkingClampOnly
+      ? null
+      : (detectRobinRoutingMismatch(observation)
+        ?? (observation.downgradeReason !== undefined && ROBIN_QUOTA_DOWNGRADE_REASONS.has(observation.downgradeReason)
+          ? `code ${observation.downgradeReason}`
+          : null));
     if (accountId && mismatchDetail && this.auth.listAccounts().length > 1) {
       this.markAccountCooldown(
         accountId,

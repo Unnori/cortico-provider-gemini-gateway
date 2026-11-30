@@ -88,15 +88,66 @@ export interface RobinDowngradeCheckInput {
   attribution?: string;
 }
 
+function detectRobinAttributionMismatch(input: RobinDowngradeCheckInput): string | null {
+  if (input.requestedModeCategory === undefined || !input.attribution) return null;
+  const attr = input.attribution.toLowerCase();
+  const model = geminiModelId(input.requestedModel).toLowerCase();
+  if (
+    input.requestedModeCategory !== 6
+    && !model.includes('flash-lite')
+    && attr.includes('auto model selection')
+  ) {
+    return `mode ${input.requestedModeCategory} -> ${input.attribution}`;
+  }
+  if (input.requestedModeCategory === 8 || model.includes('carbon')) {
+    if (
+      !attr.includes('carbon')
+      && (attr.includes('neon') || attr.includes('hydrogen') || attr.includes('flash') || attr.includes('3.1 pro') || attr.includes('2.5'))
+    ) {
+      return `mode 8 -> ${input.attribution}`;
+    }
+  }
+  if (input.requestedModeCategory === 3 && (model.includes('neon') || model === ROBIN_PRO_MODEL_ID || model.includes('argon'))) {
+    if (attr.includes('3.1 pro') || attr.includes('2.5') || attr.includes('flash-lite') || attr.includes('flash') || attr.includes('hydrogen')) {
+      return `mode 3 -> ${input.attribution}`;
+    }
+  }
+  if (input.requestedModeCategory === 1 && (model.includes('hydrogen') || model === ROBIN_FAST_MODEL_ID)) {
+    if (attr.includes('flash-lite') || attr.includes('2.5')) {
+      return `mode 1 -> ${input.attribution}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns true when `downgradeReason=8` only clamped thinking depth on the exact same
+ * requested model tier (`resolvedModeCategory === requestedModeCategory`, no `fallback=1`,
+ * and attribution does not indicate a lower model tier).
+ */
+export function isRobinThinkingClampOnly(input: RobinDowngradeCheckInput): boolean {
+  return input.downgradeReason === 8
+    && input.fallback !== 1
+    && input.requestedModeCategory !== undefined
+    && input.resolvedModeCategory !== undefined
+    && input.resolvedModeCategory === input.requestedModeCategory
+    && detectRobinAttributionMismatch(input) === null;
+}
+
 /**
  * Detects an objective difference between the requested Robin model/mode and what the
  * backend reported (`fallback`, `downgradeReason`, `resolvedModeCategory`, or attribution
  * naming a different model series). Note: `mode 6` (`3.5 Flash-Lite`) normally reports
- * `"Used auto model selection"` with `resolvedModeCategory=6` and is not a mismatch.
+ * `"Used auto model selection"` with `resolvedModeCategory=6` and is not a mismatch,
+ * and same-tier thinking-depth clamps (`downgradeReason=8` on the requested mode) are
+ * treated as thinking clamps rather than model-tier mismatches.
  */
 export function detectRobinRoutingMismatch(input: RobinDowngradeCheckInput): string | null {
   if (input.fallback === 1) {
     return `fallback=1${input.attribution ? ` (${input.attribution})` : ''}`;
+  }
+  if (isRobinThinkingClampOnly(input)) {
+    return null;
   }
   if (input.downgradeReason !== undefined && input.downgradeReason > 0) {
     return `downgradeReason=${input.downgradeReason}${input.attribution ? ` (${input.attribution})` : ''}`;
@@ -108,36 +159,7 @@ export function detectRobinRoutingMismatch(input: RobinDowngradeCheckInput): str
   ) {
     return `mode ${input.requestedModeCategory} -> ${input.resolvedModeCategory}${input.attribution ? ` (${input.attribution})` : ''}`;
   }
-  if (input.requestedModeCategory !== undefined && input.attribution) {
-    const attr = input.attribution.toLowerCase();
-    const model = geminiModelId(input.requestedModel).toLowerCase();
-    if (
-      input.requestedModeCategory !== 6
-      && !model.includes('flash-lite')
-      && attr.includes('auto model selection')
-    ) {
-      return `mode ${input.requestedModeCategory} -> ${input.attribution}`;
-    }
-    if (input.requestedModeCategory === 8 || model.includes('carbon')) {
-      if (
-        !attr.includes('carbon')
-        && (attr.includes('neon') || attr.includes('hydrogen') || attr.includes('flash') || attr.includes('3.1 pro') || attr.includes('2.5'))
-      ) {
-        return `mode 8 -> ${input.attribution}`;
-      }
-    }
-    if (input.requestedModeCategory === 3 && (model.includes('neon') || model === ROBIN_PRO_MODEL_ID || model.includes('argon'))) {
-      if (attr.includes('3.1 pro') || attr.includes('2.5') || attr.includes('flash-lite') || attr.includes('flash') || attr.includes('hydrogen')) {
-        return `mode 3 -> ${input.attribution}`;
-      }
-    }
-    if (input.requestedModeCategory === 1 && (model.includes('hydrogen') || model === ROBIN_FAST_MODEL_ID)) {
-      if (attr.includes('flash-lite') || attr.includes('2.5')) {
-        return `mode 1 -> ${input.attribution}`;
-      }
-    }
-  }
-  return null;
+  return detectRobinAttributionMismatch(input);
 }
 
 /** Backwards-compatible alias for `detectRobinRoutingMismatch`. */
