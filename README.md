@@ -55,6 +55,10 @@
 
 Robin 每次尝试的用量记录在 `attempt.meters.native.robinRouting` 中包含请求模式和实际路由。请求完成编码后还会记录自动选模开关、发出的 UTF-8 文本字节数以及附件数量。
 
+设置 `options.acceptRoutedOutput: true`（默认关闭）后，返回其他模型或模型身份不明确时也会接收有效输出。已解析的正文可以直接流式交付。完整工具调用在本次流收束后仅交付一次。缺少上游结束确认或本地总时限前已收到可用输出时，响应标记为 `incomplete` 并保留内容，未闭合的工具调用不会执行。每次尝试记录 `upstreamCompletion`、`streamEnd`，以及从尝试开始到首次和末次观察到 Robin 正文帧变化的毫秒数（`firstWireTextMs`、`lastWireTextMs`，含工具标记）。
+
+当上游明确报告换模时，provider 会立即记录一次变更通知并继续交付本轮。同时启用 `strictModelRouting` 时，收到可用回复后，下一次请求优先选用其他可用且适合请求模型的账号，即使两次请求相隔较久。旧账号的换模记录保留五分钟作为调度偏好。如果没有替代账号，则继续使用有正常访问权限的原账号；授权、限流和条款错误仍按上游结果处理。
+
 ---
 
 ### 2. ✨ 官方 Gemini API 模式（Google AI Studio 官方 Key 直连）

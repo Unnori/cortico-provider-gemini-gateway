@@ -110,6 +110,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     authMode,
     accountRouting,
     strictModelRouting: boolOpt('strictModelRouting'),
+    acceptRoutedOutput: boolOpt('acceptRoutedOutput'),
     generationEndpoint,
     uploadEndpoint,
     deleteEndpoint,

@@ -305,9 +305,13 @@ var modelSettingsPanel = {
           if (r.lastThoughtChars !== void 0) {
             titleParts.push(en ? `Thought stream: ${r.lastThoughtChars} chars` : zhHant ? `\u601D\u8003\u6D41\uFF1A${r.lastThoughtChars} \u5B57\u5143` : `\u601D\u8003\u6D41\uFF1A${r.lastThoughtChars} \u5B57\u7B26`);
           }
-          if (r.lastAttribution || resolvedThinkLabel) {
+          const actual = r.lastAttribution ?? (r.lastResolvedModeCategory !== void 0 ? `mode ${r.lastResolvedModeCategory}` : void 0);
+          const changed = r.routeMismatch ?? r.downgraded;
+          if (actual || resolvedThinkLabel || changed) {
             const tags = [];
-            if (r.routeMismatch ?? r.downgraded) {
+            if (changed && r.acceptRoutedOutput) {
+              tags.push(en ? "model changed, reply continues" : zhHant ? "\u6A21\u578B\u5DF2\u8B8A\u66F4\uFF0C\u672C\u8F2A\u7E7C\u7E8C\u8F38\u51FA" : "\u6A21\u578B\u5DF2\u53D8\u5316\uFF0C\u672C\u8F6E\u7EE7\u7EED\u8F93\u51FA");
+            } else if (changed) {
               tags.push(en ? "differs from selected" : zhHant ? "\u5BE6\u969B\u8DEF\u7531\u8207\u6240\u9078\u4E0D\u7B26" : "\u5B9E\u9645\u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26");
             }
             if (resolvedThinkLabel) {
@@ -317,10 +321,13 @@ var modelSettingsPanel = {
             if (obsTime) tags.push(obsTime.short);
             if (r.lastAccount) tags.push(r.lastAccount);
             const suffix = tags.length ? en ? ` (${tags.join(" \xB7 ")})` : `\uFF08${tags.join(" \xB7 ")}\uFF09` : "";
-            if (r.lastAttribution) {
-              parts.push(en ? `Last actual model: ${r.lastAttribution}${suffix}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6B78\u5C6C\uFF1A${r.lastAttribution}${suffix}` : `\u6700\u8FD1\u5B9E\u6D4B\u5F52\u5C5E\uFF1A${r.lastAttribution}${suffix}`);
+            if (actual) {
+              parts.push(en ? `Last actual model: ${actual}${suffix}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6B78\u5C6C\uFF1A${actual}${suffix}` : `\u6700\u8FD1\u5B9E\u6D4B\u5F52\u5C5E\uFF1A${actual}${suffix}`);
             } else {
               parts.push(tags.join(" \xB7 "));
+            }
+            if (changed && r.acceptRoutedOutput) {
+              parts.push(en ? "With strict model routing enabled, the next request prefers an available backup account and keeps this account if none is available." : zhHant ? "\u555F\u7528\u56FA\u5B9A\u6A21\u578B\u6821\u9A57\u6642\uFF0C\u4E0B\u6B21\u8ACB\u6C42\u512A\u5148\u4F7F\u7528\u53EF\u7528\u5099\u7528\u5E33\u865F\uFF0C\u6C92\u6709\u5408\u9069\u7684\u5099\u7528\u5E33\u865F\u6642\u6CBF\u7528\u76EE\u524D\u5E33\u865F\u3002" : "\u542F\u7528\u56FA\u5B9A\u6A21\u578B\u6821\u9A8C\u65F6\uFF0C\u4E0B\u6B21\u8BF7\u6C42\u4F18\u5148\u4F7F\u7528\u53EF\u7528\u5907\u53F7\uFF0C\u6CA1\u6709\u5408\u9002\u7684\u5907\u53F7\u65F6\u6CBF\u7528\u5F53\u524D\u8D26\u53F7\u3002");
             }
           }
           routeNote.textContent = parts.join(" \xB7 ");
@@ -769,7 +776,7 @@ var authPanel = {
     actions.append(loginBtn, viewTermsBtn, cancelBtn, clearAllBtn);
     const routingSelect = ui.select({
       options: [
-        { value: "failover", label: t("\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\uFF08\u9ED8\u8BA4\uFF1A\u4F18\u5148\u4E3B\u7528\u53F7\uFF0C429 \u6216\u8DEF\u7531\u4E0D\u7B26\u65F6\u5C1D\u8BD5\u5207\u5907\u7528\uFF09", "Failover (default: primary first, switches on 429 or routing mismatch)") },
+        { value: "failover", label: t("\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\uFF08\u9ED8\u8BA4\uFF0C\u4F18\u5148\u4E3B\u7528\u53F7\uFF09", "Failover (default, primary account first)") },
         { value: "round-robin", label: t("\u8F6E\u8BE2\u5747\u8861\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF0C\u5E73\u7B49\u8F6E\u6D41\u4F7F\u7528\u5065\u5EB7\u8D26\u53F7\uFF09", "Round-robin (equal peers, rotate healthy accounts)") },
         { value: "least-used", label: t("\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148\uFF08\u4F18\u5148\u4F7F\u7528\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u6700\u591A\u7684\u53EF\u7528\u8D26\u53F7\uFF09", "Weekly quota first (highest weekly remaining quota first)") },
         { value: "least-used-5h", label: t("5\u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148\uFF08\u4F18\u5148\u4F7F\u7528 5h \u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u6700\u591A\u7684\u53EF\u7528\u8D26\u53F7\uFF09", "5-hour quota first (highest 5-hour window remaining quota first)") }
@@ -1342,8 +1349,8 @@ var authPanel = {
       routingHint.hidden = !state.authEnabled || count === 0;
       if (routing === "round-robin") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u8F6E\u8BE2\u6A21\u5F0F\uFF1A\u6240\u6709\u8D26\u53F7\u8F6E\u6D41\u8C03\u7528\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF09\uFF1B\u82E5\u5B9E\u6D4B\u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26\u4E14\u6C60\u5185\u6709\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\uFF0C\u4F1A\u5C1D\u8BD5\u5207\u6362\u91CD\u8BD5\u3002",
-          "Round-robin: healthy accounts rotate without primary/backup roles; routing mismatches may fail over when alternatives exist."
+          "\u53EF\u7528\u8D26\u53F7\u6309\u987A\u5E8F\u8F6E\u6D41\u5904\u7406\u8BF7\u6C42\u3002",
+          "Available accounts take turns handling requests."
         );
       } else if (routing === "least-used") {
         routingHint.textContent = t(
@@ -1357,9 +1364,12 @@ var authPanel = {
         );
       } else {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\u6A21\u5F0F\uFF1A\u4F18\u5148\u4F7F\u7528\u300C\u4E3B\u7528\u300D\u8D26\u53F7\uFF0C\u9047 429 / \u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26 / \u8BA4\u8BC1\u5F02\u5E38\u65F6\u5C1D\u8BD5\u5207\u6362\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002",
-          "Failover: uses the primary account first and tries backups on 429, routing mismatch, or auth failures."
+          "\u4F18\u5148\u4F7F\u7528\u4E3B\u7528\u8D26\u53F7\uFF0C\u9047\u5230 429 \u6216\u8BA4\u8BC1\u5F02\u5E38\u65F6\u5C1D\u8BD5\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002",
+          "The primary account handles requests first. A rate limit or authentication failure can trigger a switch to an available backup."
         );
+      }
+      if (state.protocol === "robin") {
+        routingHint.textContent += " " + (state.acceptRoutedOutput ? t("\u4E0A\u6E38\u6362\u6A21\u65F6\uFF0C\u672C\u8F6E\u7EE7\u7EED\u8F93\u51FA\u3002\u542F\u7528\u56FA\u5B9A\u6A21\u578B\u6821\u9A8C\u65F6\uFF0C\u4E0B\u6B21\u8BF7\u6C42\u4F18\u5148\u4F7F\u7528\u5408\u9002\u7684\u5907\u53F7\uFF0C\u6CA1\u6709\u5907\u53F7\u65F6\u7EE7\u7EED\u4F7F\u7528\u5F53\u524D\u53EF\u7528\u8D26\u53F7\u3002", "If the upstream model changes, the current reply continues. With strict model routing enabled, the next request prefers a suitable backup and keeps the current account if it is the only one available.") : t("\u4E0A\u6E38\u6362\u6A21\u65F6\uFF0C\u53EF\u5728\u8F93\u51FA\u524D\u5C1D\u8BD5\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002", "A model change can trigger a switch to an available backup before output begins."));
       }
       if (state.pending) {
         const target = state.pendingTargetAccountId ? state.accounts.find((a) => a.id === state.pendingTargetAccountId) : void 0;

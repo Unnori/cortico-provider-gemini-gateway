@@ -35,7 +35,7 @@ export interface GatewayAuthProvider {
   selectAccounts?: (model?: string, signal?: AbortSignal) => string[] | Promise<string[]>;
   isAccountCoolingDown?: (accountId: string) => boolean;
   accessTokenFor?: (accountId: string, force?: boolean) => Promise<string>;
-  onAccountSuccess?: (accountId: string) => void;
+  onAccountSuccess?: (accountId: string, preserveHardStatus?: boolean) => void;
   onAccountFailure?: (accountId: string, status: number | null, detail?: string) => void;
   onAccountDowngrade?: (accountId: string, detail: string) => void;
 }
@@ -60,8 +60,12 @@ export interface GatewayClientOptions {
   decodeEvent?: (payload: unknown) => GatewayEvent;
   resolveRobinModeCategory?: (model: string, accountId?: string) => number | undefined;
   strictModelRouting?: boolean;
+  /** Deliver usable output on its observed route, including incomplete responses. */
+  acceptRoutedOutput?: boolean;
   estimateRobinTokens?: boolean | (() => boolean);
-  onRobinRouting?: (observation: RobinRoutingObservation, accountId?: string) => void;
+  onRobinRouteChange?: (observation: RobinRoutingObservation, accountId?: string) => void;
+  onAcceptedRobinOutput?: (model: string, accountId: string, changed: boolean, confirmedMatch: boolean) => void;
+  onRobinRouting?: (observation: RobinRoutingObservation, accountId?: string, accepting?: boolean, confirmedChange?: boolean) => void;
   onRobinTransientError?: (info: { accountId?: string; detail: string; action: 'failover' | 'retry' | 'fail' }) => void;
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
   onCleanupError?: (error: unknown) => void;
@@ -80,6 +84,11 @@ export interface GatewayClientOptions {
 type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thoughtChars' | 'observedAt'>> & {
   requestedModel: string;
   verification: ReturnType<typeof checkStrictRobinRoute>;
+  detectedChange?: { resolvedModeCategory?: number; attribution?: string; fallback?: number; downgradeReason?: number };
+  upstreamCompletion?: boolean;
+  streamEnd?: 'upstream' | 'eof' | 'idle' | 'deadline' | 'upstream_deadline';
+  firstWireTextMs?: number;
+  lastWireTextMs?: number;
   provisionalLegacyLabel?: boolean;
   legacyAfterOtherLabel?: boolean;
   // Measured on the serialized outgoing request, including on rejected attempts.
@@ -710,13 +719,15 @@ export class GatewayClient {
     accountId?: string,
     allowDowngradeFailover = false,
     strict = false,
+    acceptRoutedOutput = false,
   ): AsyncGenerator<GeminiChunk> {
+    const startedAt = performance.now();
     const thinkingCfg = record(input.generationConfig?.thinkingConfig);
     const includeThoughts = typeof thinkingCfg?.includeThoughts === 'boolean' ? thinkingCfg.includeThoughts : true;
     const reasoningEffort = typeof thinkingCfg?.thinkingLevel === 'string' ? thinkingCfg.thinkingLevel : undefined;
     const overrideModeCategory = this.options.resolveRobinModeCategory?.(input.model, accountId);
     const requestedMode = resolveRobinMode(input.model, includeThoughts, reasoningEffort, overrideModeCategory);
-    if (strict && (requestedMode.smartModelSelection || (overrideModeCategory === undefined && !knownRobinModel(input.model)))) {
+    if ((strict || (acceptRoutedOutput && this.options.strictModelRouting)) && (requestedMode.smartModelSelection || (overrideModeCategory === undefined && !knownRobinModel(input.model)))) {
       throw new GatewayError(400, 'generation', { detail: 'Strict Robin routing requires a known fixed model from the model catalog' });
     }
     const prepared = await this.prepareRobinGrpcAttachments(input, headers, signal, accountId);
@@ -750,6 +761,8 @@ export class GatewayClient {
     let yieldedAnyChunk = false;
     let truncatedEarly = false;
     let streamSummary: RobinGrpcStreamSummary | undefined;
+    let firstWireTextMs: number | undefined;
+    let lastWireTextMs: number | undefined;
     let observedAttribution: string | undefined;
     let observedResolvedMode: number | undefined;
     let observedThinking: number | undefined;
@@ -777,11 +790,23 @@ export class GatewayClient {
     const hasUpstreamCompletion = () => Boolean(streamSummary?.sawCompleted || streamSummary?.sawGrpcStatusOk);
     const requestTextBytes = Buffer.byteLength(prompt.query.text, 'utf8');
     onMeta({ readRouting: () => {
-      const receipt = routingReceipt(firstMismatchObservation ?? routing());
+      const receipt = routingReceipt(acceptRoutedOutput ? routing() : firstMismatchObservation ?? routing());
+      if (acceptRoutedOutput && firstMismatchObservation) {
+        const { resolvedModeCategory, attribution, fallback, downgradeReason } = routingReceipt(firstMismatchObservation);
+        receipt.detectedChange = { resolvedModeCategory, attribution, fallback, downgradeReason };
+      }
       receipt.requestTextBytes = requestTextBytes;
       receipt.smartModelSelection = requestedMode.smartModelSelection;
       receipt.attachmentCount = attachments.length;
-      if (strict && !firstMismatchObservation && !hasUpstreamCompletion()) {
+      receipt.upstreamCompletion = hasUpstreamCompletion();
+      if (streamSummary) {
+        receipt.streamEnd = streamSummary.endedByDeadline === 'upstream' ? 'upstream_deadline'
+          : streamSummary.endedByDeadline === 'local' ? 'deadline' : streamSummary.endedByIdleTimeout ? 'idle'
+          : receipt.upstreamCompletion ? 'upstream' : 'eof';
+      }
+      receipt.firstWireTextMs = firstWireTextMs;
+      receipt.lastWireTextMs = lastWireTextMs;
+      if (!hasUpstreamCompletion() && (receipt.verification === 'confirmed' || (!firstMismatchObservation && (strict || provisionalLegacy)))) {
         receipt.verification = 'unconfirmed';
       }
       if (sawProvisionalLegacy) receipt.provisionalLegacyLabel = true;
@@ -806,9 +831,10 @@ export class GatewayClient {
       ...(this.options.robinOpenToolIdleTimeoutMs !== undefined ? { openToolIdleTimeoutMs: this.options.robinOpenToolIdleTimeoutMs } : {}),
       ...(this.options.robinToolIdleTimeoutMs !== undefined ? { toolIdleTimeoutMs: this.options.robinToolIdleTimeoutMs } : {}),
       ...(this.options.robinEndTurnIdleTimeoutMs !== undefined ? { endTurnIdleTimeoutMs: this.options.robinEndTurnIdleTimeoutMs } : {}),
+      keepPartialOnDeadline: acceptRoutedOutput,
       // A local text/tool idle timeout may discard a late route correction. Strict
       // attempts wait for the upstream terminal frame/trailers or the total deadline.
-      ...(strict ? { textIdleTimeoutMs: 0, openToolIdleTimeoutMs: 0, toolIdleTimeoutMs: 0, endTurnIdleTimeoutMs: 0 } : {}),
+      ...(strict || acceptRoutedOutput ? { textIdleTimeoutMs: 0, openToolIdleTimeoutMs: 0, toolIdleTimeoutMs: 0, endTurnIdleTimeoutMs: 0 } : {}),
       connectHttp2: this.h2Connector,
       onStatus: (httpStatus, requestId) => onMeta({ status: httpStatus, requestId }),
       onStreamSummary: summary => { streamSummary = summary; },
@@ -832,17 +858,19 @@ export class GatewayClient {
       if (frame.fallback !== undefined) observedFallback = frame.fallback;
       if (frame.downgradeReason !== undefined) observedDowngrade = frame.downgradeReason;
       const beforeOutput = !yieldedAnyChunk && !emittedToolCallCount && !emittedVisibleTextCount && !emittedThoughtCount;
-      if (strict || (allowDowngradeFailover && beforeOutput)) {
+      if (strict || acceptRoutedOutput || (allowDowngradeFailover && beforeOutput)) {
         const observation = routing();
         // A same-model thinking clamp may arrive a frame before the resolved mode.
-        const pendingClamp = strict && observedDowngrade === 8 && observedResolvedMode === undefined;
+        const pendingClamp = (strict || acceptRoutedOutput) && observedDowngrade === 8 && observedResolvedMode === undefined;
         // Ignore only the generic label itself. Numeric contradictions and
         // explicitly named competing models remain sticky throughout the stream.
         const mismatch = detectRobinRoutingMismatch(pendingClamp ? { ...observation, downgradeReason: undefined } : observation)
-          ?? (strict && !provisionalLegacy && checkStrictRobinRoute(observation) === 'different' ? 'reported model differs from requested model' : null);
+          ?? ((strict || acceptRoutedOutput) && !provisionalLegacy && checkStrictRobinRoute(observation) === 'different' ? 'reported model differs from requested model' : null);
         if (mismatch && !firstMismatch) {
           firstMismatchObservation = observation;
-          if (!strict) {
+          if (acceptRoutedOutput) {
+            this.options.onRobinRouteChange?.(observation, accountId);
+          } else if (!strict) {
             this.options.onRobinRouting?.(observation, accountId);
             throw new RobinDowngradeError(mismatch);
           }
@@ -872,6 +900,8 @@ export class GatewayClient {
       if (typeof frame.text === 'string' && frame.text.length > 0) {
         const normalizedText = unwrapRobinAutoLinks(frame.text);
         if (normalizedText !== emittedText) {
+          lastWireTextMs = Math.round(performance.now() - startedAt);
+          firstWireTextMs ??= lastWireTextMs;
           if (normalizedText.startsWith(emittedText)) {
             const delta = normalizedText.slice(emittedText.length);
             emittedText = normalizedText;
@@ -948,12 +978,12 @@ export class GatewayClient {
         yield {
           ...(parts.length ? { candidates: [{ content: { role: 'model', parts } }] } : {}),
           responseId: frame.responseId,
-          modelVersion: frame.modelVersion,
+          modelVersion: acceptRoutedOutput ? observedAttribution : frame.modelVersion,
         };
       }
       if (filter.isTruncated) {
         truncatedEarly = true;
-        if (!strict) break;
+        if (!strict && !acceptRoutedOutput) break;
       }
     }
 
@@ -1019,6 +1049,14 @@ export class GatewayClient {
           : 'Robin gRPC stream ended with an incomplete or invalid tool call',
       );
     }
+    const observation = routing();
+    const verification = checkStrictRobinRoute(observation);
+    // An unresolved reason 8 can still be a same-model thinking clamp.
+    const completedObservation = acceptRoutedOutput && observedDowngrade === 8 && observedResolvedMode === undefined
+      ? { ...observation, downgradeReason: undefined } : observation;
+    const terminalChange = detectRobinRoutingMismatch(completedObservation)
+      ?? ((strict || acceptRoutedOutput) && verification === 'different' && (!provisionalLegacy || hasUpstreamCompletion())
+        ? 'reported model differs from requested model' : null);
     if (
       observedAttribution !== undefined
       || observedResolvedMode !== undefined
@@ -1026,7 +1064,7 @@ export class GatewayClient {
       || observedFallback !== undefined
       || observedDowngrade !== undefined
     ) {
-      this.options.onRobinRouting?.(routing(), accountId);
+      this.options.onRobinRouting?.(observation, accountId, acceptRoutedOutput, Boolean(terminalChange));
     }
     if (emittedVisibleTextCount === 0 && emittedToolCallCount === 0) {
       throw new RobinTransientError(
@@ -1037,7 +1075,8 @@ export class GatewayClient {
     // An OK trailer cannot complete a malformed action. Complete tool calls can
     // still be used if the transport lost only the final completion signal.
     const markIncomplete = incompleteToolCall || (!confirmedComplete && emittedToolCallCount === 0);
-    const finishReason = markIncomplete ? 'MAX_TOKENS' : 'STOP';
+    const finishReason = acceptRoutedOutput && (incompleteToolCall || !hasUpstreamCompletion())
+      ? 'ROBIN_INCOMPLETE_STREAM' : markIncomplete ? 'MAX_TOKENS' : 'STOP';
     let estimatedUsage: Record<string, unknown> | undefined;
     const shouldEstimate = typeof this.options.estimateRobinTokens === 'function'
       ? this.options.estimateRobinTokens()
@@ -1060,11 +1099,7 @@ export class GatewayClient {
         source: 'robin-local-estimate',
       };
     }
-    const observation = routing();
-    const verification = checkStrictRobinRoute(observation);
-    const finalDowngrade = firstMismatch ?? detectRobinRoutingMismatch(observation)
-      ?? (strict && verification === 'different' && (!provisionalLegacy || hasUpstreamCompletion())
-        ? 'reported model differs from requested model' : null);
+    const finalDowngrade = firstMismatch ?? terminalChange;
     if (strict) {
       if (finalDowngrade && classifyRobinCannedRejection(emittedText) === 'safety-refusal') {
         throw new GatewayError(409, 'generation', { detail: 'Upstream policy refusal on a route that differs from the requested model' });
@@ -1077,8 +1112,10 @@ export class GatewayClient {
         throw new GatewayError(409, 'generation', { detail: 'Robin response did not confirm the requested model' });
       }
     }
+    if (acceptRoutedOutput && finalDowngrade && !firstMismatch) this.options.onRobinRouteChange?.(observation, accountId);
     onMeta({ completed: true, ...(finalDowngrade ? { downgraded: finalDowngrade } : {}) });
     yield {
+      ...(acceptRoutedOutput ? { modelVersion: routingReceipt(observation).attribution } : {}),
       candidates: [{ ...(tail.length ? { content: { role: 'model', parts: tail } } : {}), finishReason }],
       ...(estimatedUsage ? { usageMetadata: estimatedUsage } : {}),
     };
@@ -1089,7 +1126,8 @@ export class GatewayClient {
     try {
       const route = this.resolveGenerationRoute();
       const useRobinGrpc = this.protocol === 'robin' && isRobinGrpcRoute(route) && !this.options.encodeRequest && !this.options.decodeEvent;
-      const strict = this.protocol === 'robin' && this.options.strictModelRouting === true;
+      const acceptRoutedOutput = useRobinGrpc && this.options.acceptRoutedOutput === true;
+      const strict = this.protocol === 'robin' && this.options.strictModelRouting === true && !acceptRoutedOutput;
       if (strict && !useRobinGrpc) {
         throw new GatewayError(400, 'generation', { detail: 'Strict Robin routing requires the native ProcessQuery endpoint' });
       }
@@ -1121,7 +1159,7 @@ export class GatewayClient {
         const healthyBackup = accountCandidates.findIndex((id, index) =>
           index > accountIndex && id !== undefined && !accountCandidates.slice(0, accountIndex + 1).includes(id)
           && !this.options.auth?.isAccountCoolingDown?.(id));
-        const allowDowngradeFailover = healthyBackup !== -1;
+        const allowDowngradeFailover = !acceptRoutedOutput && healthyBackup !== -1;
         let body: string | undefined;
         let failoverToNext = false;
         let forceRefresh = false;
@@ -1169,11 +1207,15 @@ export class GatewayClient {
                 if (meta.completed) completed = true;
                 if (meta.downgraded !== undefined) downgradedDetail = meta.downgraded;
                 if (meta.readRouting) readRouting = meta.readRouting;
-              }, accountId, allowDowngradeFailover, strict)) {
-                if (strict) pending.push(chunk);
-                else yield chunk;
+              }, accountId, allowDowngradeFailover, strict, acceptRoutedOutput)) {
+                // When output is accepted eagerly, hold side-effecting calls until this attempt
+                // can be returned. A later transport error must never replay an executed action.
+                const holdTool = acceptRoutedOutput && (pending.length > 0
+                  || chunk.candidates?.some(candidate => candidate.content?.parts.some(part => part.functionCall)));
+                if (strict || holdTool) pending.push(chunk);
+                else if (!acceptRoutedOutput || chunk.candidates?.length) yield chunk;
               }
-              if (strict) {
+              if (pending.length) {
                 // Cortico freezes response.model on its first event. Give every
                 // buffered chunk the verified final identity, including the first.
                 const verifiedModel = readRouting?.().attribution ?? input.model;
@@ -1184,7 +1226,10 @@ export class GatewayClient {
                 }
               }
               if (accountId) {
-                if (downgradedDetail) this.options.auth?.onAccountDowngrade?.(accountId, downgradedDetail);
+                if (acceptRoutedOutput) {
+                  this.options.onAcceptedRobinOutput?.(input.model, accountId, Boolean(downgradedDetail), readRouting?.().verification === 'confirmed');
+                  this.options.auth?.onAccountSuccess?.(accountId, true);
+                } else if (downgradedDetail) this.options.auth?.onAccountDowngrade?.(accountId, downgradedDetail);
                 else this.options.auth?.onAccountSuccess?.(accountId);
               }
               return;

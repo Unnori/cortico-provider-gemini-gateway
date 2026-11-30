@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LLMProviderEntry } from 'cortico/core/types.ts';
 import { GatewayClient, type GatewayAttempt } from '../src/client.ts';
 import { configuration } from '../src/options.ts';
+import { GatewayError } from '../src/queue.ts';
 import * as robin from '../src/robin-grpc.ts';
 import type { GeminiChunk, GeminiRequest } from '../src/shim.ts';
 
@@ -223,5 +224,144 @@ describe('strict Robin model routing', () => {
     await expect(collect(client().stream({ ...request, model: 'gemini-unlisted-test' }), chunks)).rejects.toThrow();
     expect(chunks).toEqual([]);
     expect(transport).not.toHaveBeenCalled();
+  });
+});
+
+describe('accepting routed Robin output', () => {
+  const incomplete = { sawCompleted: false, sawGrpcStatusOk: false, endedByIdleTimeout: false };
+  const hydrogen = { resolvedModeCategory: 1, modelVersion: 'Used 4 Hydrogen High model', downgradeReason: 5 };
+  function acceptingClient() {
+    return new GatewayClient({
+      ...configuration({ ...entry, options: { ...entry.options, acceptRoutedOutput: true } }),
+      generationEndpoint: robin.ROBIN_GRPC_PROCESS_QUERY,
+      auth: { accessToken: async () => 'test', selectAccounts: () => ['first', 'backup'], accessTokenFor: async () => 'test' },
+    });
+  }
+
+  it('accepts a rerouted reply including a policy refusal on its original account', async () => {
+    const answer = "I'm just a language model and can't help with that.";
+    const transport = upstream([hydrogen, { text: answer, completed: true }]);
+    const attempts: GatewayAttempt[] = [];
+    const chunks: GeminiChunk[] = [];
+    await collect(acceptingClient().stream(request, { onAttempt: a => attempts.push(a) }), chunks);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(chunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([{ text: answer }]);
+    expect(attempts[0].robinRouting).toMatchObject({ verification: 'different', upstreamCompletion: true, resolvedModeCategory: 1 });
+  });
+
+  it('retains ordinary text and sealed tools across EOF without accepting a partial tool', async () => {
+    upstream([{ text: 'Hello' }, { text: 'Hello<tool_call>{"name":"reply","args":{}}</tool_call><tool_call>{"name":"unfinished' }], incomplete);
+    const attempts: GatewayAttempt[] = [];
+    const chunks: GeminiChunk[] = [];
+    await collect(acceptingClient().stream(request, { onAttempt: a => attempts.push(a) }), chunks);
+    expect(chunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
+      { text: 'Hello' }, { functionCall: { name: 'reply', args: {} } },
+    ]);
+    expect(chunks.at(-1)?.candidates?.[0]?.finishReason).toBe('ROBIN_INCOMPLETE_STREAM');
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].robinRouting).toMatchObject({
+      verification: 'unconfirmed', upstreamCompletion: false, streamEnd: 'eof', firstWireTextMs: expect.any(Number), lastWireTextMs: expect.any(Number),
+    });
+  });
+
+  it('keeps an eager text delta but never releases a tool when the attempt subsequently fails', async () => {
+    const transport = vi.spyOn(robin, 'streamRobinGrpc').mockImplementation(async function* (options) {
+      options.onStatus?.(200, 'failed');
+      yield { ...neonHigh, text: 'Hello', completed: false };
+      yield { text: 'Hello<tool_call>{"name":"reply","args":{}}</tool_call>', completed: false };
+      throw new GatewayError(502, 'generation', { detail: 'truncated gRPC frame' });
+    });
+    const chunks: GeminiChunk[] = [];
+    await expect(collect(acceptingClient().stream(request), chunks)).rejects.toThrow(/truncated/);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(chunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([{ text: 'Hello' }]);
+  });
+
+  it('does not reinstate idle cutoffs or relabel observed Neon as terminal confirmation', async () => {
+    const transport = upstream([{ ...neonHigh, text: 'Here is a partial sentence' }], incomplete);
+    const attempts: GatewayAttempt[] = [];
+    await collect(acceptingClient().stream(request, { onAttempt: a => attempts.push(a) }), []);
+    expect(transport.mock.calls[0][0]).toMatchObject({
+      textIdleTimeoutMs: 0, toolIdleTimeoutMs: 0, endTurnIdleTimeoutMs: 0, openToolIdleTimeoutMs: 0,
+    });
+    expect(attempts[0].robinRouting).toMatchObject({ attribution: neonHigh.modelVersion, verification: 'unconfirmed', streamEnd: 'eof' });
+  });
+
+  it.each(['local', 'upstream'] as const)('retains decoded frames at the %s deadline', async source => {
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: source === 'upstream' });
+        const model = robin.lengthDelimited(2, robin.stringField(1, 'Already received'));
+        stream.write(robin.frameGrpcMessage(robin.lengthDelimited(1003, robin.lengthDelimited(1, robin.lengthDelimited(1, model)))));
+        if (source === 'upstream') {
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '4' }));
+          stream.end();
+        }
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      let summary: robin.RobinGrpcStreamSummary | undefined;
+      const port = (server.address() as { port: number }).port;
+      const frames = [];
+      for await (const f of robin.streamRobinGrpc({
+        baseUrl: 'http://127.0.0.1:' + port, headers: new Headers(), model: 'gemini-4-neon', userText: 'Hello',
+        keepPartialOnDeadline: true, timeoutMs: 350, textIdleTimeoutMs: 0,
+        onStreamSummary: value => { summary = value; },
+      })) frames.push(f);
+      expect(frames.map(f => f.text)).toEqual(['Already received']);
+      expect(summary).toMatchObject({ sawCompleted: false, sawGrpcStatusOk: false, endedByDeadline: source });
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+});
+
+describe('notifying before delivery and rescheduling afterwards', () => {
+  function notifying(when: string[]) {
+    return new GatewayClient({
+      ...configuration(entry), acceptRoutedOutput: true, generationEndpoint: robin.ROBIN_GRPC_PROCESS_QUERY,
+      auth: { accessToken: async () => 'test', selectAccounts: () => ['A', 'B'], accessTokenFor: async () => 'test' },
+      onRobinRouteChange: (obs, id) => when.push('notice ' + id + ' ' + obs.resolvedModeCategory),
+      onAcceptedRobinOutput: (_model, id, changed) => when.push('delivered ' + id + ' ' + changed),
+    });
+  }
+
+  it('notifies once during the stream and defers the scheduling change until after the complete buffered call is returned', async () => {
+    const changed = { resolvedModeCategory: 1, modelVersion: 'Used 4 Hydrogen High model' };
+    const when: string[] = [];
+    const transport = upstream([legacyLabel, neonHigh, changed, changed, { ...neonHigh, text: '<tool_call>{"name":"reply","args":{}}</tool_call>', completed: true }]);
+    const attempts: GatewayAttempt[] = [];
+    for await (const c of notifying(when).stream(request, { onAttempt: a => attempts.push(a) })) {
+      if (c.candidates?.[0]?.content?.parts.some(p => p.functionCall)) when.push('received ' + c.modelVersion);
+    }
+    expect(when).toEqual(['notice A 1', 'received Used 4 Neon High model', 'delivered A true']);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(attempts[0].robinRouting).toMatchObject({ verification: 'confirmed', attribution: neonHigh.modelVersion,
+      detectedChange: { resolvedModeCategory: 1, attribution: changed.modelVersion } });
+  });
+
+  it('accepts Hydrogen routed to Carbon once and records the reported model', async () => {
+    const carbon = { resolvedModeCategory: 8, modelVersion: 'Used 4 Carbon High model' };
+    const transport = upstream([{ ...carbon, text: 'Hello' }, { ...carbon, text: 'Hello world', completed: true }]);
+    const when: string[] = [];
+    const chunks: GeminiChunk[] = [];
+    const attempts: GatewayAttempt[] = [];
+    await collect(notifying(when).stream({ ...request, model: 'gemini-4-hydrogen' }, { onAttempt: a => attempts.push(a) }), chunks);
+    expect(when).toEqual(['notice A 8', 'delivered A true']);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(chunks.flatMap(c => c.candidates?.[0]?.content?.parts.map(p => p.text) ?? []).join('')).toBe('Hello world');
+    expect(attempts[0].robinRouting).toMatchObject({
+      verification: 'different', attribution: carbon.modelVersion, upstreamCompletion: true,
+    });
+  });
+
+  it('keeps transient Legacy and thinking-only clamps out of change notifications and account preferences', async () => {
+    upstream([legacyLabel, { downgradeReason: 8 }, neonHigh, legacyLabel, { ...neonHigh, text: 'Reply', completed: true }]);
+    const when: string[] = [];
+    await collect(notifying(when).stream(request), []);
+    expect(when).toEqual(['delivered A false']);
   });
 });

@@ -716,5 +716,14 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(routeNote.textContent).toContain('实际路由与所选不符');
     expect(routeNote.textContent).not.toContain('降级');
     expect(routeNote.title).toContain('路由差异明细：mode 3 -> Used 3.1 Pro model');
+
+    settings = makeSettings({
+      model: 'gemini-4-neon',
+      robinRoute: { requestedModeCategory: 3, lastResolvedModeCategory: 1, routeMismatch: true, acceptRoutedOutput: true },
+    });
+    fx.hostModelInput.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(routeNote.textContent).toContain('模型已变化，本轮继续输出'));
+    expect(routeNote.textContent).toContain('最近实测归属：mode 1');
+    expect(routeNote.textContent).toContain('没有合适的备号时沿用当前账号');
   });
 });

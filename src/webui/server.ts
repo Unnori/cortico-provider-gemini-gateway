@@ -53,6 +53,7 @@ export interface AuthAccountItem {
 export interface AuthPanelStatus {
   saved: boolean;
   protocol: GatewayProtocol;
+  acceptRoutedOutput?: boolean;
   isOfficialGemini: boolean;
   authMode: AuthMode;
   accountRouting: AccountRoutingMode;
@@ -198,6 +199,7 @@ function asAuthStatus(control: GatewayInstanceControl, entry: LLMProviderEntry, 
     saved,
     protocol: cfg.protocol,
     isOfficialGemini: cfg.protocol === 'gemini' && isOfficialGeminiBaseUrl(entry.baseUrl),
+    ...(cfg.acceptRoutedOutput ? { acceptRoutedOutput: true } : {}),
     authMode: cfg.authMode,
     accountRouting: cfg.accountRouting,
     emailsMasked: status.emailsMasked,
@@ -456,6 +458,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const nextOptions: Record<string, unknown> = {
             ...preset.options,
             ...(typeof entry.options?.strictModelRouting === 'boolean' ? { strictModelRouting: entry.options.strictModelRouting } : {}),
+            ...(typeof entry.options?.acceptRoutedOutput === 'boolean' ? { acceptRoutedOutput: entry.options.acceptRoutedOutput } : {}),
             ...(oauthProfile ? { oauthProfile } : {}),
             ...(accountRouting ? { accountRouting } : {}),
             ...(apiKeyConfigured !== undefined ? { apiKeyConfigured } : {}),
@@ -490,6 +493,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             ? {
                 ...preset.options,
                 ...(typeof entry.options?.strictModelRouting === 'boolean' ? { strictModelRouting: entry.options.strictModelRouting } : {}),
+                ...(typeof entry.options?.acceptRoutedOutput === 'boolean' ? { acceptRoutedOutput: entry.options.acceptRoutedOutput } : {}),
                 ...(typeof entry.options?.oauthProfile === 'string' ? { oauthProfile: entry.options.oauthProfile } : {}),
                 ...(typeof entry.options?.accountRouting === 'string' ? { accountRouting: entry.options.accountRouting } : {}),
                 ...(typeof entry.options?.apiKeyConfigured === 'boolean' ? { apiKeyConfigured: entry.options.apiKeyConfigured } : {}),

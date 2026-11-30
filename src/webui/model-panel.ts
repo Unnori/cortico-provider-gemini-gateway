@@ -335,9 +335,13 @@ export const modelSettingsPanel: WebUiPanel = {
               ? `思考流：${r.lastThoughtChars} 字元`
               : `思考流：${r.lastThoughtChars} 字符`);
         }
-        if (r.lastAttribution || resolvedThinkLabel) {
+        const actual = r.lastAttribution ?? (r.lastResolvedModeCategory !== undefined ? `mode ${r.lastResolvedModeCategory}` : undefined);
+        const changed = r.routeMismatch ?? r.downgraded;
+        if (actual || resolvedThinkLabel || changed) {
           const tags: string[] = [];
-          if (r.routeMismatch ?? r.downgraded) {
+          if (changed && r.acceptRoutedOutput) {
+            tags.push(en ? 'model changed, reply continues' : zhHant ? '模型已變更，本輪繼續輸出' : '模型已变化，本轮继续输出');
+          } else if (changed) {
             tags.push(en ? 'differs from selected' : zhHant ? '實際路由與所選不符' : '实际路由与所选不符');
           }
           if (resolvedThinkLabel) {
@@ -355,14 +359,19 @@ export const modelSettingsPanel: WebUiPanel = {
           const suffix = tags.length
             ? (en ? ` (${tags.join(' · ')})` : `（${tags.join(' · ')}）`)
             : '';
-          if (r.lastAttribution) {
+          if (actual) {
             parts.push(en
-              ? `Last actual model: ${r.lastAttribution}${suffix}`
+              ? `Last actual model: ${actual}${suffix}`
               : zhHant
-                ? `最近實測歸屬：${r.lastAttribution}${suffix}`
-                : `最近实测归属：${r.lastAttribution}${suffix}`);
+                ? `最近實測歸屬：${actual}${suffix}`
+                : `最近实测归属：${actual}${suffix}`);
           } else {
             parts.push(tags.join(' · '));
+          }
+          if (changed && r.acceptRoutedOutput) {
+            parts.push(en ? 'With strict model routing enabled, the next request prefers an available backup account and keeps this account if none is available.'
+              : zhHant ? '啟用固定模型校驗時，下次請求優先使用可用備用帳號，沒有合適的備用帳號時沿用目前帳號。'
+                : '启用固定模型校验时，下次请求优先使用可用备号，没有合适的备号时沿用当前账号。');
           }
         }
         routeNote.textContent = parts.join(' · ');

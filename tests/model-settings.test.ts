@@ -348,4 +348,19 @@ describe('model declared formats and automatic pricing (opencode style)', () => 
       limitLabel: '32K',
     });
   });
+
+  it('displays the routing decision already made for the observed stream', () => {
+    const signal = { requestedModel: 'gemini-4-hydrogen', requestedModeCategory: 1, requestedThinkingLevel: 2, observedAt: new Date().toISOString() };
+    const change = buildRobinRouteSummary({
+      model: signal.requestedModel, acceptRoutedOutput: true,
+      observed: { ...signal, attribution: 'Used 4 Neon High model', confirmedChange: true },
+    });
+    expect(change).toMatchObject({ routeMismatch: true, acceptRoutedOutput: true, lastAttribution: 'Used 4 Neon High model' });
+    const undecided = buildRobinRouteSummary({
+      model: signal.requestedModel, acceptRoutedOutput: true,
+      observed: { ...signal, downgradeReason: 8, confirmedChange: false },
+    });
+    expect(undecided.routeMismatch).toBe(false);
+    expect(undecided.routeMismatchDetail).toBeUndefined();
+  });
 });

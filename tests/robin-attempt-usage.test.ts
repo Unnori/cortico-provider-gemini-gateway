@@ -65,3 +65,31 @@ it('writes separate routing evidence for rejected and accepted attempts through 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('publishes late model attribution on the incomplete native response and preserves received text', async () => {
+  const rpc = vi.spyOn(robin, 'streamRobinGrpc').mockImplementation(async function* (options) {
+    options.onStatus?.(200, 'accepted-request');
+    yield { text: 'Partial answer', completed: false };
+    yield { modelVersion: 'Used 4 Hydrogen High model', resolvedModeCategory: 1, completed: false };
+    options.onStreamSummary?.({ sawCompleted: false, sawGrpcStatusOk: false, endedByIdleTimeout: false });
+  });
+  try {
+    const client = new GatewayClient({
+      baseUrl: 'https://gateway.test', protocol: 'robin', generationEndpoint: robin.ROBIN_GRPC_PROCESS_QUERY,
+      strictModelRouting: true, acceptRoutedOutput: true, auth: { accessToken: async () => 'mock' },
+    });
+    const provider = new CustomGeminiProvider('gemini-gateway', client, {
+      stateDir: tmpdir(), secret: () => '', readBlob: () => null, keepThinking: () => false, log: nullLogger(),
+    }, () => () => true);
+    const result = await provider.respond({ model: 'gemini-4-neon', input: [{ type: 'message', role: 'user', content: 'Hello' }] });
+    expect(result.response).toMatchObject({ model: 'Used 4 Hydrogen High model', status: 'incomplete', incomplete_details: null,
+      output: [{ type: 'message', status: 'incomplete', content: [{ type: 'output_text', text: 'Partial answer' }] }],
+    });
+    expect(result.attempts).toHaveLength(1);
+    expect(result.attempts[0]).toMatchObject({ outcome: 'incomplete', meters: {
+      native: { robinRouting: { verification: 'different', upstreamCompletion: false } },
+    } });
+  } finally {
+    rpc.mockRestore();
+  }
+});

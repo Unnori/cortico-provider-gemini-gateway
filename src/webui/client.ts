@@ -172,7 +172,7 @@ const authPanel: WebUiPanel = {
 
     const routingSelect = ui.select({
       options: [
-        { value: 'failover', label: t('主备故障转移（默认：优先主用号，429 或路由不符时尝试切备用）', 'Failover (default: primary first, switches on 429 or routing mismatch)') },
+        { value: 'failover', label: t('主备故障转移（默认，优先主用号）', 'Failover (default, primary account first)') },
         { value: 'round-robin', label: t('轮询均衡（无主从区分，平等轮流使用健康账号）', 'Round-robin (equal peers, rotate healthy accounts)') },
         { value: 'least-used', label: t('周额度余量优先（优先使用每周剩余额度最多的可用账号）', 'Weekly quota first (highest weekly remaining quota first)') },
         { value: 'least-used-5h', label: t('5小时窗口余量优先（优先使用 5h 窗口剩余额度最多的可用账号）', '5-hour quota first (highest 5-hour window remaining quota first)') },
@@ -839,8 +839,8 @@ const authPanel: WebUiPanel = {
       routingHint.hidden = !state.authEnabled || count === 0;
       if (routing === 'round-robin') {
         routingHint.textContent = t(
-          '当前为轮询模式：所有账号轮流调用（无主从区分）；若实测路由与所选不符且池内有其他可用账号，会尝试切换重试。',
-          'Round-robin: healthy accounts rotate without primary/backup roles; routing mismatches may fail over when alternatives exist.',
+          '可用账号按顺序轮流处理请求。',
+          'Available accounts take turns handling requests.',
         );
       } else if (routing === 'least-used') {
         routingHint.textContent = t(
@@ -854,9 +854,14 @@ const authPanel: WebUiPanel = {
         );
       } else {
         routingHint.textContent = t(
-          '当前为主备故障转移模式：优先使用「主用」账号，遇 429 / 路由与所选不符 / 认证异常时尝试切换其他可用账号。',
-          'Failover: uses the primary account first and tries backups on 429, routing mismatch, or auth failures.',
+          '优先使用主用账号，遇到 429 或认证异常时尝试其他可用账号。',
+          'The primary account handles requests first. A rate limit or authentication failure can trigger a switch to an available backup.',
         );
+      }
+      if (state.protocol === 'robin') {
+        routingHint.textContent += ' ' + (state.acceptRoutedOutput
+          ? t('上游换模时，本轮继续输出。启用固定模型校验时，下次请求优先使用合适的备号，没有备号时继续使用当前可用账号。', 'If the upstream model changes, the current reply continues. With strict model routing enabled, the next request prefers a suitable backup and keeps the current account if it is the only one available.')
+          : t('上游换模时，可在输出前尝试其他可用账号。', 'A model change can trigger a switch to an available backup before output begins.'));
       }
 
       if (state.pending) {

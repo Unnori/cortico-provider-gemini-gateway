@@ -39,6 +39,7 @@ export interface RobinRouteSummary {
   lastFallback?: number;
   /** Objective indicator that observed upstream routing/attribution differed from the requested model/mode. */
   routeMismatch?: boolean;
+  acceptRoutedOutput?: boolean;
   /** Concise detail describing the observed routing difference, when any. */
   routeMismatchDetail?: string;
   /** Compatibility alias mirroring `routeMismatch`. */
@@ -350,12 +351,13 @@ export function robinCatalogLookupIds(
 
 export function buildRobinRouteSummary(opts: {
   model: string;
+  acceptRoutedOutput?: boolean;
   thinking?: boolean;
   reasoningEffort?: string;
   userStatus?: RobinUserStatus | null;
   plan?: string;
   userTier?: string;
-  observed?: RobinRoutingObservation;
+  observed?: RobinRoutingObservation & { confirmedChange?: boolean };
   observedAccount?: string;
   overrideModeCategory?: number;
 }): RobinRouteSummary {
@@ -366,7 +368,7 @@ export function buildRobinRouteSummary(opts: {
     m.entitled !== false && (m.modelId === geminiModelId(model) || m.modeCategory === resolved.modeCategory),
   );
   const mismatchDetail = observed ? detectRobinRoutingMismatch(observed) : null;
-  const routeMismatch = Boolean(mismatchDetail);
+  const routeMismatch = observed?.confirmedChange ?? Boolean(mismatchDetail);
   const requestedThinkingLevel = observed?.requestedThinkingLevel ?? resolved.thinkingLevel;
   const contextHint = robinTierContextHint(plan, userTier);
   return {
@@ -388,6 +390,7 @@ export function buildRobinRouteSummary(opts: {
     ...(observed?.downgradeReason !== undefined ? { lastDowngradeReason: observed.downgradeReason } : {}),
     ...(observed?.fallback !== undefined ? { lastFallback: observed.fallback } : {}),
     ...(observed ? { routeMismatch, downgraded: routeMismatch } : {}),
-    ...(mismatchDetail ? { routeMismatchDetail: mismatchDetail } : {}),
+    ...(opts.acceptRoutedOutput ? { acceptRoutedOutput: true } : {}),
+    ...(routeMismatch && mismatchDetail ? { routeMismatchDetail: mismatchDetail } : {}),
   };
 }

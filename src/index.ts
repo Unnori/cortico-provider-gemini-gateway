@@ -203,6 +203,7 @@ export const GEMINI_GATEWAY = {
     const downgradeRefreshAt = new Map<string, number>();
     const gateway = new GatewayClient({
       ...options,
+      get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
       get strictModelRouting() { return configuration(current()).strictModelRouting; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
@@ -231,11 +232,11 @@ export const GEMINI_GATEWAY = {
           oauth.setProxyUrl(configuration(current()).proxyUrl);
           return oauth.auth.accessTokenFor(accountId, force);
         },
-        onAccountSuccess: accountId => {
-          oauth.clearAccountCooldown(accountId);
+        onAccountSuccess: (accountId, preserveHardStatus) => {
+          if (!preserveHardStatus) oauth.clearAccountCooldown(accountId);
           const cur = current();
           const curCfg = configuration(cur);
-          if (curCfg.protocol === 'robin') {
+          if (curCfg.protocol === 'robin' && (!preserveHardStatus || !oauth.auth.listAccounts().some(a => a.id === accountId && a.termsStatus === 'required'))) {
             oauth.markAccountTermsAccepted(accountId);
           }
           if (
@@ -259,7 +260,7 @@ export const GEMINI_GATEWAY = {
           if (oauth.auth.listAccounts().length > 1) {
             oauth.markAccountCooldown(accountId, ROBIN_DOWNGRADE_COOLDOWN_MS, `路由与所选不符：${detail}`);
           }
-          host.log.warn('Robin routing differed from requested model; trying another account', {
+          host.log.warn(curCfg.acceptRoutedOutput ? 'Accepted Robin output on a different route' : 'Robin routing differed from requested model; trying another account', {
             accountId,
             detail,
             cooldownSec: Math.round(ROBIN_DOWNGRADE_COOLDOWN_MS / 1000),
@@ -313,10 +314,22 @@ export const GEMINI_GATEWAY = {
           });
         },
       },
-      resolveRobinModeCategory: (model, accountId) => oauth.resolveDiscoveredModeCategory(model, accountId, configuration(current()).strictModelRouting),
+      resolveRobinModeCategory: (model, accountId) => {
+        const cfg = configuration(current());
+        return oauth.resolveDiscoveredModeCategory(model, accountId, cfg.strictModelRouting, cfg.acceptRoutedOutput);
+      },
+      onRobinRouteChange: (obs, accountId) => {
+        oauth.recordRouting(obs, accountId, false, true);
+        host.log.warn('Robin model changed; continuing current generation', {
+          accountId, requestedModel: obs.requestedModel, requestedMode: obs.requestedModeCategory,
+          resolvedMode: obs.resolvedModeCategory, attribution: obs.attribution, downgradeReason: obs.downgradeReason,
+          fallback: obs.fallback,
+        });
+      },
+      onAcceptedRobinOutput: (model, accountId, changed, matched) => oauth.rememberAcceptedRoute(model, accountId, changed, matched),
       estimateRobinTokens: () => configuration(current()).estimateRobinTokens !== false,
-      onRobinRouting: (obs, accountId) => {
-        oauth.recordRouting(obs, accountId);
+      onRobinRouting: (obs, accountId, accepting = false, confirmedChange) => {
+        oauth.recordRouting(obs, accountId, !accepting, accepting ? confirmedChange : undefined);
         const routingData = {
           ...(accountId ? { accountId } : {}),
           requestedModel: obs.requestedModel,
@@ -330,7 +343,7 @@ export const GEMINI_GATEWAY = {
           ...(obs.downgradeReason !== undefined ? { downgradeReason: obs.downgradeReason } : {}),
         };
         host.log.debug('Robin routing observed', routingData);
-        if (detectRobinRoutingMismatch(obs)) {
+        if (!accepting && detectRobinRoutingMismatch(obs)) {
           host.log.warn('Robin routing differed from requested model', routingData);
         } else if (isRobinThinkingClampOnly(obs)) {
           host.log.info('Robin thinking level clamped by backend', routingData);
@@ -358,6 +371,7 @@ export const GEMINI_GATEWAY = {
         const observedAccount = oauth.describeAccount(observed?.accountId);
         return buildRobinRouteSummary({
           model,
+          acceptRoutedOutput: curCfg.acceptRoutedOutput,
           thinking: cur.spec?.thinking,
           reasoningEffort: cur.spec?.reasoningEffort,
           userStatus: acct.userStatus,

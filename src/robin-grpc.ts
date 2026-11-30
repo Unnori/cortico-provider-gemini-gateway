@@ -809,6 +809,7 @@ export interface RobinGrpcStreamSummary {
   sawCompleted: boolean;
   sawGrpcStatusOk: boolean;
   endedByIdleTimeout: boolean;
+  endedByDeadline?: 'local' | 'upstream';
 }
 
 export interface StreamRobinGrpcOptions {
@@ -837,6 +838,8 @@ export interface StreamRobinGrpcOptions {
   toolIdleTimeoutMs?: number;
   /** Shortest idle time once a terminal `end_turn` tool call has closed at the tail of visible text. */
   endTurnIdleTimeoutMs?: number;
+  /** Preserve decoded output as incomplete when a local or upstream deadline expires. */
+  keepPartialOnDeadline?: boolean;
   connectHttp2?: Http2Connector;
   onStatus?: (httpStatus: number | null, requestId: string | null) => void;
   onStreamSummary?: (summary: RobinGrpcStreamSummary) => void;
@@ -913,6 +916,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   let latestText = '';
   let latestThoughtLen = 0;
   let endedByIdleTimeout = false;
+  let endedByDeadline: RobinGrpcStreamSummary['endedByDeadline'];
   let summaryReported = false;
 
   let req: http2.ClientHttp2Stream | undefined;
@@ -928,6 +932,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       sawCompleted,
       sawGrpcStatusOk: grpcStatus === 0,
       endedByIdleTimeout,
+      ...(endedByDeadline ? { endedByDeadline } : {}),
     });
   };
 
@@ -979,7 +984,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       waiting = null;
       resolve({ value: undefined, done: true });
     }
-    stop(true);
+    stop(!endedByDeadline);
   };
 
   const clearFirstProgressTimer = () => {
@@ -1064,6 +1069,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       const parsed = Number(hdrs['grpc-status']);
       if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 16) grpcStatus = parsed;
     }
+    if (grpcStatus === 4 && httpStatus === 200 && options.keepPartialOnDeadline && sawVisibleText) {
+      endedByDeadline = 'upstream';
+      finish();
+      return;
+    }
     if (grpcStatus !== null && grpcStatus !== 0) {
       const mapped = grpcStatusToHttp(grpcStatus);
       const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
@@ -1092,6 +1102,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   });
 
   timer = setTimeout(() => {
+    if (options.keepPartialOnDeadline && sawVisibleText) {
+      endedByDeadline = 'local';
+      finish();
+      return;
+    }
     fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
   }, timeoutMs);
   timer.unref();

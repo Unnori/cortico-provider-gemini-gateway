@@ -173,6 +173,7 @@ function chatUsage(usage: Record<string, unknown>): Record<string, unknown> | un
 function chatFinish(reason: string): string {
   if (reason === 'STOP' || reason === 'FINISH_REASON_UNSPECIFIED') return 'stop';
   if (reason === 'MAX_TOKENS') return 'length';
+  if (reason === 'ROBIN_INCOMPLETE_STREAM') return 'incomplete_stream';
   if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT'].includes(reason)) return 'content_filter';
   throw new Error(`Gemini gateway finished with ${reason}`);
 }
@@ -320,18 +321,21 @@ class GatewayResponseAssembly {
 
   setFinishReason(reason: string, meta: ChunkMeta, emit: (event: StreamEvent) => void): void {
     this.ensureStarted(meta, emit);
+    // The observed model can arrive after text has started. Keep the response ID stable
+    // and publish the last available attribution with the terminal event.
+    if (meta.model) this.response.model = meta.model;
     this.finishReason = reason;
   }
 
   finish(emit: (event: StreamEvent) => void): Response {
     if (!this.finishReason) throw new ResponseProtocolError('Chat transport ended without finish_reason');
-    const incomplete = this.finishReason === 'length' || this.finishReason === 'content_filter';
+    const incomplete = this.finishReason === 'length' || this.finishReason === 'content_filter' || this.finishReason === 'incomplete_stream';
     this.closeOpenText(incomplete && this.openText?.index === this.lastTouched, emit);
     this.response.output = this.output as OutputItem[];
     this.response.usage = standardUsage(this.usage);
     this.response.status = incomplete ? 'incomplete' : 'completed';
     this.response.completed_at = Math.floor(Date.now() / 1000);
-    this.response.incomplete_details = incomplete
+    this.response.incomplete_details = incomplete && this.finishReason !== 'incomplete_stream'
       ? { reason: this.finishReason === 'length' ? 'max_output_tokens' : 'content_filter' }
       : null;
     this.send({ type: `response.${this.response.status}`, response: this.response }, emit);
