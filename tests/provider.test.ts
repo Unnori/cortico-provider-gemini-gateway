@@ -346,6 +346,26 @@ it('keeps Robin HTTPS default route on ProcessQuery when proxy fetch and connect
     const fetchOnlyChunks = await consume(fetchOnlyClient.stream(req));
     expect(fetchOnlyChunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([{ text: 'Fetch only ok' }]);
     expect(String(fetchOnly.mock.calls[0][0])).toBe('https://robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/StreamGenerate');
+
+    // Unsigned Robin endpoint returns an empty model list instead of hardcoded presets.
+    const unsignedDir = mkdtempSync(join(tmpdir(), 'gemini-robin-unsigned-'));
+    try {
+      const unsignedInstance = provider.create('robin-unsigned', {
+        kind: provider.id,
+        baseUrl: 'https://robinfrontend-pa.googleapis.com',
+        spec: { model: 'gemini-2.5-pro', thinking: true },
+        options: { protocol: 'robin', authMode: 'oauth' },
+      }, {
+        stateDir: unsignedDir,
+        secret: () => '',
+        readBlob: () => null,
+        keepThinking: () => false,
+        log: nullLogger(),
+      });
+      expect(await unsignedInstance.listModels!()).toEqual([]);
+    } finally {
+      rmSync(unsignedDir, { recursive: true, force: true });
+    }
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }

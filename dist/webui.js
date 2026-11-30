@@ -283,16 +283,19 @@ var modelSettingsPanel = {
             parts.push(en ? `Route: mode ${r.requestedModeCategory}` : `\u8DEF\u7531\uFF1Amode ${r.requestedModeCategory}`);
           }
           if (r.officialEntitled === true && r.officialLabel) {
-            parts.push(en ? `Official: ${r.officialLabel}` : `\u5B98\u65B9\u4E0B\u53D1\uFF1A${r.officialLabel}`);
+            parts.push(en ? `Listed in account: ${r.officialLabel}` : zhHant ? `\u5E33\u865F\u5DF2\u4E0B\u767C\uFF1A${r.officialLabel}` : `\u8D26\u53F7\u5DF2\u4E0B\u53D1\uFF1A${r.officialLabel}`);
           } else if (r.ultraOnly && r.officialEntitled === false) {
-            parts.push(en ? "Ultra only (Pro/Free accounts will be downgraded by backend)" : "\u4EC5 Ultra \u53EF\u7528\uFF08Pro/Free \u8D26\u53F7\u9009\u62E9\u4F1A\u88AB\u540E\u7AEF\u964D\u7EA7\uFF09");
+            parts.push(en ? "Not listed in active account permissions (requests may follow upstream policy routing)" : zhHant ? "\u76EE\u524D\u5E33\u865F\u6B0A\u9650\u5217\u8868\u672A\u5305\u542B\uFF08\u8ACB\u6C42\u6642\u53EF\u80FD\u4F9D\u5F8C\u7AEF\u7B56\u7565\u8DEF\u7531\u81F3\u5176\u4ED6\u6A21\u578B\uFF09" : "\u5F53\u524D\u8D26\u53F7\u6743\u9650\u5217\u8868\u672A\u5305\u542B\uFF08\u8BF7\u6C42\u65F6\u53EF\u80FD\u6309\u540E\u7AEF\u7B56\u7565\u8DEF\u7531\u81F3\u5176\u4ED6\u6A21\u578B\uFF09");
           } else if (r.officialEntitled === false) {
-            parts.push(en ? "Not in account official picker (routed by backend tier)" : "\u4E0D\u5728\u8BE5\u8D26\u53F7\u5B98\u65B9\u4E0B\u62C9\u5217\u8868\uFF08\u7531\u540E\u7AEF\u6309\u5957\u9910\u6743\u76CA\u8DEF\u7531\uFF09");
+            parts.push(en ? "Not listed in active account menu (actual routing depends on upstream account policy)" : zhHant ? "\u672A\u5728\u76EE\u524D\u5E33\u865F\u4E0B\u767C\u5217\u8868\u4E2D\uFF08\u5BE6\u969B\u8DEF\u7531\u53D6\u6C7A\u65BC\u5F8C\u7AEF\u5E33\u865F\u7B56\u7565\uFF09" : "\u672A\u5728\u5F53\u524D\u8D26\u53F7\u4E0B\u53D1\u5217\u8868\u4E2D\uFF08\u5B9E\u9645\u8DEF\u7531\u53D6\u51B3\u4E8E\u540E\u7AEF\u8D26\u53F7\u7B56\u7565\uFF09");
           }
           const titleParts = [];
           const obsTime = formatObservedTime(r.lastObservedAt);
           if (obsTime) {
             titleParts.push(en ? `Last routed at ${obsTime.full}` : zhHant ? `\u6700\u8FD1\u5BE6\u6E2C\u6642\u9593\uFF1A${obsTime.full}` : `\u6700\u8FD1\u5B9E\u6D4B\u65F6\u95F4\uFF1A${obsTime.full}`);
+          }
+          if (r.routeMismatchDetail) {
+            titleParts.push(en ? `Routing difference: ${r.routeMismatchDetail}` : zhHant ? `\u8DEF\u7531\u5DEE\u7570\u660E\u7D30\uFF1A${r.routeMismatchDetail}` : `\u8DEF\u7531\u5DEE\u5F02\u660E\u7EC6\uFF1A${r.routeMismatchDetail}`);
           }
           const resolvedThinkLabel = formatThinkingLevel(r.lastResolvedThinkingLevel, en, zhHant);
           const requestedThinkLabel = formatThinkingLevel(r.requestedThinkingLevel, en, zhHant);
@@ -304,7 +307,9 @@ var modelSettingsPanel = {
           }
           if (r.lastAttribution || resolvedThinkLabel) {
             const tags = [];
-            if (r.downgraded) tags.push(en ? "downgraded" : zhHant ? "\u5DF2\u964D\u7D1A/\u56DE\u843D" : "\u5DF2\u964D\u7EA7/\u56DE\u843D");
+            if (r.routeMismatch ?? r.downgraded) {
+              tags.push(en ? "differs from selected" : zhHant ? "\u5BE6\u969B\u8DEF\u7531\u8207\u6240\u9078\u4E0D\u7B26" : "\u5B9E\u9645\u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26");
+            }
             if (resolvedThinkLabel) {
               const clampedNote = requestedThinkLabel && r.lastResolvedThinkingLevel !== r.requestedThinkingLevel ? en ? `, req ${requestedThinkLabel}` : zhHant ? `\uFF0C\u8ACB\u6C42 ${requestedThinkLabel}` : `\uFF0C\u8BF7\u6C42 ${requestedThinkLabel}` : "";
               tags.push(en ? `thinking: ${resolvedThinkLabel}${clampedNote}` : zhHant ? `\u5BE6\u6E2C\u601D\u8003\uFF1A${resolvedThinkLabel}${clampedNote}` : `\u5B9E\u6D4B\u601D\u8003\uFF1A${resolvedThinkLabel}${clampedNote}`);
@@ -764,7 +769,7 @@ var authPanel = {
     actions.append(loginBtn, viewTermsBtn, cancelBtn, clearAllBtn);
     const routingSelect = ui.select({
       options: [
-        { value: "failover", label: t("\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\uFF08\u9ED8\u8BA4\uFF1A\u4F18\u5148\u4E3B\u7528\u53F7\uFF0C429/\u964D\u7EA7\u81EA\u52A8\u5207\u5907\u7528\uFF09", "Failover (default: primary first, auto-switch on 429/downgrade)") },
+        { value: "failover", label: t("\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\uFF08\u9ED8\u8BA4\uFF1A\u4F18\u5148\u4E3B\u7528\u53F7\uFF0C429 \u6216\u8DEF\u7531\u4E0D\u7B26\u65F6\u5C1D\u8BD5\u5207\u5907\u7528\uFF09", "Failover (default: primary first, switches on 429 or routing mismatch)") },
         { value: "round-robin", label: t("\u8F6E\u8BE2\u5747\u8861\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF0C\u5E73\u7B49\u8F6E\u6D41\u4F7F\u7528\u5065\u5EB7\u8D26\u53F7\uFF09", "Round-robin (equal peers, rotate healthy accounts)") },
         { value: "least-used", label: t("\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148\uFF08\u4F18\u5148\u4F7F\u7528\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u6700\u591A\u7684\u53EF\u7528\u8D26\u53F7\uFF09", "Weekly quota first (highest weekly remaining quota first)") },
         { value: "least-used-5h", label: t("5\u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148\uFF08\u4F18\u5148\u4F7F\u7528 5h \u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u6700\u591A\u7684\u53EF\u7528\u8D26\u53F7\uFF09", "5-hour quota first (highest 5-hour window remaining quota first)") }
@@ -1337,23 +1342,23 @@ var authPanel = {
       routingHint.hidden = !state.authEnabled || count === 0;
       if (routing === "round-robin") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u8F6E\u8BE2\u6A21\u5F0F\uFF1A\u6240\u6709\u8D26\u53F7\u5E73\u7B49\u53C2\u4E0E\u8F6E\u6D41\u8C03\u7528\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF09\uFF1B\u82E5\u67D0\u53F7\u89E6\u53D1\u6A21\u578B\u964D\u7EA7\u4F1A\u81EA\u52A8\u77AC\u95F4\u8F6C\u5207\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002",
-          "Round-robin: all accounts rotate equally without primary/backup roles, and auto-failover if any account gets downgraded."
+          "\u5F53\u524D\u4E3A\u8F6E\u8BE2\u6A21\u5F0F\uFF1A\u6240\u6709\u8D26\u53F7\u8F6E\u6D41\u8C03\u7528\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF09\uFF1B\u82E5\u5B9E\u6D4B\u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26\u4E14\u6C60\u5185\u6709\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\uFF0C\u4F1A\u5C1D\u8BD5\u5207\u6362\u91CD\u8BD5\u3002",
+          "Round-robin: healthy accounts rotate without primary/backup roles; routing mismatches may fail over when alternatives exist."
         );
       } else if (routing === "least-used") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148\u6A21\u5F0F\uFF1A\u6309\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u6BD4\u4F8B\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF08\u81EA\u52A8\u907F\u5F00\u51B7\u5374\u3001\u964D\u7EA7\u6216 5h \u8017\u5C3D\u8D26\u53F7\uFF09\u3002",
+          "\u5F53\u524D\u4E3A\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148\u6A21\u5F0F\uFF1A\u6309\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u6BD4\u4F8B\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF08\u907F\u5F00\u51B7\u5374\u4E2D\u6216 5h \u4F59\u91CF\u8017\u5C3D\u8D26\u53F7\uFF09\u3002",
           "Weekly quota first: routes to the available account with the highest weekly quota remaining."
         );
       } else if (routing === "least-used-5h") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A 5 \u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148\u6A21\u5F0F\uFF1A\u6309 5 \u5C0F\u65F6\u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u6BD4\u4F8B\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF08\u81EA\u52A8\u907F\u5F00\u51B7\u5374\u3001\u964D\u7EA7\u6216\u5468\u989D\u5EA6\u8017\u5C3D\u8D26\u53F7\uFF09\u3002",
+          "\u5F53\u524D\u4E3A 5 \u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148\u6A21\u5F0F\uFF1A\u6309 5 \u5C0F\u65F6\u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u6BD4\u4F8B\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF08\u907F\u5F00\u51B7\u5374\u4E2D\u6216\u5468\u989D\u5EA6\u8017\u5C3D\u8D26\u53F7\uFF09\u3002",
           "5-hour quota first: routes to the available account with the highest 5-hour window quota remaining."
         );
       } else {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\u6A21\u5F0F\uFF1A\u4F18\u5148\u4F7F\u7528\u300C\u4E3B\u7528\u300D\u8D26\u53F7\uFF0C\u9047 429 / \u77AC\u95F4\u6A21\u578B\u964D\u7EA7 / \u8BA4\u8BC1\u5F02\u5E38\u81EA\u52A8\u5207\u6362\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002",
-          "Failover: uses the primary account first and automatically switches to backups on 429 or model downgrade."
+          "\u5F53\u524D\u4E3A\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\u6A21\u5F0F\uFF1A\u4F18\u5148\u4F7F\u7528\u300C\u4E3B\u7528\u300D\u8D26\u53F7\uFF0C\u9047 429 / \u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26 / \u8BA4\u8BC1\u5F02\u5E38\u65F6\u5C1D\u8BD5\u5207\u6362\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002",
+          "Failover: uses the primary account first and tries backups on 429, routing mismatch, or auth failures."
         );
       }
       if (state.pending) {

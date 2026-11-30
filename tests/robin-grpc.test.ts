@@ -33,6 +33,7 @@ import {
   buildRobinListedModels,
   buildRobinRouteSummary,
   detectRobinDowngrade,
+  detectRobinRoutingMismatch,
   robinCatalogLookupIds,
 } from '../src/robin-models.ts';
 import { geminiBaseline } from '../src/catalog.ts';
@@ -592,7 +593,14 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     ]);
     expect(slugifyRobinModelId('Auto', 'Auto', 6)).toBe('gemini-robin-flash-lite');
 
-    // Free account list: official 3.5 Flash-Lite + 3 native route tiers + legacy configured gemini-4-neon.
+    // Without live GetUserStatus data, Robin model list returns empty rather than injecting hardcoded presets.
+    expect(buildRobinListedModels({
+      userStatus: null,
+      configuredModel: 'gemini-robin-fast',
+      resolveMeta: id => geminiBaseline(id),
+    })).toEqual([]);
+
+    // Free account list: strictly the live GetUserStatus model (3.5 Flash-Lite) without synthetic presets or configured legacy IDs.
     const freeList = buildRobinListedModels({
       userStatus: decoded,
       plan: 'Free',
@@ -600,17 +608,9 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       configuredModel: 'gemini-4-neon',
       resolveMeta: id => geminiBaseline(id),
     });
-    expect(freeList.map(m => m.id)).toEqual([
-      'gemini-3.5-flash-lite',
-      'gemini-robin-pro',
-      'gemini-robin-fast',
-      'gemini-robin-flash-lite',
-      'gemini-4-neon',
-    ]);
+    expect(freeList.map(m => m.id)).toEqual(['gemini-3.5-flash-lite']);
     expect(freeList[0].displayName).toContain('官方下发');
-    expect(freeList[1].displayName).toContain('原生路由');
-    expect(freeList[1].displayName).toContain('3.1 Pro');
-    expect(freeList[2].displayName).toContain('4 Hydrogen');
+    expect(freeList[0].displayName).toContain('Free');
 
     // Pro account list with multiple official modes:
     const proStatus = {
@@ -629,11 +629,11 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       userTier: 'TIER1',
       resolveMeta: id => geminiBaseline(id),
     });
-    expect(proList.slice(0, 3).map(m => m.id)).toEqual(['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
-    expect(proList[0].displayName).toContain('Pro 可用');
+    expect(proList.map(m => m.id)).toEqual(['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+    expect(proList[0].displayName).toContain('Pro');
 
     // Pro account whose field 17 advertises 4 Carbon (mode 8) while field 34 (neon_pro_policy) omits mode 8:
-    // Carbon MUST NOT be marked as "Pro 可用" and MUST be marked Ultra-only with downgrade warning.
+    // Carbon MUST NOT be marked as authorized under Pro and MUST use conservative unentitled labeling.
     const f17Neon = Buffer.concat([stringField(1, 'v_neon'), stringField(2, 'Neon'), stringField(3, '4 Neon'), varintField(23, 3)]);
     const f17Carbon = Buffer.concat([stringField(1, 'v_carbon'), stringField(2, 'Carbon'), stringField(3, '4 Carbon'), varintField(23, 8)]);
     const f34NeonRow = Buffer.concat([lengthDelimited(1, Buffer.concat([varintField(3, 3), stringField(6, 'Neon'), stringField(7, '4 Neon')]))]);
@@ -653,13 +653,13 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       poolPlans: ['Pro'],
       resolveMeta: id => geminiBaseline(id),
     });
+    expect(proOnlyCarbonList.map(m => m.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon']);
     const proCarbonEntry = proOnlyCarbonList.find(m => m.id === 'gemini-4-carbon')!;
-    expect(proCarbonEntry.displayName).toContain('仅 Ultra 可用');
-    expect(proCarbonEntry.displayName).toContain('降级');
-    expect(proCarbonEntry.displayName).not.toContain('Pro 可用');
+    expect(proCarbonEntry.displayName).toContain('当前账号权限列表未包含');
+    expect(proCarbonEntry.displayName).not.toContain('Pro');
 
     // Ultra account whose field 34 (neon_launch_ultra_policy) includes mode 8:
-    // Regular models show "Ultra 可用" (never "Pro 可用") and Carbon shows "仅 Ultra 可用".
+    // Strictly returns live GetUserStatus entries labeled with Ultra.
     const ultraRawStatus = decodeRobinUserStatus(Buffer.concat([
       lengthDelimited(17, f17Neon),
       lengthDelimited(17, f17Carbon),
@@ -678,12 +678,24 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       poolPlans: ['Ultra'],
       resolveMeta: id => geminiBaseline(id),
     });
-    expect(ultraList.find(m => m.id === 'gemini-4-neon')?.displayName).toContain('Ultra 可用');
-    expect(ultraList.find(m => m.id === 'gemini-4-neon')?.displayName).not.toContain('Pro 可用');
-    expect(ultraList.find(m => m.id === 'gemini-4-carbon')?.displayName).toContain('仅 Ultra 可用');
-    expect(ultraList.find(m => m.id === 'gemini-4-carbon')?.displayName).not.toContain('Pro 可用');
-    expect(ultraList.find(m => m.id === 'gemini-robin-pro')?.displayName).toContain('Ultra 可用');
-    expect(ultraList.find(m => m.id === 'gemini-robin-fast')?.displayName).toContain('Ultra 可用');
+    expect(ultraList.map(m => m.id)).toEqual(['gemini-4-neon', 'gemini-4-carbon']);
+    expect(ultraList.find(m => m.id === 'gemini-4-neon')?.displayName).toContain('Ultra');
+    expect(ultraList.find(m => m.id === 'gemini-4-neon')?.displayName).not.toContain('Pro');
+    expect(ultraList.find(m => m.id === 'gemini-4-carbon')?.displayName).toContain('Ultra');
+
+    // Mixed pool (active Free + Ultra in poolStatuses) merges live models and notes pool authorization conservatively.
+    const mixedList = buildRobinListedModels({
+      userStatus: decoded,
+      poolStatuses: [decoded, ultraRawStatus],
+      plan: 'Free',
+      userTier: 'TIER_BASIC',
+      poolPlans: ['Ultra', 'Free'],
+      resolveMeta: id => geminiBaseline(id),
+    });
+    expect(mixedList.map(m => m.id)).toEqual(['gemini-3.5-flash-lite', 'gemini-4-neon', 'gemini-4-carbon']);
+    expect(mixedList[0].displayName).toContain('官方下发');
+    expect(mixedList[1].displayName).toContain('池内存在已授权账号');
+    expect(mixedList[2].displayName).toContain('池内存在已授权账号');
 
     // resolveRobinMode maps gemini-4-carbon directly to mode 8 even without cached GetUserStatus.
     expect(resolveRobinMode('gemini-4-carbon', true, 'low')).toEqual({
@@ -717,7 +729,7 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     );
     expect(robinCatalogLookupIds('gemini-robin-pro', 'Free', 'TIER_BASIC', 'Used 3.1 Pro model')[0]).toBe('gemini-3.1-pro');
 
-    // Route summary flags downgrade when resolvedModeCategory differs from requestedModeCategory.
+    // Route summary flags objective mismatch when resolvedModeCategory differs from requestedModeCategory.
     const observedAt = '2026-11-21T01:05:40.000Z';
     const summary = buildRobinRouteSummary({
       model: 'gemini-robin-pro',
@@ -740,6 +752,8 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       observedAccount: 'y***3@gmail.com',
     });
     expect(summary.officialEntitled).toBe(false);
+    expect(summary.routeMismatch).toBe(true);
+    expect(summary.routeMismatchDetail).toBe('downgradeReason=2 (Used auto model selection)');
     expect(summary.downgraded).toBe(true);
     expect(summary.requestedThinkingLevel).toBe(1);
     expect(summary.lastResolvedThinkingLevel).toBe(1);
@@ -747,6 +761,29 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     expect(summary.lastAttribution).toBe('Used auto model selection');
     expect(summary.lastObservedAt).toBe(observedAt);
     expect(summary.lastAccount).toBe('y***3@gmail.com');
+
+    // 3.5 Flash-Lite (mode 6) returning "Used auto model selection" with resolvedModeCategory=6 is NOT a mismatch.
+    const flashLiteSummary = buildRobinRouteSummary({
+      model: 'gemini-3.5-flash-lite',
+      thinking: true,
+      reasoningEffort: 'high',
+      userStatus: decoded,
+      plan: 'Pro',
+      userTier: 'TIER1',
+      observed: {
+        requestedModel: 'gemini-3.5-flash-lite',
+        requestedModeCategory: 6,
+        requestedThinkingLevel: 2,
+        resolvedModeCategory: 6,
+        resolvedThinkingLevel: 2,
+        attribution: 'Used auto model selection',
+        thoughtChars: 0,
+        observedAt,
+      },
+    });
+    expect(flashLiteSummary.routeMismatch).toBe(false);
+    expect(flashLiteSummary.routeMismatchDetail).toBeUndefined();
+    expect(flashLiteSummary.downgraded).toBe(false);
   });
 
   it('closes cleanly after completed grace period (1000ms, resetting on trailing text growth) when HTTP/2 END_STREAM stalls, and cancels immediately on tool-call truncation', async () => {
@@ -2267,7 +2304,23 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       downgradeReason: 2,
     })).toBe('downgradeReason=2');
 
-    // Non-downgraded & explicit lower-tier models must NOT false-positive.
+    // Non-downgraded & explicit lower-tier models (including 3.5 Flash-Lite returning "Used auto model selection") must NOT false-positive.
+    expect(detectRobinRoutingMismatch({
+      requestedModel: 'gemini-3.5-flash-lite',
+      requestedModeCategory: 6,
+      resolvedModeCategory: 6,
+      attribution: 'Used auto model selection',
+    })).toBeNull();
+    expect(detectRobinDowngrade({
+      requestedModel: 'gemini-robin-flash-lite',
+      requestedModeCategory: 6,
+      attribution: 'Used auto model selection',
+    })).toBeNull();
+    expect(detectRobinRoutingMismatch({
+      requestedModel: 'gemini-4-carbon',
+      requestedModeCategory: 8,
+      attribution: 'Used Legacy model',
+    })).toBeNull();
     expect(detectRobinDowngrade({
       requestedModel: 'gemini-4-neon',
       requestedModeCategory: 3,
@@ -2297,8 +2350,12 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       attribution: 'Used 3.1 Pro model',
     })).toBeNull();
 
-    // 2. End-to-end HTTP/2 gRPC instant downgrade failover tests.
-    type Scenario = 'frame1-downgrade-failover' | 'meta-frame1-then-frame2-downgrade' | 'all-accounts-downgraded';
+    // 2. End-to-end HTTP/2 gRPC routing mismatch failover & non-downgrade tests.
+    type Scenario =
+      | 'frame1-downgrade-failover'
+      | 'meta-frame1-then-frame2-downgrade'
+      | 'all-accounts-downgraded'
+      | 'flash-lite-auto-attribution';
     let scenario: Scenario = 'frame1-downgrade-failover';
     const seenTokens: string[] = [];
     const server = http2.createServer();
@@ -2357,6 +2414,15 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
               completed: true,
             })));
           }
+        } else if (scenario === 'flash-lite-auto-attribution') {
+          stream.write(frameGrpcMessage(encodeProcessQueryResponse({
+            responseId: 'rc_lite_1',
+            attribution: 'Used auto model selection',
+            resolvedModeCategory: 6,
+            resolvedThinkingLevel: 2,
+            text: 'OK from flash-lite',
+            completed: true,
+          })));
         } else {
           // Both accounts downgrade: acct_1 transfers to acct_2, acct_2 (last account) completes gracefully.
           if (auth === 'Bearer tok-acct_1') {
@@ -2461,6 +2527,25 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
         { accountId: 'acct_2', detail: 'downgradeReason=2 (Used auto model selection)' },
       ]);
       expect(succeededAccounts).toEqual([]);
+
+      // Scenario D: 3.5 Flash-Lite (mode 6) returning "Used auto model selection" with resolvedModeCategory=6
+      // completes normally on acct_1 without false failover or cooldown!
+      scenario = 'flash-lite-auto-attribution';
+      seenTokens.length = 0;
+      downgradedEvents.length = 0;
+      succeededAccounts.length = 0;
+      transientEvents.length = 0;
+      const chunksD = await consume(client.stream({
+        model: 'gemini-3.5-flash-lite',
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      }));
+      expect(chunksD.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
+        { text: 'OK from flash-lite' },
+      ]);
+      expect(seenTokens).toEqual(['Bearer tok-acct_1']);
+      expect(downgradedEvents).toEqual([]);
+      expect(transientEvents).toEqual([]);
+      expect(succeededAccounts).toEqual(['acct_1']);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

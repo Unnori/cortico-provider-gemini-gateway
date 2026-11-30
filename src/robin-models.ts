@@ -37,11 +37,18 @@ export interface RobinRouteSummary {
   lastThoughtChars?: number;
   lastDowngradeReason?: number;
   lastFallback?: number;
+  /** Objective indicator that observed upstream routing/attribution differed from the requested model/mode. */
+  routeMismatch?: boolean;
+  /** Concise detail describing the observed routing difference, when any. */
+  routeMismatchDetail?: string;
+  /** Compatibility alias mirroring `routeMismatch`. */
   downgraded?: boolean;
 }
 
 export interface BuildRobinListedModelsOptions {
   userStatus?: RobinUserStatus | null;
+  /** Additional live `GetUserStatus` snapshots from other accounts in the pool. */
+  poolStatuses?: readonly (RobinUserStatus | null | undefined)[];
   plan?: string;
   userTier?: string;
   poolPlans?: readonly string[];
@@ -82,11 +89,12 @@ export interface RobinDowngradeCheckInput {
 }
 
 /**
- * Returns a concise downgrade reason when Robin's response routing/attribution indicates
- * the requested model tier was silently downgraded (including Free-tier `4 Neon -> 3.1 Pro`
- * fallback and explicit `modeCategory` / `fallback` / `downgradeReason` signals).
+ * Detects an objective difference between the requested Robin model/mode and what the
+ * backend reported (`fallback`, `downgradeReason`, `resolvedModeCategory`, or attribution
+ * naming a different model series). Note: `mode 6` (`3.5 Flash-Lite`) normally reports
+ * `"Used auto model selection"` with `resolvedModeCategory=6` and is not a mismatch.
  */
-export function detectRobinDowngrade(input: RobinDowngradeCheckInput): string | null {
+export function detectRobinRoutingMismatch(input: RobinDowngradeCheckInput): string | null {
   if (input.fallback === 1) {
     return `fallback=1${input.attribution ? ` (${input.attribution})` : ''}`;
   }
@@ -103,7 +111,11 @@ export function detectRobinDowngrade(input: RobinDowngradeCheckInput): string | 
   if (input.requestedModeCategory !== undefined && input.attribution) {
     const attr = input.attribution.toLowerCase();
     const model = geminiModelId(input.requestedModel).toLowerCase();
-    if (attr.includes('auto model selection')) {
+    if (
+      input.requestedModeCategory !== 6
+      && !model.includes('flash-lite')
+      && attr.includes('auto model selection')
+    ) {
       return `mode ${input.requestedModeCategory} -> ${input.attribution}`;
     }
     if (input.requestedModeCategory === 8 || model.includes('carbon')) {
@@ -128,144 +140,92 @@ export function detectRobinDowngrade(input: RobinDowngradeCheckInput): string | 
   return null;
 }
 
-function isPaidTier(plan?: string, userTier?: string): boolean {
-  return Boolean(
-    userTier === 'TIER1' || userTier === 'TIER2' || userTier === 'TIER_NEON' || userTier === 'TIER_LITE'
-    || (plan && !isFreePlan(plan, userTier)),
-  );
+/** Backwards-compatible alias for `detectRobinRoutingMismatch`. */
+export function detectRobinDowngrade(input: RobinDowngradeCheckInput): string | null {
+  return detectRobinRoutingMismatch(input);
 }
 
 function formatOfficialDisplayName(
   mode: RobinModeOption,
-  plan?: string,
-  userTier?: string,
-  poolHasUltra = false,
+  opts: {
+    plan?: string;
+    activeEntitled: boolean;
+    poolEntitled: boolean;
+    poolHasUltra: boolean;
+  },
 ): string {
   const base = /^gemini\b/i.test(mode.modelName)
     ? mode.modelName
     : mode.modelName
       ? `Gemini ${mode.modelName}`
       : `Gemini ${mode.title}`;
-  const ultraOnly = isUltraOnlyRobinModel(mode.modelId, mode.modeCategory)
-    || isUltraOnlyRobinModel(mode.modelName, mode.modeCategory)
-    || mode.entitled === false;
 
-  if (ultraOnly) {
-    if (isUltraPlan(plan, userTier) && mode.entitled !== false) {
-      return `${base} [官方下发 · mode ${mode.modeCategory} · 仅 Ultra 可用]`;
-    }
-    if (poolHasUltra) {
-      return `${base} [官方下发 · mode ${mode.modeCategory} · 仅 Ultra 可用 · 池内 Ultra 优先]`;
-    }
-    const downgradeNote = plan ? `${plan} 选择会被降级` : '非 Ultra 会被降级';
-    return `${base} [mode ${mode.modeCategory} · 仅 Ultra 可用（${downgradeNote}）]`;
+  if (opts.activeEntitled && mode.entitled !== false) {
+    const tierNote = opts.plan ? ` · ${opts.plan}` : '';
+    return `${base} [官方下发 · mode ${mode.modeCategory}${tierNote}]`;
   }
 
-  const tierNote = plan ? `${plan} 可用` : '当前账号可用';
-  return `${base} [官方下发 · mode ${mode.modeCategory} · ${tierNote}]`;
-}
-
-function formatNativeRouteDisplayName(
-  modeCategory: 3 | 1 | 6,
-  plan?: string,
-  userTier?: string,
-  entitledByStatus = false,
-  observed?: RobinRoutingObservation,
-): string {
-  const free = isFreePlan(plan, userTier);
-  const paid = isPaidTier(plan, userTier);
-  const obsSuffix = observed?.attribution ? ` · 实测: ${observed.attribution}` : '';
-
-  if (modeCategory === 3) {
-    if (free) {
-      return `Robin PRO 档 [原生路由 · mode 3 · 需 Pro/Ultra；Free 下由后端路由至 3.1 Pro${obsSuffix}]`;
-    }
-    if (paid) {
-      return `Robin PRO 档 [原生路由 · mode 3 · ${plan ?? '订阅'} 可用${entitledByStatus ? '' : ' · 受套餐路由'}${obsSuffix}]`;
-    }
-    return `Robin PRO 档 [原生路由 · mode 3 · 需 Pro/Ultra（Free 可能回落 3.1 Pro）${obsSuffix}]`;
+  const ultraInPool = isUltraOnlyRobinModel(mode.modelId, mode.modeCategory)
+    || isUltraOnlyRobinModel(mode.modelName, mode.modeCategory);
+  if (opts.poolEntitled || (ultraInPool && opts.poolHasUltra)) {
+    return `${base} [官方目录 · mode ${mode.modeCategory} · 当前账号未列为可用，池内存在已授权账号]`;
   }
-  if (modeCategory === 1) {
-    if (free) {
-      return `Robin FAST 档 [原生路由 · mode 1 · Free 实测路由 4 Hydrogen · 受额度限制${obsSuffix}]`;
-    }
-    if (paid) {
-      return `Robin FAST 档 [原生路由 · mode 1 · ${plan ?? '订阅'} 可用${obsSuffix}]`;
-    }
-    return `Robin FAST 档 [原生路由 · mode 1 · Fast / Hydrogen 档${obsSuffix}]`;
-  }
-  return `Robin Flash-Lite 档 [原生路由 · mode 6 · 全套餐可用${obsSuffix}]`;
+
+  return `${base} [官方目录 · mode ${mode.modeCategory} · 当前账号权限列表未包含]`;
 }
 
 /**
- * Builds the Robin model picker list by combining live `GetUserStatus` official entries
- * with the 3 explicit native Robin route tiers (PRO=3, FAST=1, Flash-Lite=6),
- * clearly labeling source & account tier accessibility without mixing unrelated external API models.
+ * Builds the Robin model list strictly from live `RobinService/GetUserStatus` entries
+ * (optionally merged across accounts in the pool), without injecting hardcoded presets.
  */
 export function buildRobinListedModels(options: BuildRobinListedModelsOptions): ListedModel[] {
-  const { userStatus, plan, userTier, poolPlans, configuredModel, resolveMeta, observedRouting } = options;
+  const { userStatus, poolStatuses, plan, userTier, poolPlans, resolveMeta } = options;
+  const statuses: RobinUserStatus[] = [];
+  if (userStatus) statuses.push(userStatus);
+  for (const status of poolStatuses ?? []) {
+    if (status && !statuses.includes(status)) statuses.push(status);
+  }
+  if (statuses.length === 0) return [];
+
   const result: ListedModel[] = [];
-  const seenIds = new Set<string>();
-  const officialModes = new Set<number>();
+  const merged = new Map<string, { mode: RobinModeOption; activeEntitled: boolean; poolEntitled: boolean }>();
   const poolHasUltra = Boolean(
     isUltraPlan(plan, userTier)
     || poolPlans?.some(p => isUltraPlan(p)),
   );
 
-  const push = (id: string, displayName: string) => {
-    if (seenIds.has(id)) return;
-    seenIds.add(id);
-    const meta = resolveMeta(id);
+  for (const [index, status] of statuses.entries()) {
+    const isActive = index === 0 && Boolean(userStatus);
+    for (const mode of status.modes ?? []) {
+      const entitledHere = mode.entitled !== false;
+      const prev = merged.get(mode.modelId);
+      if (!prev) {
+        merged.set(mode.modelId, {
+          mode,
+          activeEntitled: isActive && entitledHere,
+          poolEntitled: entitledHere,
+        });
+      } else {
+        if (isActive && entitledHere) prev.activeEntitled = true;
+        if (entitledHere) prev.poolEntitled = true;
+      }
+    }
+  }
+
+  for (const entry of merged.values()) {
+    const meta = resolveMeta(entry.mode.modelId);
     result.push({
-      id,
-      displayName,
+      id: entry.mode.modelId,
+      displayName: formatOfficialDisplayName(entry.mode, {
+        plan,
+        activeEntitled: entry.activeEntitled,
+        poolEntitled: entry.poolEntitled,
+        poolHasUltra,
+      }),
       contextWindow: meta?.contextWindow ?? 1_048_576,
       maxOutputTokens: meta?.maxOutputTokens ?? 65_536,
       inputImages: true,
     });
-  };
-
-  // 1. Official models returned directly by RobinService/GetUserStatus for the signed-in account.
-  for (const mode of userStatus?.modes ?? []) {
-    if (mode.entitled !== false) officialModes.add(mode.modeCategory);
-    push(mode.modelId, formatOfficialDisplayName(mode, plan, userTier, poolHasUltra));
-  }
-
-  // 2. Explicit 3 native Robin protocol route tiers with clear source & tier-accessibility annotations.
-  const nativeRoutes: readonly { id: string; modeCategory: 3 | 1 | 6 }[] = [
-    { id: ROBIN_PRO_MODEL_ID, modeCategory: 3 },
-    { id: ROBIN_FAST_MODEL_ID, modeCategory: 1 },
-    { id: ROBIN_FLASH_LITE_MODEL_ID, modeCategory: 6 },
-  ];
-  for (const route of nativeRoutes) {
-    push(
-      route.id,
-      formatNativeRouteDisplayName(
-        route.modeCategory,
-        plan,
-        userTier,
-        officialModes.has(route.modeCategory),
-        observedRouting?.(route.id),
-      ),
-    );
-  }
-
-  // 3. Preserve any already-configured legacy/custom Gemini ID so the picker never loses selection.
-  if (configuredModel && configuredModel.trim()) {
-    const cleanId = geminiModelId(configuredModel.trim());
-    if (!seenIds.has(cleanId)) {
-      const mapped = resolveRobinMode(cleanId);
-      const modeTag = mapped.smartModelSelection ? 'Auto' : `mode ${mapped.modeCategory}`;
-      const ultraWarn = isUltraOnlyRobinModel(cleanId, mapped.modeCategory) && !poolHasUltra
-        ? ` · 仅 Ultra 可用（${plan ? `${plan} 会被降级` : '非 Ultra 会被降级'}）`
-        : '';
-      const freeWarn = !ultraWarn && isFreePlan(plan, userTier) && mapped.modeCategory === 3
-        ? ' · Free 下由后端路由至 3.1 Pro'
-        : '';
-      const obs = observedRouting?.(cleanId);
-      const obsTag = obs?.attribution ? ` · 实测: ${obs.attribution}` : '';
-      push(cleanId, `${cleanId} [当前已选 · 映射 ${modeTag}${ultraWarn}${freeWarn}${obsTag}]`);
-    }
   }
 
   return result;
@@ -354,7 +314,8 @@ export function buildRobinRouteSummary(opts: {
   const official = userStatus?.modes.find(m =>
     m.entitled !== false && (m.modelId === geminiModelId(model) || m.modeCategory === resolved.modeCategory),
   );
-  const downgraded = Boolean(observed && detectRobinDowngrade(observed));
+  const mismatchDetail = observed ? detectRobinRoutingMismatch(observed) : null;
+  const routeMismatch = Boolean(mismatchDetail);
   const requestedThinkingLevel = observed?.requestedThinkingLevel ?? resolved.thinkingLevel;
   const contextHint = robinTierContextHint(plan, userTier);
   return {
@@ -375,6 +336,7 @@ export function buildRobinRouteSummary(opts: {
     ...(observed?.thoughtChars !== undefined ? { lastThoughtChars: observed.thoughtChars } : {}),
     ...(observed?.downgradeReason !== undefined ? { lastDowngradeReason: observed.downgradeReason } : {}),
     ...(observed?.fallback !== undefined ? { lastFallback: observed.fallback } : {}),
-    ...(observed ? { downgraded } : {}),
+    ...(observed ? { routeMismatch, downgraded: routeMismatch } : {}),
+    ...(mismatchDetail ? { routeMismatchDetail: mismatchDetail } : {}),
   };
 }

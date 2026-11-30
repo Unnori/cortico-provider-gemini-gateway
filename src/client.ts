@@ -20,7 +20,7 @@ import {
   type RobinRoutingObservation,
   type RobinUploadedAttachment,
 } from './robin-grpc.ts';
-import { detectRobinDowngrade } from './robin-models.ts';
+import { detectRobinRoutingMismatch } from './robin-models.ts';
 import {
   decodeGatewayEvent, RobinPartFilter, toGeminiRequest, toRobinRequest, toRpcRequest, ToolCallStream,
   unwrapRobinAutoLinks,
@@ -405,7 +405,7 @@ class RobinDowngradeError extends GatewayError {
   readonly detail: string;
 
   constructor(detail: string) {
-    super(503, 'generation', { detail: `Robin model downgraded (${detail})` });
+    super(503, 'generation', { detail: `Robin routing differed from requested model (${detail})` });
     this.detail = detail;
   }
 }
@@ -750,7 +750,7 @@ export class GatewayClient {
         && emittedVisibleTextCount === 0
         && emittedThoughtCount === 0
       ) {
-        const instantDowngrade = detectRobinDowngrade({
+        const instantDowngrade = detectRobinRoutingMismatch({
           requestedModel: input.model,
           ...(requestedMode.modeCategory !== undefined ? { requestedModeCategory: requestedMode.modeCategory } : {}),
           ...(observedResolvedMode !== undefined ? { resolvedModeCategory: observedResolvedMode } : {}),
@@ -993,7 +993,7 @@ export class GatewayClient {
         source: 'robin-local-estimate',
       };
     }
-    const finalDowngrade = detectRobinDowngrade({
+    const finalDowngrade = detectRobinRoutingMismatch({
       requestedModel: input.model,
       ...(requestedMode.modeCategory !== undefined ? { requestedModeCategory: requestedMode.modeCategory } : {}),
       ...(observedResolvedMode !== undefined ? { resolvedModeCategory: observedResolvedMode } : {}),

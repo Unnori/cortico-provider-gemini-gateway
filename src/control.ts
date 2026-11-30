@@ -27,7 +27,7 @@ import {
 import { configuration, resolveHeaders, shouldUseOAuth, type AccountRoutingMode } from './options.ts';
 import { GatewayError } from './queue.ts';
 import { geminiModelId } from './catalog.ts';
-import { detectRobinDowngrade, isUltraOnlyRobinModel, isUltraPlan, planTierRank } from './robin-models.ts';
+import { detectRobinRoutingMismatch, isUltraOnlyRobinModel, isUltraPlan, planTierRank } from './robin-models.ts';
 import {
   type AccountQuotaOption,
   type AccountQuotaSnapshot,
@@ -635,15 +635,15 @@ export class GatewayControl {
       const oldest = this.observedRouting.keys().next().value;
       if (oldest !== undefined) this.observedRouting.delete(oldest);
     }
-    const downgradeDetail = detectRobinDowngrade(observation)
+    const mismatchDetail = detectRobinRoutingMismatch(observation)
       ?? (observation.downgradeReason !== undefined && ROBIN_QUOTA_DOWNGRADE_REASONS.has(observation.downgradeReason)
         ? `code ${observation.downgradeReason}`
         : null);
-    if (accountId && downgradeDetail && this.auth.listAccounts().length > 1) {
+    if (accountId && mismatchDetail && this.auth.listAccounts().length > 1) {
       this.markAccountCooldown(
         accountId,
         ROBIN_DOWNGRADE_COOLDOWN_MS,
-        `Robin 模型降级 (${downgradeDetail})`,
+        `路由与所选不符 (${mismatchDetail})`,
       );
     }
   }

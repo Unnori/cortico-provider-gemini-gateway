@@ -293,18 +293,31 @@ export const modelSettingsPanel: WebUiPanel = {
           parts.push(en ? `Route: mode ${r.requestedModeCategory}` : `路由：mode ${r.requestedModeCategory}`);
         }
         if (r.officialEntitled === true && r.officialLabel) {
-          parts.push(en ? `Official: ${r.officialLabel}` : `官方下发：${r.officialLabel}`);
+          parts.push(en ? `Listed in account: ${r.officialLabel}` : zhHant ? `帳號已下發：${r.officialLabel}` : `账号已下发：${r.officialLabel}`);
         } else if (r.ultraOnly && r.officialEntitled === false) {
           parts.push(en
-            ? 'Ultra only (Pro/Free accounts will be downgraded by backend)'
-            : '仅 Ultra 可用（Pro/Free 账号选择会被后端降级）');
+            ? 'Not listed in active account permissions (requests may follow upstream policy routing)'
+            : zhHant
+              ? '目前帳號權限列表未包含（請求時可能依後端策略路由至其他模型）'
+              : '当前账号权限列表未包含（请求时可能按后端策略路由至其他模型）');
         } else if (r.officialEntitled === false) {
-          parts.push(en ? 'Not in account official picker (routed by backend tier)' : '不在该账号官方下拉列表（由后端按套餐权益路由）');
+          parts.push(en
+            ? 'Not listed in active account menu (actual routing depends on upstream account policy)'
+            : zhHant
+              ? '未在目前帳號下發列表中（實際路由取決於後端帳號策略）'
+              : '未在当前账号下发列表中（实际路由取决于后端账号策略）');
         }
         const titleParts: string[] = [];
         const obsTime = formatObservedTime(r.lastObservedAt);
         if (obsTime) {
           titleParts.push(en ? `Last routed at ${obsTime.full}` : zhHant ? `最近實測時間：${obsTime.full}` : `最近实测时间：${obsTime.full}`);
+        }
+        if (r.routeMismatchDetail) {
+          titleParts.push(en
+            ? `Routing difference: ${r.routeMismatchDetail}`
+            : zhHant
+              ? `路由差異明細：${r.routeMismatchDetail}`
+              : `路由差异明细：${r.routeMismatchDetail}`);
         }
         const resolvedThinkLabel = formatThinkingLevel(r.lastResolvedThinkingLevel, en, zhHant);
         const requestedThinkLabel = formatThinkingLevel(r.requestedThinkingLevel, en, zhHant);
@@ -324,7 +337,9 @@ export const modelSettingsPanel: WebUiPanel = {
         }
         if (r.lastAttribution || resolvedThinkLabel) {
           const tags: string[] = [];
-          if (r.downgraded) tags.push(en ? 'downgraded' : zhHant ? '已降級/回落' : '已降级/回落');
+          if (r.routeMismatch ?? r.downgraded) {
+            tags.push(en ? 'differs from selected' : zhHant ? '實際路由與所選不符' : '实际路由与所选不符');
+          }
           if (resolvedThinkLabel) {
             const clampedNote = requestedThinkLabel && r.lastResolvedThinkingLevel !== r.requestedThinkingLevel
               ? (en ? `, req ${requestedThinkLabel}` : zhHant ? `，請求 ${requestedThinkLabel}` : `，请求 ${requestedThinkLabel}`)

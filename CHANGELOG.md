@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11
+
+🛠️ 优化 Robin 路由不一致判断与模型列表拉取逻辑，减少 `3.5 Flash-Lite` 误判与预设残留：
+- **客观区分「实际路由与所选不符」并修正 `3.5 Flash-Lite` 误判**：上游 `RobinService/ProcessQuery` 当前在请求 `mode 6`（`3.5 Flash-Lite`）时，常在无 `fallback` 标记、无 `downgradeReason` 且 `resolvedModeCategory` 仍为 `6` 的情况下，于 `modelVersion` 返回 `"Used auto model selection"`。本次新增 `detectRobinRoutingMismatch()`，不再将 `mode 6` / `flash-lite` 下的该归属文案视为路由异常或多号冷却条件（对跨 mode 变更、`fallback=1`、`downgradeReason > 0` 以及高阶档位归属为其他已知低阶系列的情况仍保持识别）；`RobinRouteSummary` 补充客观字段 `routeMismatch` 与 `routeMismatchDetail`（保留 `downgraded` 兼容字段），WebUI 面板、账号冷却提示与运行日志同步调整为「实际路由与所选不符」「当前账号权限列表未包含（实际路由取决于后端策略）」等客观保守表述。
+- **Robin 模型列表仅基于 `GetUserStatus` 实时结果生成，移除预设模型追加**：`listModels()` 与 `buildRobinListedModels()` 在 Robin 模式下改为直接汇总当前账号及多号池内其余账号 `RobinService/GetUserStatus` 返回或已缓存的真实模型条目，不再额外追加 `gemini-robin-pro`、`gemini-robin-fast`、`gemini-robin-flash-lite` 等预设项或历史配置项；未登录或尚未获取到有效账号状态时返回空列表（底层 `resolveRobinMode()` 仍保留对旧配置 ID 的兼容映射以维持已有配置兼容）。
+
 ## 0.2.10
 
 🖼️ 修复工具调用循环中多模态附件在续轮请求被提前省略、以及切换协议/无图模型后图片开关状态残留的问题：

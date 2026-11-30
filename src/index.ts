@@ -19,7 +19,7 @@ import type { RobinTermsResult, RobinUserStatus } from './robin-grpc.ts';
 import {
   buildRobinListedModels,
   buildRobinRouteSummary,
-  detectRobinDowngrade,
+  detectRobinRoutingMismatch,
   robinCatalogLookupIds,
   type RobinRouteSummary,
 } from './robin-models.ts';
@@ -249,9 +249,9 @@ export const GEMINI_GATEWAY = {
             oauth.markAccountTermsAccepted(accountId);
           }
           if (oauth.auth.listAccounts().length > 1) {
-            oauth.markAccountCooldown(accountId, ROBIN_DOWNGRADE_COOLDOWN_MS, `模型降级：${detail}`);
+            oauth.markAccountCooldown(accountId, ROBIN_DOWNGRADE_COOLDOWN_MS, `路由与所选不符：${detail}`);
           }
-          host.log.warn('Robin account downgraded; transferring to another account', {
+          host.log.warn('Robin routing differed from requested model; trying another account', {
             accountId,
             detail,
             cooldownSec: Math.round(ROBIN_DOWNGRADE_COOLDOWN_MS / 1000),
@@ -320,8 +320,8 @@ export const GEMINI_GATEWAY = {
           ...(obs.downgradeReason !== undefined ? { downgradeReason: obs.downgradeReason } : {}),
         };
         host.log.debug('Robin routing observed', routingData);
-        if (detectRobinDowngrade(obs)) {
-          host.log.warn('Robin backend routed or downgraded model', routingData);
+        if (detectRobinRoutingMismatch(obs)) {
+          host.log.warn('Robin routing differed from requested model', routingData);
         }
       },
       onRobinTransientError: info => host.log.warn('Robin backend transient failure', info),
@@ -418,16 +418,18 @@ export const GEMINI_GATEWAY = {
         const isRobin = curCfg.protocol === 'robin';
         if (isRobin) {
           const signedIn = oauth.authEnabled(cur) && oauth.auth.status().signedIn;
+          if (!signedIn) return [];
           const [quota] = await Promise.all([
-            signedIn ? oauth.queryQuota(cur, host).catch(() => null) : Promise.resolve(null),
+            oauth.queryQuota(cur, host).catch(() => null),
             catalog.refresh().catch(() => undefined),
           ]);
-          const activeId = signedIn ? oauth.resolveEffectiveAccountId(curCfg.accountRouting, cur.spec?.model) : undefined;
-          const highestId = signedIn ? oauth.findHighestTierAccountId() : undefined;
+          const activeId = oauth.resolveEffectiveAccountId(curCfg.accountRouting, cur.spec?.model);
+          const highestId = oauth.findHighestTierAccountId();
           let userStatus: RobinUserStatus | null = null;
-          if (signedIn && activeId) {
+          let fetchedStatuses: (RobinUserStatus | null)[] = [];
+          if (activeId) {
             const statusIds = [...new Set([activeId, highestId].filter((id): id is string => Boolean(id)))];
-            const fetched = await Promise.all(statusIds.map(id =>
+            fetchedStatuses = await Promise.all(statusIds.map(id =>
               oauth.queryUserStatus(cur, host, undefined, true, id).catch(err => {
                 host.log.warn('Robin GetUserStatus failed while listing models', {
                   accountId: id,
@@ -436,15 +438,23 @@ export const GEMINI_GATEWAY = {
                 return oauth.getCachedAccountInfo(id).userStatus ?? null;
               }),
             ));
-            userStatus = fetched[0] ?? fetched.find(Boolean) ?? null;
+            userStatus = fetchedStatuses[0] ?? fetchedStatuses.find(Boolean) ?? null;
+          }
+          const poolStatuses: RobinUserStatus[] = [];
+          for (const s of fetchedStatuses) {
+            if (s) poolStatuses.push(s);
+          }
+          for (const acctSummary of oauth.auth.listAccounts()) {
+            const cached = oauth.getCachedAccountInfo(acctSummary.id).userStatus;
+            if (cached) poolStatuses.push(cached);
           }
           const acct = oauth.getCachedAccountInfo(activeId);
           return buildRobinListedModels({
             userStatus,
+            poolStatuses,
             plan: acct.plan ?? quota?.plan,
             userTier: acct.userTier ?? quota?.userTier,
             poolPlans: oauth.getPoolPlans(),
-            configuredModel: cur.spec?.model,
             resolveMeta: id => resolveModelMeta(id),
             observedRouting: id => oauth.getObservedRouting(id),
           });

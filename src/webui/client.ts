@@ -172,7 +172,7 @@ const authPanel: WebUiPanel = {
 
     const routingSelect = ui.select({
       options: [
-        { value: 'failover', label: t('主备故障转移（默认：优先主用号，429/降级自动切备用）', 'Failover (default: primary first, auto-switch on 429/downgrade)') },
+        { value: 'failover', label: t('主备故障转移（默认：优先主用号，429 或路由不符时尝试切备用）', 'Failover (default: primary first, switches on 429 or routing mismatch)') },
         { value: 'round-robin', label: t('轮询均衡（无主从区分，平等轮流使用健康账号）', 'Round-robin (equal peers, rotate healthy accounts)') },
         { value: 'least-used', label: t('周额度余量优先（优先使用每周剩余额度最多的可用账号）', 'Weekly quota first (highest weekly remaining quota first)') },
         { value: 'least-used-5h', label: t('5小时窗口余量优先（优先使用 5h 窗口剩余额度最多的可用账号）', '5-hour quota first (highest 5-hour window remaining quota first)') },
@@ -839,23 +839,23 @@ const authPanel: WebUiPanel = {
       routingHint.hidden = !state.authEnabled || count === 0;
       if (routing === 'round-robin') {
         routingHint.textContent = t(
-          '当前为轮询模式：所有账号平等参与轮流调用（无主从区分）；若某号触发模型降级会自动瞬间转切其他可用账号。',
-          'Round-robin: all accounts rotate equally without primary/backup roles, and auto-failover if any account gets downgraded.',
+          '当前为轮询模式：所有账号轮流调用（无主从区分）；若实测路由与所选不符且池内有其他可用账号，会尝试切换重试。',
+          'Round-robin: healthy accounts rotate without primary/backup roles; routing mismatches may fail over when alternatives exist.',
         );
       } else if (routing === 'least-used') {
         routingHint.textContent = t(
-          '当前为周额度余量优先模式：按每周剩余额度比例从高到低调度（自动避开冷却、降级或 5h 耗尽账号）。',
+          '当前为周额度余量优先模式：按每周剩余额度比例从高到低调度（避开冷却中或 5h 余量耗尽账号）。',
           'Weekly quota first: routes to the available account with the highest weekly quota remaining.',
         );
       } else if (routing === 'least-used-5h') {
         routingHint.textContent = t(
-          '当前为 5 小时窗口余量优先模式：按 5 小时窗口剩余额度比例从高到低调度（自动避开冷却、降级或周额度耗尽账号）。',
+          '当前为 5 小时窗口余量优先模式：按 5 小时窗口剩余额度比例从高到低调度（避开冷却中或周额度耗尽账号）。',
           '5-hour quota first: routes to the available account with the highest 5-hour window quota remaining.',
         );
       } else {
         routingHint.textContent = t(
-          '当前为主备故障转移模式：优先使用「主用」账号，遇 429 / 瞬间模型降级 / 认证异常自动切换其他可用账号。',
-          'Failover: uses the primary account first and automatically switches to backups on 429 or model downgrade.',
+          '当前为主备故障转移模式：优先使用「主用」账号，遇 429 / 路由与所选不符 / 认证异常时尝试切换其他可用账号。',
+          'Failover: uses the primary account first and tries backups on 429, routing mismatch, or auth failures.',
         );
       }
 

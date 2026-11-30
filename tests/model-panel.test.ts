@@ -664,4 +664,57 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(fx.hostImageSwitch.checked).toBe(false);
     expect(fx.hostChanges).toEqual([true]);
   });
+
+  it('displays objective routing mismatch wording without false-warning on 3.5 Flash-Lite auto attribution', async () => {
+    let settings = makeSettings({
+      model: 'gemini-3.5-flash-lite',
+      robinRoute: {
+        plan: 'Pro',
+        userTier: 'TIER1',
+        requestedModeCategory: 6,
+        requestedThinkingLevel: 2,
+        officialEntitled: true,
+        officialLabel: '3.5 Flash-Lite (mode 6)',
+        lastAttribution: 'Used auto model selection',
+        lastResolvedModeCategory: 6,
+        lastResolvedThinkingLevel: 2,
+        routeMismatch: false,
+        downgraded: false,
+      },
+    });
+    const invoke = vi.fn(async () => settings);
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true, initialHostModel: 'gemini-3.5-flash-lite' });
+    cleanups.push(fx.dispose);
+
+    const routeNote = fx.root.querySelectorAll('.tdesc')[0]!;
+    expect(routeNote.textContent).toContain('账号已下发：3.5 Flash-Lite (mode 6)');
+    expect(routeNote.textContent).toContain('Used auto model selection');
+    expect(routeNote.textContent).not.toContain('实际路由与所选不符');
+    expect(routeNote.textContent).not.toContain('降级');
+
+    settings = makeSettings({
+      model: 'gemini-4-neon',
+      robinRoute: {
+        plan: 'Free',
+        userTier: 'TIER_BASIC',
+        requestedModeCategory: 3,
+        requestedThinkingLevel: 2,
+        officialEntitled: false,
+        lastAttribution: 'Used 3.1 Pro model',
+        lastResolvedModeCategory: 3,
+        lastResolvedThinkingLevel: 1,
+        routeMismatch: true,
+        routeMismatchDetail: 'mode 3 -> Used 3.1 Pro model',
+        downgraded: true,
+      },
+    });
+    fx.hostModelInput.value = 'gemini-4-neon';
+    fx.hostModelInput.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    expect(routeNote.textContent).toContain('未在当前账号下发列表中（实际路由取决于后端账号策略）');
+    expect(routeNote.textContent).toContain('实际路由与所选不符');
+    expect(routeNote.textContent).not.toContain('降级');
+    expect(routeNote.title).toContain('路由差异明细：mode 3 -> Used 3.1 Pro model');
+  });
 });
