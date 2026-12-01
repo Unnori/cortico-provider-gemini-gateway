@@ -1040,6 +1040,7 @@ export class GatewayClient {
       const accountCandidates: (string | undefined)[] = selectedIds.length > 0 ? selectedIds : [undefined];
 
       let transientFailovers = 0;
+      let timeoutFailovers = 0;
       let singleAccountTransientRetries = 0;
 
       for (let accountIndex = 0; accountIndex < accountCandidates.length; accountIndex++) {
@@ -1199,17 +1200,39 @@ export class GatewayClient {
             }
             const isTermsError = error instanceof GatewayError
               && /accept our terms of service|terms of service|服务条款/i.test(error.message);
+            const isPreOutput504 = error instanceof GatewayError && !observed && error.status === 504;
+            const isPreOutput502 = error instanceof GatewayError && !observed && error.status === 502;
             const isFailoverStatus = error instanceof GatewayError
               && (
                 error.status === 429
                 || error.status === 403
                 || error.status === 401
                 || isTermsError
-                || (!observed && (error.status === 504 || error.status === 502))
+                || isPreOutput504
+                || isPreOutput502
               );
             if (accountId && isFailoverStatus && !signal.aborted) {
+              const hasAvailableBackup = this.options.auth?.isAccountCoolingDown
+                ? hasHealthyBackup
+                : hasNextAccount;
+              if (isPreOutput504) {
+                // Cap pre-output 504 failovers to 1 healthy backup per request: if two distinct accounts
+                // both time out on the same request, the stall is likely prompt/upstream-wide rather than
+                // account-specific, so stop immediately instead of cooling the whole pool or hitting the
+                // outer 300s deadline.
+                if (timeoutFailovers === 0) {
+                  this.options.auth?.onAccountFailure?.(accountId, error.status, error.message);
+                  if (hasAvailableBackup) {
+                    timeoutFailovers += 1;
+                    failoverToNext = true;
+                    break;
+                  }
+                }
+                throw error;
+              }
               this.options.auth?.onAccountFailure?.(accountId, error.status, error.message);
-              if (hasNextAccount && !observed) {
+              const allowBackupFailover = isPreOutput502 ? hasAvailableBackup : hasNextAccount;
+              if (allowBackupFailover && !observed) {
                 failoverToNext = true;
                 break;
               }

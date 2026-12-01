@@ -823,7 +823,7 @@ export interface StreamRobinGrpcOptions {
   temporaryChat?: boolean;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Max time to wait before initial progress (or between thought-only progress chunks) before visible text or completion arrives (`<= 0` disables). */
+  /** Optional max time to wait before initial progress (or between thought-only progress chunks) before visible text or completion arrives. Defaults to `0` (disabled) because high-reasoning Robin models may think silently without streaming thought text for over 60s on large contexts. */
   firstProgressTimeoutMs?: number;
   /** Max time to wait for trailing frames / HTTP/2 END_STREAM after receiving `completed: true`. */
   completedGraceMs?: number;
@@ -873,7 +873,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const origin = new URL(options.baseUrl).origin;
   const path = normalizeGrpcPath(options.path ?? ROBIN_GRPC_PROCESS_QUERY);
   const timeoutMs = options.timeoutMs ?? 180_000;
-  const firstProgressTimeoutMs = options.firstProgressTimeoutMs ?? 60_000;
+  const firstProgressTimeoutMs = options.firstProgressTimeoutMs ?? 0;
   const completedGraceMs = options.completedGraceMs ?? 1_000;
   const textIdleTimeoutMs = options.textIdleTimeoutMs ?? 12_000;
   const openToolIdleTimeoutMs = options.openToolIdleTimeoutMs

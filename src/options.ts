@@ -96,12 +96,21 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     if (typeof val !== 'boolean') throw new Error(`Gateway option ${key} must be a boolean`);
     return val;
   };
+  const nonNegativeNumberOpt = (key: string): number | undefined => {
+    const val = entry.options?.[key];
+    if (val === undefined) return undefined;
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+      throw new Error(`Gateway option ${key} must be a non-negative number`);
+    }
+    return val;
+  };
   const inputAudio = boolOpt('inputAudio');
   const inputVideo = boolOpt('inputVideo');
   const inputFiles = boolOpt('inputFiles');
   const mirrorSubscriptionSpend = boolOpt('mirrorSubscriptionSpend');
   const estimateRobinTokens = boolOpt('estimateRobinTokens');
   const apiKeyConfigured = boolOpt('apiKeyConfigured');
+  const robinFirstProgressTimeoutMs = nonNegativeNumberOpt('robinFirstProgressTimeoutMs');
   const headers = stringMap(entry.options?.headers, 'Gateway headers');
   const secretHeaders = stringMap(entry.options?.secretHeaders, 'Gateway secretHeaders');
   return {
@@ -132,6 +141,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     inputFiles,
     mirrorSubscriptionSpend,
     estimateRobinTokens,
+    ...(robinFirstProgressTimeoutMs !== undefined ? { robinFirstProgressTimeoutMs } : {}),
   };
 }
 
