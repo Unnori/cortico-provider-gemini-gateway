@@ -96,6 +96,19 @@ describe('strict account-local Robin mode selection', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it('checks a manually selected Hydrogen against the Free account entitlement directory', async () => {
+    const ctrl = setup(['free']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue({
+      ...status(6, true), policy: 'Free',
+      modes: [{ title: 'Flash-Lite', modelName: '3.5 Flash-Lite', modelId: 'gemini-3.5-flash-lite',
+        modeCategory: 6, entitled: true }],
+    });
+    await ctrl.queryUserStatus(entry, host, undefined, true, 'free');
+    await expect(ctrl.pickStrictRobinAccounts(entry, host, 'failover', 'gemini-4-hydrogen'))
+      .rejects.toMatchObject({ status: 400 });
+    expect(ctrl.pickAccountOrder('failover', 'gemini-4-hydrogen')).toEqual(['free']);
+  });
+
   it('refreshes expired permissions before treating a previous denial as current', async () => {
     const ctrl = setup(['primary']);
     const now = Date.now();
