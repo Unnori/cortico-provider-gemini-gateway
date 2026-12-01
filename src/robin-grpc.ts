@@ -437,6 +437,8 @@ export interface RobinModeOption {
 
 export interface RobinUserStatus {
   policy?: string;
+  /** Indicates whether account policy supplied model entitlements. */
+  hasEntitlementPolicy?: boolean;
   modes: RobinModeOption[];
   thinkingOptions: RobinThinkingOption[];
   fetchedAt: string;
@@ -808,6 +810,7 @@ export interface RobinGrpcStreamSummary {
   sawCompleted: boolean;
   sawGrpcStatusOk: boolean;
   endedByIdleTimeout: boolean;
+  endedByDeadline?: 'local' | 'upstream';
 }
 
 export interface StreamRobinGrpcOptions {
@@ -925,13 +928,14 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   let completedTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const reportSummary = () => {
+  const reportSummary = (endedByDeadline?: 'local' | 'upstream') => {
     if (summaryReported) return;
     summaryReported = true;
     options.onStreamSummary?.({
       sawCompleted,
       sawGrpcStatusOk: grpcStatus === 0,
       endedByIdleTimeout,
+      ...(endedByDeadline ? { endedByDeadline } : {}),
     });
   };
 
@@ -1080,6 +1084,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 16) grpcStatus = parsed;
     }
     if (grpcStatus !== null && grpcStatus !== 0) {
+      if (grpcStatus === 4) reportSummary('upstream');
       const mapped = grpcStatusToHttp(grpcStatus);
       const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
       fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
@@ -1107,6 +1112,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   });
 
   timer = setTimeout(() => {
+    reportSummary('local');
     fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
   }, timeoutMs);
   timer.unref();
@@ -1484,6 +1490,7 @@ export function decodeRobinUserStatus(bytes: Buffer, fetchedAt = new Date().toIS
 
   return {
     ...(policy ? { policy } : {}),
+    hasEntitlementPolicy: policyModeCategories.size > 0,
     modes: annotatedModes,
     thinkingOptions,
     fetchedAt,

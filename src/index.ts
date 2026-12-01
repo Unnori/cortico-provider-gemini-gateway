@@ -203,6 +203,7 @@ export const GEMINI_GATEWAY = {
     const downgradeRefreshAt = new Map<string, number>();
     const gateway = new GatewayClient({
       ...options,
+      get strictModelRouting() { return configuration(current()).strictModelRouting; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
       connectHttp2: (origin, h2Opts) => createHttp2Connector(configuration(current()).proxyUrl)(origin, h2Opts),
@@ -214,10 +215,15 @@ export const GEMINI_GATEWAY = {
           oauth.setProxyUrl(configuration(current()).proxyUrl);
           return oauth.auth.accessToken(force);
         },
-        selectAccounts: model => {
+        selectAccounts: (model, signal) => {
           oauth.refreshBundledConfig();
-          oauth.setProxyUrl(configuration(current()).proxyUrl);
-          return oauth.pickAccountOrder(configuration(current()).accountRouting, model);
+          const cur = current();
+          const cfg = configuration(cur);
+          oauth.setProxyUrl(cfg.proxyUrl);
+          if (cfg.protocol === 'robin' && cfg.strictModelRouting && model) {
+            return oauth.pickStrictRobinAccounts(cur, host, cfg.accountRouting, model, signal);
+          }
+          return oauth.pickAccountOrder(cfg.accountRouting, model);
         },
         isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
         accessTokenFor: (accountId, force) => {
@@ -307,7 +313,7 @@ export const GEMINI_GATEWAY = {
           });
         },
       },
-      resolveRobinModeCategory: (model, accountId) => oauth.resolveDiscoveredModeCategory(model, accountId),
+      resolveRobinModeCategory: (model, accountId) => oauth.resolveDiscoveredModeCategory(model, accountId, configuration(current()).strictModelRouting),
       estimateRobinTokens: () => configuration(current()).estimateRobinTokens !== false,
       onRobinRouting: (obs, accountId) => {
         oauth.recordRouting(obs, accountId);
@@ -360,7 +366,9 @@ export const GEMINI_GATEWAY = {
           userTier: acct.userTier,
           observed,
           observedAccount,
-          overrideModeCategory: oauth.resolveDiscoveredModeCategory(model, targetId),
+          overrideModeCategory: curCfg.strictModelRouting
+            ? (targetId ? oauth.strictCatalogMode(model, targetId) ?? undefined : undefined)
+            : oauth.resolveDiscoveredModeCategory(model, targetId),
         });
       },
       acceptTerms: (language, signal, accountId) => oauth.acceptTerms(current(), host, language, signal, accountId),
