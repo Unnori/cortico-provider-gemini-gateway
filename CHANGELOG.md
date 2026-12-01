@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.13
+
+🛠️ 合入 [@rtmhjx](https://github.com/rtmhjx) 的长思考超时修复（[#5](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/5)），并为官方下发列表未包含 `4 Hydrogen`（`mode 1`）的 Robin 账号补充手动快捷填入入口：
+- **默认关闭 Robin 首帧静默超时，接入配置项并收紧 `504`/`502` 切换上限（PR [#5](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/5) by [@rtmhjx](https://github.com/rtmhjx)）**：
+  - 将 `streamRobinGrpc()` 的 `firstProgressTimeoutMs` 默认值由 `60_000` 调整为 `0`（默认关闭，改为按需开启），降低高思考等级模型在大上下文下未流式输出 `thought` 文本（静默思考超过 60 秒）时被提前判为 `504` 超时的概率。
+  - `configuration()` 补充校验并透传 `options.robinFirstProgressTimeoutMs`（非负有限数字），需要在无首帧进展时主动超时切号可在配置中显式开启。
+  - `GatewayClient.stream()` 将未输出任何内容前（`!observed`）的 `504` 故障切换限制为单次请求最多尝试切换至 `1` 个健康备用号，避免同批长思考请求连续触发全池账号轮流冷却；并在未输出前发生 `504`/`502` 时借助 `isAccountCoolingDown()` 跳过已在冷却状态的备用账号。
+- **补充 Free 等未下发账号手动填入 `gemini-4-hydrogen`（`mode 1`）的快捷入口**：
+  - `RobinRouteSummary`（`buildRobinRouteSummary()`）新增 `officialModeCategories` 字段，记录当前账号 `GetUserStatus` 返回中已包含的 `modeCategory` 集合。
+  - 在 WebUI「模型设置」面板中，当当前 Robin 账号官方列表未包含 `mode 1`（或尚未获取列表且识别为 Free 层级）时显示按需提示栏与一键填入按钮，支持快速填入 `gemini-4-hydrogen` 并同步宿主模型输入框；同时保持「实际路由与思考深度以上游策略为准」的客观说明。
+  - WebUI 服务端新增 `model-select` 操作：校验 `geminiBaseline()` 合法性后写入 `spec.model`（未设置 `thinking` 时默认补齐 `thinking: true`）并按默认规则同步多模态启用状态。
+
 ## 0.2.12
 
 🛡️ 合入社区贡献者 [@rtmhjx](https://github.com/rtmhjx) 提交的稳定性改进（[#3](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/3)、[#4](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/4)），进一步优化 Robin 长对话超时容错、误触发冷却及政策拒答模板识别：
