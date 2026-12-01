@@ -1,3 +1,4 @@
+import type { RobinIdleSample } from './robin-idle-shadow.ts';
 import { createHash } from 'node:crypto';
 import { estimateTokens } from 'cortico/protocol/open-responses/tokens.ts';
 import { requestJson } from 'cortico/providers/transport/response-http.ts';
@@ -66,6 +67,8 @@ export interface GatewayClientOptions {
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
   robinFirstProgressTimeoutMs?: number;
+  robinIdleShadow?: boolean;
+  onRobinIdleShadow?: (sample: RobinIdleSample) => void;
   robinCompletedGraceMs?: number;
   robinTextIdleTimeoutMs?: number;
   robinOpenToolIdleTimeoutMs?: number;
@@ -736,6 +739,7 @@ export class GatewayClient {
       connectHttp2: this.h2Connector,
       onStatus: (httpStatus, requestId) => onMeta({ status: httpStatus, requestId }),
       onStreamSummary: summary => { streamSummary = summary; },
+      onIdleShadow: this.options.robinIdleShadow ? this.options.onRobinIdleShadow : undefined,
     })) {
       signal.throwIfAborted();
       if (frame.conversationId) conversations.add(frame.conversationId);
