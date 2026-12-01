@@ -32,6 +32,7 @@ import {
   isRobinThinkingClampOnly,
   isUltraOnlyRobinModel,
   isUltraPlan,
+  knownRobinModel,
   planTierRank,
 } from './robin-models.ts';
 import {
@@ -143,6 +144,8 @@ export function isPermanentOAuthFailure(detail?: string): boolean {
 }
 
 const ROBIN_STATUS_TTL_MS = 5 * 60_000;
+const ROBIN_SELECTION_STATUS_TIMEOUT_MS = 3_000;
+const ROBIN_SELECTION_RECHECK_MS = 30_000;
 const ROBIN_QUOTA_DOWNGRADE_REASONS = new Set([2, 3, 6]);
 export const ROBIN_DOWNGRADE_COOLDOWN_MS = 5 * 60_000;
 
@@ -173,6 +176,7 @@ export class GatewayControl {
   readonly oauthDir: string;
   readonly auth: DesktopOAuth;
   private readonly accountRuntime = new Map<string, AccountRuntimeState>();
+  private readonly selectionProbes = new Map<string, { at: number; promise: Promise<void> }>();
   private readonly observedRouting = new Map<string, RecordedRobinRouting>();
   private rrCursor = 0;
   private emailsMasked = true;
@@ -349,12 +353,14 @@ export class GatewayControl {
 
   clearRobinCache(): void {
     this.accountRuntime.clear();
+    this.selectionProbes.clear();
     this.observedRouting.clear();
     this.rrCursor = 0;
   }
 
   removeAccountState(accountId: string): void {
     this.accountRuntime.delete(accountId);
+    this.selectionProbes.delete(accountId);
   }
 
   private activeAuthInvalid(
@@ -619,6 +625,77 @@ export class GatewayControl {
     return this.rankAccounts(routing, model, true);
   }
 
+  // A number is a mode from this account's current catalog. null indicates an
+  // unavailable model. An absent catalog leaves the route unknown.
+  strictCatalogMode(model: string, accountId: string): number | null | undefined {
+    const runtime = this.accountRuntime.get(accountId);
+    const now = Date.now();
+    const status = runtime?.userStatus;
+    const modelId = geminiModelId(model).toLowerCase();
+    if (status && status.expiresAt > now && status.value.modes.length) {
+      const modes = status.value.modes;
+      const aliases: Record<string, string> = {
+        'gemini-robin-pro': 'gemini-4-neon', 'gemini-robin-fast': 'gemini-4-hydrogen',
+        'gemini-robin-flash-lite': 'gemini-3.5-flash-lite', 'gemini-flash-lite': 'gemini-3.5-flash-lite',
+      };
+      const exact = modes.filter(mode => mode.modelId.toLowerCase() === modelId);
+      const eligible = exact.length ? exact : modes.filter(mode => {
+        const id = mode.modelId.toLowerCase();
+        return (aliases[id] ?? id) === (aliases[modelId] ?? modelId);
+      });
+      const matched = eligible.find(mode => mode.entitled !== false);
+      if (matched) return matched.modeCategory;
+      return eligible.length || status.value.hasEntitlementPolicy ? null : undefined;
+    }
+    return undefined;
+  }
+
+  async pickStrictRobinAccounts(
+    entry: LLMProviderEntry, host: Pick<ProviderHost, 'secret'>,
+    routing: AccountRoutingMode, model: string, signal?: AbortSignal,
+  ): Promise<string[]> {
+    signal?.throwIfAborted();
+    const ordered = this.rankAccounts(routing, model, true);
+    const confirmed = ordered.filter(id =>
+      this.accountRuntime.get(id)?.userStatus?.value.hasEntitlementPolicy === true
+      && typeof this.strictCatalogMode(model, id) === 'number',
+    );
+    if (confirmed.some(id => !this.isAccountCoolingDown(id))) return confirmed;
+    const unknown = ordered.filter(id => !confirmed.includes(id) && this.strictCatalogMode(model, id) !== null);
+    const candidate = unknown.find(id => !this.isAccountCoolingDown(id)) ?? (confirmed.length ? undefined : unknown[0]);
+    if (candidate) {
+      let probe = this.selectionProbes.get(candidate);
+      if (!probe || Date.now() - probe.at >= ROBIN_SELECTION_RECHECK_MS) {
+        const deadline = AbortSignal.timeout(ROBIN_SELECTION_STATUS_TIMEOUT_MS);
+        const promise = this.queryUserStatus(entry, host, deadline, false, candidate).then(() => {}, error => {
+          if (error instanceof GatewayError && (error.status === 401 || error.status === 403)) throw error;
+          // Directory transport failure leaves known fixed models available.
+        });
+        probe = { at: Date.now(), promise };
+        this.selectionProbes.set(candidate, probe);
+      }
+      // OAuth token refresh and a concurrent caller may outlive this selection.
+      // Bound this caller's wait without cancelling a probe shared by other requests.
+      const timeLimit = AbortSignal.timeout(ROBIN_SELECTION_STATUS_TIMEOUT_MS);
+      const waiter = signal ? AbortSignal.any([timeLimit, signal]) : timeLimit;
+      const { promise: stopped, resolve } = Promise.withResolvers<void>();
+      const wake = () => resolve();
+      waiter.addEventListener('abort', wake, { once: true });
+      try {
+        await Promise.race([probe.promise, stopped]);
+      } finally {
+        waiter.removeEventListener('abort', wake);
+      }
+      signal?.throwIfAborted();
+      const mode = this.strictCatalogMode(model, candidate);
+      if (typeof mode === 'number' || (mode === undefined && knownRobinModel(model))) {
+        return [candidate, ...confirmed];
+      }
+    }
+    if (confirmed.length) return confirmed;
+    throw new GatewayError(400, 'model selection', { detail: 'No suitable Robin route has been confirmed for the requested model on the checked accounts' });
+  }
+
   resolveEffectiveAccountId(
     routing: AccountRoutingMode,
     model?: string,
@@ -696,9 +773,15 @@ export class GatewayControl {
     };
   }
 
-  resolveDiscoveredModeCategory(model: string, accountId?: string): number | undefined {
+  resolveDiscoveredModeCategory(model: string, accountId?: string, strict = false): number | undefined {
     const id = geminiModelId(model).toLowerCase();
     const resolvedId = accountId ?? this.auth.primaryAccountId();
+    if (strict) {
+      if (!resolvedId) return undefined;
+      const mode = this.strictCatalogMode(model, resolvedId);
+      if (mode === null) throw new GatewayError(400, 'model selection', { detail: 'Requested model unavailable on the selected Robin account' });
+      return mode;
+    }
     const primaryStatus = resolvedId ? this.accountRuntime.get(resolvedId)?.userStatus?.value : undefined;
     const direct = primaryStatus?.modes.find(mode => mode.modelId.toLowerCase() === id);
     if (direct) return direct.modeCategory;

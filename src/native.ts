@@ -401,6 +401,7 @@ export class CustomGeminiProvider extends BaseProvider {
       const last = ordinal === attempts.length - 1;
       const meters = last ? assembly.meters() : unknownMeters();
       if (last && nativeUsage) meters.native = nativeUsage;
+      if (attempt.robinRouting) meters.native = { ...meters.native, robinRouting: attempt.robinRouting };
       return {
         id: randomUUID(), generationId, ordinal, origin, startedAt: attempt.startedAt, elapsedMs: attempt.elapsedMs,
         requestId: attempt.requestId, responseId: last ? response?.id ?? assembly.snapshot()?.id ?? null : null,
