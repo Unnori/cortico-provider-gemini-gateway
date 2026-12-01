@@ -308,7 +308,6 @@ export const GEMINI_GATEWAY = {
         },
       },
       resolveRobinModeCategory: (model, accountId) => oauth.resolveDiscoveredModeCategory(model, accountId),
-      onRobinIdleShadow: sample => host.log.info('Robin idle shadow', { ...sample }),
       estimateRobinTokens: () => configuration(current()).estimateRobinTokens !== false,
       onRobinRouting: (obs, accountId) => {
         oauth.recordRouting(obs, accountId);
@@ -332,6 +331,7 @@ export const GEMINI_GATEWAY = {
         }
       },
       onRobinTransientError: info => host.log.warn('Robin backend transient failure', info),
+      onRobinIdleShadow: sample => host.log.info('Robin idle shadow', { ...sample }),
       onToolCallRepair: info => host.log.info('Repaired malformed tool_call JSON', info),
       onCleanupError: error => host.log.warn('Gemini gateway conversation cleanup failed', {
         error: error instanceof Error ? error.message : String(error),

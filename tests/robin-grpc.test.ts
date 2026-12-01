@@ -24,6 +24,7 @@ import {
   ROBIN_GRPC_GET_USER_STATUS,
   ROBIN_GRPC_PROCESS_QUERY,
   slugifyRobinModelId,
+  streamRobinGrpc,
   stringField,
   uploadRobinAttachments,
   uploadRobinImages,
@@ -919,6 +920,35 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       for (const s of openStreams) {
         try { s.destroy(); } catch { /* ignore */ }
       }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it.each(['deadline', 'upstream_deadline'] as const)('marks %s observations as censored', async end => {
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200 }, { waitForTrailers: end === 'upstream_deadline' });
+        stream.write(frameGrpcMessage(encodeProcessQueryResponse({ text: 'partial' })));
+        if (end === 'upstream_deadline') {
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '4' }));
+          stream.end();
+        }
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+      const onIdleShadow = vi.fn();
+      await expect(consume(streamRobinGrpc({
+        baseUrl: 'http://127.0.0.1:' + addr.port, headers: new Headers(), model: 'gemini-4-neon',
+        userText: 'hello', timeoutMs: end === 'deadline' ? 200 : 5_000, onIdleShadow,
+      }))).rejects.toMatchObject({ status: 504 });
+      expect(onIdleShadow).toHaveBeenCalledTimes(1);
+      expect(onIdleShadow).toHaveBeenCalledWith(expect.objectContaining({ end, censored: true }));
+    } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });

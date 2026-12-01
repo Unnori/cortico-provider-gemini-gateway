@@ -897,6 +897,9 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const connector = options.connectHttp2 ?? connectHttp2;
   const session = await connector(origin, { signal: options.signal });
 
+  // EOF, grace, idle, cancellation and wire errors record their own cause below.
+  // The remaining successful local stop can only be the generation deadline.
+  let shadowEnd: ShadowEnd = 'deadline';
   const shadow = options.onIdleShadow ? new RobinIdleShadow(performance.now()) : undefined;
   const reader = new GrpcMessageReader(MAX_FRAME_BYTES);
   const queue: DecodedProcessQueryFrame[] = [];
@@ -932,7 +935,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     });
   };
 
-  const stop = (normal: boolean, end: ShadowEnd) => {
+  const stop = (normal: boolean) => {
     clearTimeout(timer);
     clearTimeout(firstProgressTimer);
     clearTimeout(completedTimer);
@@ -946,7 +949,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     } catch { /* ignore */ }
     closeSessionGracefully(session);
     if (shadow && options.onIdleShadow) {
-      try { options.onIdleShadow(shadow.finish(performance.now(), end)); } catch { /* diagnostics only */ }
+      try { options.onIdleShadow(shadow.finish(performance.now(), shadowEnd)); } catch { /* diagnostics only */ }
     }
   };
 
@@ -961,19 +964,20 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
   };
 
-  const fail = (err: unknown, end: ShadowEnd = 'error') => {
+  const fail = (err: unknown) => {
     if (closed) return;
     closed = true;
     failure = err;
+    if (shadowEnd === 'deadline' && !(err instanceof GatewayError && err.status === 504)) shadowEnd = 'error';
     if (waiting) {
       const { reject } = waiting;
       waiting = null;
       reject(err);
     }
-    stop(false, end);
+    stop(false);
   };
 
-  const finish = (end: ShadowEnd = 'eof') => {
+  const finish = () => {
     if (closed) return;
     closed = true;
     ended = true;
@@ -983,7 +987,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       waiting = null;
       resolve({ value: undefined, done: true });
     }
-    stop(true, end);
+    stop(true);
   };
 
   const clearFirstProgressTimer = () => {
@@ -1002,7 +1006,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
         return;
       }
-      fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out waiting for progress' }), 'first_progress');
+      shadowEnd = 'first_progress';
+      fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out waiting for progress' }));
     }, firstProgressTimeoutMs);
     firstProgressTimer.unref();
   };
@@ -1018,7 +1023,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
         return;
       }
-      finish('completed_grace');
+      shadowEnd = 'completed_grace';
+      finish();
     }, completedGraceMs);
     completedTimer.unref();
   };
@@ -1045,18 +1051,21 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         return;
       }
       endedByIdleTimeout = true;
-      finish('idle');
+      shadowEnd = 'idle';
+      finish();
     }, delay);
     idleTimer.unref();
   };
 
   const onAbort = () => {
-    fail(options.signal?.reason ?? new Error('Aborted'), 'abort');
+    shadowEnd = 'abort';
+    fail(options.signal?.reason ?? new Error('Aborted'));
   };
 
   const inspectHeaders = (hdrs: http2.IncomingHttpHeaders) => {
     if (hdrs[':status'] !== undefined) {
       httpStatus = Number(hdrs[':status']);
+      if (httpStatus === 504) shadowEnd = 'upstream_deadline';
       const rid = hdrs['x-request-id'];
       requestId = typeof rid === 'string' ? rid : Array.isArray(rid) ? rid[0] ?? null : null;
       options.onStatus?.(httpStatus, requestId);
@@ -1066,6 +1075,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
     if (hdrs['grpc-status'] !== undefined) {
       const parsed = Number(hdrs['grpc-status']);
+      if (parsed === 4) shadowEnd = 'upstream_deadline';
       if (parsed === 0 && grpcStatus !== 0 && !closed) shadow?.grpcOk(performance.now());
       if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 16) grpcStatus = parsed;
     }
@@ -1097,7 +1107,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   });
 
   timer = setTimeout(() => {
-    fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }), 'deadline');
+    fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
   }, timeoutMs);
   timer.unref();
   armFirstProgressTimer();
@@ -1185,6 +1195,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       fail(new GatewayError(httpStatus, 'generation', { detail: grpcMessage || `gRPC HTTP ${httpStatus}` }));
       return;
     }
+    shadowEnd = 'eof';
     finish();
   });
   req.on('close', () => {
@@ -1213,7 +1224,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   } finally {
     if (!closed) {
       closed = true;
-      stop(ended, 'consumer');
+      shadowEnd = 'consumer';
+      stop(ended);
     }
   }
 }

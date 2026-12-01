@@ -7,7 +7,7 @@ const windows = {
 } as const;
 type Tail = keyof typeof windows;
 type Late = 'body' | 'thought' | 'toolClose' | 'route' | 'completed' | 'grpcOk';
-export type ShadowEnd = 'eof' | 'completed_grace' | 'idle' | 'first_progress' | 'deadline' | 'abort' | 'error' | 'consumer';
+export type ShadowEnd = 'eof' | 'completed_grace' | 'idle' | 'first_progress' | 'deadline' | 'upstream_deadline' | 'abort' | 'error' | 'consumer';
 
 interface Candidate {
   kind: Tail;
