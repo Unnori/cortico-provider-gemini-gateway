@@ -51,9 +51,30 @@ export interface AuthAccountItem {
   weeklyResetsAt?: string;
 }
 
+function preservedConnectionOptions(
+  rawOptions: Record<string, unknown> | undefined,
+  opts?: { clearCredentials?: boolean },
+): Record<string, unknown> {
+  if (!rawOptions) return {};
+  const preserved: Record<string, unknown> = {};
+  for (const key of ['oauthProfile', 'accountRouting', 'proxyUrl'] as const) {
+    if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
+  }
+  if (!opts?.clearCredentials) {
+    for (const key of ['credentialHeader', 'credentialPrefix'] as const) {
+      if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
+    }
+  }
+  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow'] as const) {
+    if (typeof rawOptions[key] === 'boolean') preserved[key] = rawOptions[key];
+  }
+  return preserved;
+}
+
 export interface AuthPanelStatus {
   saved: boolean;
   protocol: GatewayProtocol;
+  acceptRoutedOutput?: boolean;
   isOfficialGemini: boolean;
   authMode: AuthMode;
   accountRouting: AccountRoutingMode;
@@ -199,6 +220,7 @@ function asAuthStatus(control: GatewayInstanceControl, entry: LLMProviderEntry, 
     saved,
     protocol: cfg.protocol,
     isOfficialGemini: cfg.protocol === 'gemini' && isOfficialGeminiBaseUrl(entry.baseUrl),
+    ...(cfg.acceptRoutedOutput ? { acceptRoutedOutput: true } : {}),
     authMode: cfg.authMode,
     accountRouting: cfg.accountRouting,
     emailsMasked: status.emailsMasked,
@@ -460,24 +482,9 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             throw new Error(en ? 'Unknown gateway preset' : '未知预设类型');
           }
           const preset = presetEntryPatch(presetId as GatewayPresetId, entry.baseUrl);
-          const oauthProfile = typeof entry.options?.oauthProfile === 'string' ? entry.options.oauthProfile : undefined;
-          const accountRouting = typeof entry.options?.accountRouting === 'string' ? entry.options.accountRouting : undefined;
-          const apiKeyConfigured = typeof entry.options?.apiKeyConfigured === 'boolean' ? entry.options.apiKeyConfigured : undefined;
-          const credentialHeader = presetId === 'official'
-            ? undefined
-            : typeof entry.options?.credentialHeader === 'string' ? entry.options.credentialHeader : undefined;
-          const credentialPrefix = presetId === 'official'
-            ? undefined
-            : typeof entry.options?.credentialPrefix === 'string' ? entry.options.credentialPrefix : undefined;
-          const proxyUrl = typeof entry.options?.proxyUrl === 'string' ? entry.options.proxyUrl : undefined;
           const nextOptions: Record<string, unknown> = {
             ...preset.options,
-            ...(oauthProfile ? { oauthProfile } : {}),
-            ...(accountRouting ? { accountRouting } : {}),
-            ...(apiKeyConfigured !== undefined ? { apiKeyConfigured } : {}),
-            ...(credentialHeader ? { credentialHeader } : {}),
-            ...(credentialPrefix ? { credentialPrefix } : {}),
-            ...(proxyUrl ? { proxyUrl } : {}),
+            ...preservedConnectionOptions(entry.options, { clearCredentials: presetId === 'official' }),
           };
           const multimodal = nextPresetMultimodal(entry, preset.options.protocol as GatewayProtocol, nextOptions);
           const next: LLMProviderEntry = {
@@ -505,12 +512,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const nextOptions: Record<string, unknown> = protocolChanged
             ? {
                 ...preset.options,
-                ...(typeof entry.options?.oauthProfile === 'string' ? { oauthProfile: entry.options.oauthProfile } : {}),
-                ...(typeof entry.options?.accountRouting === 'string' ? { accountRouting: entry.options.accountRouting } : {}),
-                ...(typeof entry.options?.apiKeyConfigured === 'boolean' ? { apiKeyConfigured: entry.options.apiKeyConfigured } : {}),
-                ...(typeof entry.options?.credentialHeader === 'string' ? { credentialHeader: entry.options.credentialHeader } : {}),
-                ...(typeof entry.options?.credentialPrefix === 'string' ? { credentialPrefix: entry.options.credentialPrefix } : {}),
-                ...(typeof entry.options?.proxyUrl === 'string' ? { proxyUrl: entry.options.proxyUrl } : {}),
+                ...preservedConnectionOptions(entry.options),
               }
             : { ...entry.options };
 

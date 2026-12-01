@@ -14,6 +14,7 @@ import { createHttp2Connector, createProxyFetchFor } from './http.ts';
 import { CustomGeminiProvider } from './native.ts';
 import { configuration, isOfficialGeminiBaseUrl, option, resolveHeaders } from './options.ts';
 import { resolveProviderPrices } from './pricing.ts';
+import { isRobinTermsError } from './queue.ts';
 import type { QuotaSnapshot } from './quota.ts';
 import type { RobinTermsResult, RobinUserStatus } from './robin-grpc.ts';
 import {
@@ -35,18 +36,25 @@ const catalogKey = (entry: LLMProviderEntry) => JSON.stringify([
 const accountKey = (entry: LLMProviderEntry) => JSON.stringify([
   entry.baseUrl, entry.options?.oauthProfile ?? '',
 ]);
-const metadata = (entry: LLMProviderEntry, model: string): ModelMetadata | undefined => {
-  const isRobin = entry.options?.protocol === 'robin';
+function lookupModelMetadata(
+  catalog: ModelCatalog | undefined,
+  oauth: GatewayControl | undefined,
+  entry: LLMProviderEntry,
+  model: string,
+): ModelMetadata | undefined {
+  const cfg = configuration(entry);
   let fallbacks: string[] | undefined;
-  if (isRobin) {
-    const ctrl = robinAccounts.get(accountKey(entry));
-    const obs = ctrl?.getObservedRouting(model);
-    const targetId = ctrl?.resolveEffectiveAccountId(configuration(entry).accountRouting, model, obs?.accountId);
-    const acct = ctrl?.getCachedAccountInfo(targetId);
-    fallbacks = robinCatalogLookupIds(model, acct?.plan, acct?.userTier, obs?.attribution);
+  if (cfg.protocol === 'robin' && oauth) {
+    const observed = oauth.getObservedRouting(model);
+    const targetId = oauth.resolveEffectiveAccountId(cfg.accountRouting, model, observed?.accountId);
+    const acct = oauth.getCachedAccountInfo(targetId);
+    fallbacks = robinCatalogLookupIds(model, acct.plan, acct.userTier, observed?.attribution);
   }
-  return catalogs.get(catalogKey(entry))?.get(model, fallbacks) ?? geminiBaseline(model);
-};
+  return catalog?.get(model, fallbacks) ?? geminiBaseline(model);
+}
+
+const metadata = (entry: LLMProviderEntry, model: string): ModelMetadata | undefined =>
+  lookupModelMetadata(catalogs.get(catalogKey(entry)), robinAccounts.get(accountKey(entry)), entry, model);
 
 function tiers(language: Language): ReasoningTier[] {
   const en = language !== 'zh' && language !== 'zh-Hant';
@@ -189,20 +197,22 @@ export const GEMINI_GATEWAY = {
     const catalog = host.resource?.(`gemini-catalog:${key}`, constructCatalog) ?? constructCatalog();
     catalogs.set(key, catalog);
     if (options.protocol === 'robin') robinAccounts.set(accountKey(entry), oauth);
-    const resolveModelMeta = (model: string): ModelMetadata | undefined => {
-      const cur = current();
-      const curCfg = configuration(cur);
-      const isRobin = curCfg.protocol === 'robin';
-      if (!isRobin) return catalog.get(model) ?? geminiBaseline(model);
-      const observed = oauth.getObservedRouting(model);
-      const targetId = oauth.resolveEffectiveAccountId(curCfg.accountRouting, model, observed?.accountId);
-      const acct = oauth.getCachedAccountInfo(targetId);
-      const fallbacks = robinCatalogLookupIds(model, acct.plan, acct.userTier, observed?.attribution);
-      return catalog.get(model, fallbacks) ?? geminiBaseline(model);
+    const resolveModelMeta = (model: string): ModelMetadata | undefined =>
+      lookupModelMetadata(catalog, oauth, current(), model);
+    const keyRobinStatusIds = (cur: LLMProviderEntry): string[] => {
+      const activeId = oauth.resolveEffectiveAccountId(configuration(cur).accountRouting, cur.spec?.model);
+      const highestId = oauth.findHighestTierAccountId();
+      return [...new Set([activeId, highestId].filter((id): id is string => Boolean(id)))];
+    };
+    const refreshKeyRobinStatuses = async (cur: LLMProviderEntry, force: boolean): Promise<void> => {
+      await oauth.queryQuota(cur, host).catch(() => null);
+      const statusIds = keyRobinStatusIds(cur);
+      await Promise.all(statusIds.map(id => oauth.queryUserStatus(cur, host, undefined, force, id).catch(() => null)));
     };
     const downgradeRefreshAt = new Map<string, number>();
     const gateway = new GatewayClient({
       ...options,
+      get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
       get strictModelRouting() { return configuration(current()).strictModelRouting; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
@@ -231,11 +241,11 @@ export const GEMINI_GATEWAY = {
           oauth.setProxyUrl(configuration(current()).proxyUrl);
           return oauth.auth.accessTokenFor(accountId, force);
         },
-        onAccountSuccess: accountId => {
-          oauth.clearAccountCooldown(accountId);
+        onAccountSuccess: (accountId, preserveHardStatus) => {
+          if (!preserveHardStatus) oauth.clearAccountCooldown(accountId);
           const cur = current();
           const curCfg = configuration(cur);
-          if (curCfg.protocol === 'robin') {
+          if (curCfg.protocol === 'robin' && (!preserveHardStatus || !oauth.auth.listAccounts().some(a => a.id === accountId && a.termsStatus === 'required'))) {
             oauth.markAccountTermsAccepted(accountId);
           }
           if (
@@ -282,7 +292,7 @@ export const GEMINI_GATEWAY = {
             });
             return;
           }
-          const isTermsError = Boolean(detail && /accept our terms of service|terms of service|服务条款/i.test(detail));
+          const isTermsError = isRobinTermsError(detail);
           if (isTermsError) {
             oauth.markAccountTermsRequired(accountId);
           }
@@ -313,10 +323,27 @@ export const GEMINI_GATEWAY = {
           });
         },
       },
-      resolveRobinModeCategory: (model, accountId) => oauth.resolveDiscoveredModeCategory(model, accountId, configuration(current()).strictModelRouting),
+      resolveRobinModeCategory: (model, accountId) => {
+        const cfg = configuration(current());
+        return oauth.resolveDiscoveredModeCategory(model, accountId, cfg.strictModelRouting, cfg.acceptRoutedOutput);
+      },
+      onRobinRouteChange: (obs, accountId) => {
+        oauth.recordRouting(obs, accountId, false, true);
+        host.log.warn('Robin model changed; continuing current generation', {
+          accountId,
+          requestedModel: obs.requestedModel,
+          requestedMode: obs.requestedModeCategory,
+          resolvedMode: obs.resolvedModeCategory,
+          attribution: obs.attribution,
+          downgradeReason: obs.downgradeReason,
+          fallback: obs.fallback,
+        });
+      },
+      onAcceptedRobinOutput: (model, accountId, changed, matched) =>
+        oauth.rememberAcceptedRoute(model, accountId, changed, matched),
       estimateRobinTokens: () => configuration(current()).estimateRobinTokens !== false,
-      onRobinRouting: (obs, accountId) => {
-        oauth.recordRouting(obs, accountId);
+      onRobinRouting: (obs, accountId, accepting = false, confirmedChange) => {
+        oauth.recordRouting(obs, accountId, !accepting, accepting ? confirmedChange : undefined);
         const routingData = {
           ...(accountId ? { accountId } : {}),
           requestedModel: obs.requestedModel,
@@ -330,7 +357,7 @@ export const GEMINI_GATEWAY = {
           ...(obs.downgradeReason !== undefined ? { downgradeReason: obs.downgradeReason } : {}),
         };
         host.log.debug('Robin routing observed', routingData);
-        if (detectRobinRoutingMismatch(obs)) {
+        if (!accepting && detectRobinRoutingMismatch(obs)) {
           host.log.warn('Robin routing differed from requested model', routingData);
         } else if (isRobinThinkingClampOnly(obs)) {
           host.log.info('Robin thinking level clamped by backend', routingData);
@@ -359,6 +386,7 @@ export const GEMINI_GATEWAY = {
         const observedAccount = oauth.describeAccount(observed?.accountId);
         return buildRobinRouteSummary({
           model,
+          acceptRoutedOutput: curCfg.acceptRoutedOutput,
           thinking: cur.spec?.thinking,
           reasoningEffort: cur.spec?.reasoningEffort,
           userStatus: acct.userStatus,
@@ -394,15 +422,7 @@ export const GEMINI_GATEWAY = {
         const curCfg = configuration(cur);
         const tasks: Promise<unknown>[] = [catalog.refresh(true)];
         if (curCfg.protocol === 'robin' && oauth.authEnabled(cur) && oauth.auth.status().signedIn) {
-          tasks.push(
-            (async () => {
-              await oauth.queryQuota(cur, host).catch(() => null);
-              const activeId = oauth.resolveEffectiveAccountId(curCfg.accountRouting, cur.spec?.model);
-              const highestId = oauth.findHighestTierAccountId();
-              const statusIds = [...new Set([activeId, highestId].filter((id): id is string => Boolean(id)))];
-              await Promise.all(statusIds.map(id => oauth.queryUserStatus(cur, host, undefined, true, id).catch(() => null)));
-            })(),
-          );
+          tasks.push(refreshKeyRobinStatuses(cur, true));
         }
         await Promise.all(tasks);
       },
@@ -417,13 +437,7 @@ export const GEMINI_GATEWAY = {
         const cur = current();
         const curCfg = configuration(cur);
         if (curCfg.protocol === 'robin' && oauth.authEnabled(cur) && oauth.auth.listAccounts().length > 0) {
-          void (async () => {
-            await oauth.queryQuota(cur, host).catch(() => null);
-            const activeId = oauth.resolveEffectiveAccountId(curCfg.accountRouting, cur.spec?.model);
-            const highestId = oauth.findHighestTierAccountId();
-            const statusIds = [...new Set([activeId, highestId].filter((id): id is string => Boolean(id)))];
-            await Promise.all(statusIds.map(id => oauth.queryUserStatus(cur, host, undefined, false, id).catch(() => null)));
-          })();
+          void refreshKeyRobinStatuses(cur, false);
         }
         return catalog.refresh();
       },
@@ -439,11 +453,10 @@ export const GEMINI_GATEWAY = {
             catalog.refresh().catch(() => undefined),
           ]);
           const activeId = oauth.resolveEffectiveAccountId(curCfg.accountRouting, cur.spec?.model);
-          const highestId = oauth.findHighestTierAccountId();
           let userStatus: RobinUserStatus | null = null;
           let fetchedStatuses: (RobinUserStatus | null)[] = [];
           if (activeId) {
-            const statusIds = [...new Set([activeId, highestId].filter((id): id is string => Boolean(id)))];
+            const statusIds = keyRobinStatusIds(cur);
             fetchedStatuses = await Promise.all(statusIds.map(id =>
               oauth.queryUserStatus(cur, host, undefined, true, id).catch(err => {
                 host.log.warn('Robin GetUserStatus failed while listing models', {

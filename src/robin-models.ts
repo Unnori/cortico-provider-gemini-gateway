@@ -7,13 +7,14 @@ import {
   type RobinUserStatus,
 } from './robin-grpc.ts';
 import {
+  inferRobinPlanFromPolicy,
   isFreePlan,
   isPlusPlan,
   robinTierContextHint,
   type RobinTierContextHint,
 } from './robin-tier.ts';
 
-export { robinTierContextHint, type RobinTierContextHint };
+export { inferRobinPlanFromPolicy, robinTierContextHint, type RobinTierContextHint };
 
 export const ROBIN_PRO_MODEL_ID = 'gemini-robin-pro';
 export const ROBIN_FAST_MODEL_ID = 'gemini-robin-fast';
@@ -41,6 +42,7 @@ export interface RobinRouteSummary {
   lastFallback?: number;
   /** Objective indicator that observed upstream routing/attribution differed from the requested model/mode. */
   routeMismatch?: boolean;
+  acceptRoutedOutput?: boolean;
   /** Concise detail describing the observed routing difference, when any. */
   routeMismatchDetail?: string;
   /** Compatibility alias mirroring `routeMismatch`. */
@@ -164,6 +166,18 @@ export function detectRobinRoutingMismatch(input: RobinDowngradeCheckInput): str
   return detectRobinAttributionMismatch(input);
 }
 
+const ROBIN_CANONICAL_MODEL_ALIASES: Readonly<Record<string, string>> = {
+  'gemini-robin-pro': 'gemini-4-neon',
+  'gemini-robin-fast': 'gemini-4-hydrogen',
+  'gemini-robin-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-flash-lite': 'gemini-3.5-flash-lite',
+};
+
+export function canonicalRobinModelId(model: string): string {
+  const id = geminiModelId(model).trim().toLowerCase();
+  return ROBIN_CANONICAL_MODEL_ALIASES[id] ?? id;
+}
+
 // These aliases have an explicit mapping in resolveRobinMode. Other model IDs must
 // come from the upstream catalog before strict routing can encode them.
 export function knownRobinModel(model: string): boolean {
@@ -178,13 +192,8 @@ export function checkStrictRobinRoute(input: RobinDowngradeCheckInput): 'confirm
   // match for a recognized full label, never for a substring in arbitrary text.
   const label = attr.replace(/^used /, '').replace(/ model$/, '').replace(/^gemini[ -]/, '')
     .replace(/[- ](?:low|medium|high)$/, '').replace(/\s+/g, '-');
-  const family = geminiModelId(input.requestedModel).toLowerCase().replace(/^gemini-/, '');
   // Named models and dynamic catalog models must agree with any explicit known attribution.
-  const aliases: Record<string, string> = {
-    'robin-pro': '4-neon', 'robin-fast': '4-hydrogen',
-    'robin-flash-lite': '3.5-flash-lite', 'flash-lite': '3.5-flash-lite',
-  };
-  const expected = aliases[family] ?? family;
+  const expected = canonicalRobinModelId(input.requestedModel).replace(/^gemini-/, '');
   if (label === 'legacy' && expected !== 'legacy') return 'different';
   if (label && label !== expected && /^(?:\d+(?:\.\d+)?)-(?:neon|hydrogen|carbon|argon|pro|flash(?:-lite)?)$/.test(label)) {
     return 'different';
@@ -352,12 +361,13 @@ export function robinCatalogLookupIds(
 
 export function buildRobinRouteSummary(opts: {
   model: string;
+  acceptRoutedOutput?: boolean;
   thinking?: boolean;
   reasoningEffort?: string;
   userStatus?: RobinUserStatus | null;
   plan?: string;
   userTier?: string;
-  observed?: RobinRoutingObservation;
+  observed?: RobinRoutingObservation & { confirmedChange?: boolean };
   observedAccount?: string;
   overrideModeCategory?: number;
 }): RobinRouteSummary {
@@ -371,7 +381,7 @@ export function buildRobinRouteSummary(opts: {
     ? [...new Set(userStatus.modes.filter(m => m.entitled !== false).map(m => m.modeCategory))]
     : undefined;
   const mismatchDetail = observed ? detectRobinRoutingMismatch(observed) : null;
-  const routeMismatch = Boolean(mismatchDetail);
+  const routeMismatch = observed?.confirmedChange ?? Boolean(mismatchDetail);
   const requestedThinkingLevel = observed?.requestedThinkingLevel ?? resolved.thinkingLevel;
   const contextHint = robinTierContextHint(plan, userTier);
   return {
@@ -394,6 +404,7 @@ export function buildRobinRouteSummary(opts: {
     ...(observed?.downgradeReason !== undefined ? { lastDowngradeReason: observed.downgradeReason } : {}),
     ...(observed?.fallback !== undefined ? { lastFallback: observed.fallback } : {}),
     ...(observed ? { routeMismatch, downgraded: routeMismatch } : {}),
-    ...(mismatchDetail ? { routeMismatchDetail: mismatchDetail } : {}),
+    ...(opts.acceptRoutedOutput ? { acceptRoutedOutput: true } : {}),
+    ...(routeMismatch && mismatchDetail ? { routeMismatchDetail: mismatchDetail } : {}),
   };
 }

@@ -25,10 +25,12 @@ import {
   saveOAuthConfig,
 } from './oauth.ts';
 import { configuration, resolveHeaders, shouldUseOAuth, type AccountRoutingMode } from './options.ts';
-import { GatewayError } from './queue.ts';
+import { GatewayError, isRobinTermsError } from './queue.ts';
 import { geminiModelId } from './catalog.ts';
 import {
+  canonicalRobinModelId,
   detectRobinRoutingMismatch,
+  inferRobinPlanFromPolicy,
   isRobinThinkingClampOnly,
   isUltraOnlyRobinModel,
   isUltraPlan,
@@ -169,6 +171,7 @@ function orderPrimaryFirst(accounts: readonly OAuthAccountSummary[]): OAuthAccou
 }
 
 export interface RecordedRobinRouting extends RobinRoutingObservation {
+  confirmedChange?: boolean;
   accountId?: string;
 }
 
@@ -176,8 +179,10 @@ export class GatewayControl {
   readonly oauthDir: string;
   readonly auth: DesktopOAuth;
   private readonly accountRuntime = new Map<string, AccountRuntimeState>();
-  private readonly selectionProbes = new Map<string, { at: number; promise: Promise<void> }>();
+  private readonly selectionProbes = new Map<string, { at: number; promise: Promise<void>; denied?: boolean }>();
   private readonly observedRouting = new Map<string, RecordedRobinRouting>();
+  // Preferences from delivered generations are separate from auth, terms, and rate-limit cooldowns.
+  private readonly deliveredRoutes = new Map<string, { lastAccount: string; lastChanged: boolean; changedUntil: Map<string, number> }>();
   private rrCursor = 0;
   private emailsMasked = true;
   private quotaBarMode: QuotaBarMode = 'remaining';
@@ -355,12 +360,17 @@ export class GatewayControl {
     this.accountRuntime.clear();
     this.selectionProbes.clear();
     this.observedRouting.clear();
+    this.deliveredRoutes.clear();
     this.rrCursor = 0;
   }
 
   removeAccountState(accountId: string): void {
     this.accountRuntime.delete(accountId);
     this.selectionProbes.delete(accountId);
+    for (const [model, route] of this.deliveredRoutes) {
+      route.changedUntil.delete(accountId);
+      if (route.lastAccount === accountId) this.deliveredRoutes.delete(model);
+    }
   }
 
   private activeAuthInvalid(
@@ -632,17 +642,13 @@ export class GatewayControl {
     const now = Date.now();
     const status = runtime?.userStatus;
     const modelId = geminiModelId(model).toLowerCase();
+    const canonicalRequested = canonicalRobinModelId(model);
     if (status && status.expiresAt > now && status.value.modes.length) {
       const modes = status.value.modes;
-      const aliases: Record<string, string> = {
-        'gemini-robin-pro': 'gemini-4-neon', 'gemini-robin-fast': 'gemini-4-hydrogen',
-        'gemini-robin-flash-lite': 'gemini-3.5-flash-lite', 'gemini-flash-lite': 'gemini-3.5-flash-lite',
-      };
       const exact = modes.filter(mode => mode.modelId.toLowerCase() === modelId);
-      const eligible = exact.length ? exact : modes.filter(mode => {
-        const id = mode.modelId.toLowerCase();
-        return (aliases[id] ?? id) === (aliases[modelId] ?? modelId);
-      });
+      const eligible = exact.length
+        ? exact
+        : modes.filter(mode => canonicalRobinModelId(mode.modelId) === canonicalRequested);
       const matched = eligible.find(mode => mode.entitled !== false);
       if (matched) return matched.modeCategory;
       return eligible.length || status.value.hasEntitlementPolicy ? null : undefined;
@@ -650,25 +656,57 @@ export class GatewayControl {
     return undefined;
   }
 
+  rememberAcceptedRoute(model: string, accountId: string, changed: boolean, confirmedMatch = false): void {
+    const key = geminiModelId(model).toLowerCase();
+    const route = this.deliveredRoutes.get(key) ?? { lastAccount: accountId, lastChanged: false, changedUntil: new Map<string, number>() };
+    // An idle interval must not consume the next request's preference. Unknown output on
+    // the same account cannot prove recovery. Older accounts remain eligible for a timed recheck.
+    route.lastChanged = changed || (!confirmedMatch && route.lastAccount === accountId && route.lastChanged);
+    route.lastAccount = accountId;
+    if (changed) route.changedUntil.set(accountId, Date.now() + ROBIN_DOWNGRADE_COOLDOWN_MS);
+    else if (confirmedMatch) route.changedUntil.delete(accountId);
+    this.deliveredRoutes.set(key, route);
+    if (this.deliveredRoutes.size > 32) this.deliveredRoutes.delete(this.deliveredRoutes.keys().next().value!);
+  }
+
   async pickStrictRobinAccounts(
     entry: LLMProviderEntry, host: Pick<ProviderHost, 'secret'>,
     routing: AccountRoutingMode, model: string, signal?: AbortSignal,
   ): Promise<string[]> {
     signal?.throwIfAborted();
-    const ordered = this.rankAccounts(routing, model, true);
+    let ordered = this.rankAccounts(routing, model, true);
+    const accepting = entry.options?.acceptRoutedOutput === true;
+    const last = accepting ? this.deliveredRoutes.get(geminiModelId(model).toLowerCase()) : undefined;
+    const deferred = (id: string) => (last?.lastAccount === id && last.lastChanged) || (last?.changedUntil.get(id) ?? 0) > Date.now();
+    if (accepting) {
+      const accounts = this.auth.listAccounts();
+      ordered = ordered.filter(id => {
+        const account = accounts.find(a => a.id === id);
+        const runtime = this.getAccountRuntime(id);
+        const probe = this.selectionProbes.get(id);
+        if (probe?.denied && Date.now() - probe.at < ROBIN_SELECTION_RECHECK_MS) return false;
+        return account && account.termsStatus !== 'required' && !runtime.authInvalid && !runtime.cooldownUntil;
+      });
+      if (!ordered.length) throw new GatewayError(503, 'model selection', { detail: 'No available Robin account for this request' });
+      const preferred = ordered.filter(id => !deferred(id));
+      const deferredAccounts = ordered.filter(deferred);
+      ordered = last && deferredAccounts.includes(last.lastAccount)
+        ? [...preferred, last.lastAccount, ...deferredAccounts.filter(id => id !== last.lastAccount)]
+        : [...preferred, ...deferredAccounts];
+    }
     const confirmed = ordered.filter(id =>
       this.accountRuntime.get(id)?.userStatus?.value.hasEntitlementPolicy === true
       && typeof this.strictCatalogMode(model, id) === 'number',
     );
-    if (confirmed.some(id => !this.isAccountCoolingDown(id))) return confirmed;
+    if (confirmed.some(id => !this.isAccountCoolingDown(id) && !deferred(id))) return confirmed;
     const unknown = ordered.filter(id => !confirmed.includes(id) && this.strictCatalogMode(model, id) !== null);
-    const candidate = unknown.find(id => !this.isAccountCoolingDown(id)) ?? (confirmed.length ? undefined : unknown[0]);
+    const candidate = unknown.find(id => !this.isAccountCoolingDown(id) && !deferred(id)) ?? (confirmed.length ? undefined : unknown[0]);
     if (candidate) {
       let probe = this.selectionProbes.get(candidate);
       if (!probe || Date.now() - probe.at >= ROBIN_SELECTION_RECHECK_MS) {
         const deadline = AbortSignal.timeout(ROBIN_SELECTION_STATUS_TIMEOUT_MS);
         const promise = this.queryUserStatus(entry, host, deadline, false, candidate).then(() => {}, error => {
-          if (error instanceof GatewayError && (error.status === 401 || error.status === 403)) throw error;
+          if (error instanceof GatewayError && (error.status === 401 || error.status === 403 || (accepting && error.status === 429))) throw error;
           // Directory transport failure leaves known fixed models available.
         });
         probe = { at: Date.now(), promise };
@@ -683,6 +721,18 @@ export class GatewayControl {
       waiter.addEventListener('abort', wake, { once: true });
       try {
         await Promise.race([probe.promise, stopped]);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!accepting || !(error instanceof GatewayError) || ![401, 403, 429].includes(error.status)) throw error;
+        probe.denied = true;
+        // The probe belongs to this backup. Its denial must not invalidate a usable previous account.
+        const previous = last && ordered.includes(last.lastAccount) ? last.lastAccount : undefined;
+        const alternative = confirmed.find(id => id !== candidate)
+          ?? (knownRobinModel(model)
+            ? (previous !== candidate ? previous : undefined) ?? ordered.find(id => id !== candidate)
+            : undefined);
+        if (!alternative || this.isAccountCoolingDown(alternative) || this.getAccountRuntime(alternative).authInvalid) throw error;
+        return [alternative];
       } finally {
         waiter.removeEventListener('abort', wake);
       }
@@ -693,6 +743,12 @@ export class GatewayControl {
       }
     }
     if (confirmed.length) return confirmed;
+    if (accepting && knownRobinModel(model)) {
+      // The standard fixed wire mode lets the upstream authorize and route the request.
+      // A catalog preference alone must not strand the last operational account.
+      const fallback = last && ordered.includes(last.lastAccount) ? last.lastAccount : ordered[0];
+      return [fallback];
+    }
     throw new GatewayError(400, 'model selection', { detail: 'No suitable Robin route has been confirmed for the requested model on the checked accounts' });
   }
 
@@ -712,10 +768,16 @@ export class GatewayControl {
     return Boolean(this.activeCooldown(this.accountRuntime.get(accountId)));
   }
 
-  recordRouting(observation: RobinRoutingObservation, accountId?: string): void {
+  recordRouting(
+    observation: RobinRoutingObservation,
+    accountId?: string,
+    applyCooldown = true,
+    confirmedChange?: boolean,
+  ): void {
     const key = geminiModelId(observation.requestedModel).toLowerCase();
     this.observedRouting.set(key, {
       ...observation,
+      ...(confirmedChange !== undefined ? { confirmedChange } : {}),
       ...(accountId ? { accountId } : {}),
     });
     if (this.observedRouting.size > 32) {
@@ -729,7 +791,7 @@ export class GatewayControl {
         ?? (observation.downgradeReason !== undefined && ROBIN_QUOTA_DOWNGRADE_REASONS.has(observation.downgradeReason)
           ? `code ${observation.downgradeReason}`
           : null));
-    if (accountId && mismatchDetail && this.auth.listAccounts().length > 1) {
+    if (applyCooldown && accountId && mismatchDetail && this.auth.listAccounts().length > 1) {
       this.markAccountCooldown(
         accountId,
         ROBIN_DOWNGRADE_COOLDOWN_MS,
@@ -773,12 +835,13 @@ export class GatewayControl {
     };
   }
 
-  resolveDiscoveredModeCategory(model: string, accountId?: string, strict = false): number | undefined {
+  resolveDiscoveredModeCategory(model: string, accountId?: string, strict = false, accepting = false): number | undefined {
     const id = geminiModelId(model).toLowerCase();
     const resolvedId = accountId ?? this.auth.primaryAccountId();
     if (strict) {
       if (!resolvedId) return undefined;
       const mode = this.strictCatalogMode(model, resolvedId);
+      if (mode === null && accepting && knownRobinModel(model)) return undefined;
       if (mode === null) throw new GatewayError(400, 'model selection', { detail: 'Requested model unavailable on the selected Robin account' });
       return mode;
     }
@@ -825,17 +888,9 @@ export class GatewayControl {
           connectHttp2: h2Connector,
         });
         rt.userStatus = { value: status, expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
-        if (!rt.plan?.plan && status.policy) {
-          const policyLower = status.policy.toLowerCase();
-          if (policyLower.includes('ultra')) {
-            rt.plan = { plan: 'Ultra', userTier: 'TIER2', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
-          } else if (policyLower.includes('pro')) {
-            rt.plan = { plan: 'Pro', userTier: 'TIER1', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
-          } else if (policyLower.includes('plus') || policyLower.includes('lite') || policyLower.includes('helium')) {
-            rt.plan = { plan: 'Plus', userTier: 'TIER_PLUS', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
-          } else if (policyLower.includes('free')) {
-            rt.plan = { plan: 'Free', userTier: 'TIER_BASIC', expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
-          }
+        if (!rt.plan?.plan) {
+          const inferred = inferRobinPlanFromPolicy(status.policy);
+          if (inferred) rt.plan = { ...inferred, expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
         }
         return status;
       } catch (error) {
@@ -970,7 +1025,7 @@ export class GatewayControl {
         } else {
           rt.quotaError = msg;
         }
-        if (/accept our terms of service|terms of service|服务条款/i.test(msg)) {
+        if (isRobinTermsError(msg)) {
           this.markAccountTermsRequired(acct.id);
         }
         const cd = this.activeCooldown(rt);

@@ -127,6 +127,35 @@ export async function inspectHttpError(response: Response): Promise<{ status: nu
   return { status, ...(snippet ? { detail: snippet } : {}), body: snippet };
 }
 
+const ROBIN_TERMS_ERROR_RE = /accept our terms of service|terms of service|服务条款/i;
+
+export function isRobinTermsError(detail?: string): boolean {
+  return Boolean(detail && ROBIN_TERMS_ERROR_RE.test(detail));
+}
+
+export function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    signal?.throwIfAborted();
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('Aborted'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('Aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export interface GatewayErrorOptions extends ErrorOptions {
   detail?: string;
   body?: string;
