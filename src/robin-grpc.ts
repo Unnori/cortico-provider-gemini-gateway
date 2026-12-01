@@ -1,3 +1,4 @@
+import { RobinIdleShadow, type ShadowEnd, type RobinIdleSample } from './robin-idle-shadow.ts';
 import { randomUUID } from 'node:crypto';
 import http2 from 'node:http2';
 import { TextDecoder } from 'node:util';
@@ -837,6 +838,7 @@ export interface StreamRobinGrpcOptions {
   endTurnIdleTimeoutMs?: number;
   connectHttp2?: Http2Connector;
   onStatus?: (httpStatus: number | null, requestId: string | null) => void;
+  onIdleShadow?: (sample: RobinIdleSample) => void;
   onStreamSummary?: (summary: RobinGrpcStreamSummary) => void;
 }
 
@@ -895,6 +897,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const connector = options.connectHttp2 ?? connectHttp2;
   const session = await connector(origin, { signal: options.signal });
 
+  const shadow = options.onIdleShadow ? new RobinIdleShadow(performance.now()) : undefined;
   const reader = new GrpcMessageReader(MAX_FRAME_BYTES);
   const queue: DecodedProcessQueryFrame[] = [];
   let waiting: { resolve: (value: IteratorResult<DecodedProcessQueryFrame>) => void; reject: (err: unknown) => void } | null = null;
@@ -929,7 +932,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     });
   };
 
-  const stop = (normal: boolean) => {
+  const stop = (normal: boolean, end: ShadowEnd) => {
     clearTimeout(timer);
     clearTimeout(firstProgressTimer);
     clearTimeout(completedTimer);
@@ -942,6 +945,9 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       req?.close(normal ? http2.constants.NGHTTP2_NO_ERROR : http2.constants.NGHTTP2_CANCEL);
     } catch { /* ignore */ }
     closeSessionGracefully(session);
+    if (shadow && options.onIdleShadow) {
+      try { options.onIdleShadow(shadow.finish(performance.now(), end)); } catch { /* diagnostics only */ }
+    }
   };
 
   const pushFrame = (frame: DecodedProcessQueryFrame) => {
@@ -955,7 +961,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
   };
 
-  const fail = (err: unknown) => {
+  const fail = (err: unknown, end: ShadowEnd = 'error') => {
     if (closed) return;
     closed = true;
     failure = err;
@@ -964,10 +970,10 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       waiting = null;
       reject(err);
     }
-    stop(false);
+    stop(false, end);
   };
 
-  const finish = () => {
+  const finish = (end: ShadowEnd = 'eof') => {
     if (closed) return;
     closed = true;
     ended = true;
@@ -977,7 +983,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       waiting = null;
       resolve({ value: undefined, done: true });
     }
-    stop(true);
+    stop(true, end);
   };
 
   const clearFirstProgressTimer = () => {
@@ -996,7 +1002,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
         return;
       }
-      fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out waiting for progress' }));
+      fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out waiting for progress' }), 'first_progress');
     }, firstProgressTimeoutMs);
     firstProgressTimer.unref();
   };
@@ -1012,7 +1018,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
         return;
       }
-      finish();
+      finish('completed_grace');
     }, completedGraceMs);
     completedTimer.unref();
   };
@@ -1039,13 +1045,13 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         return;
       }
       endedByIdleTimeout = true;
-      finish();
+      finish('idle');
     }, delay);
     idleTimer.unref();
   };
 
   const onAbort = () => {
-    fail(options.signal?.reason ?? new Error('Aborted'));
+    fail(options.signal?.reason ?? new Error('Aborted'), 'abort');
   };
 
   const inspectHeaders = (hdrs: http2.IncomingHttpHeaders) => {
@@ -1060,6 +1066,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
     if (hdrs['grpc-status'] !== undefined) {
       const parsed = Number(hdrs['grpc-status']);
+      if (parsed === 0 && grpcStatus !== 0 && !closed) shadow?.grpcOk(performance.now());
       if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 16) grpcStatus = parsed;
     }
     if (grpcStatus !== null && grpcStatus !== 0) {
@@ -1090,7 +1097,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   });
 
   timer = setTimeout(() => {
-    fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
+    fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }), 'deadline');
   }, timeoutMs);
   timer.unref();
   armFirstProgressTimer();
@@ -1100,6 +1107,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   req.on('trailers', inspectHeaders);
   req.on('data', (chunk: Buffer) => {
     if (closed) return;
+    const receivedAt = shadow ? performance.now() : 0;
     receivedBytes += chunk.length;
     if (receivedBytes > MAX_WIRE_BYTES) {
       fail(new GatewayError(502, 'generation', { detail: 'Robin gRPC response exceeded size budget' }));
@@ -1110,6 +1118,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       for (const message of reader.push(chunk)) {
         const decoded = decodeProcessQueryFrame(message);
         if (decoded) {
+          shadow?.frame(receivedAt, decoded);
           pushFrame(decoded);
           if (typeof decoded.thought === 'string' && decoded.thought.length > latestThoughtLen) {
             latestThoughtLen = decoded.thought.length;
@@ -1204,7 +1213,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   } finally {
     if (!closed) {
       closed = true;
-      stop(ended);
+      stop(ended, 'consumer');
     }
   }
 }

@@ -1019,10 +1019,13 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
 
     try {
       const repairedCalls: { name: string; strategy: string }[] = [];
+      const onShadow = vi.fn();
       const client = new GatewayClient({
         baseUrl,
         protocol: 'robin',
         generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinIdleShadow: true,
+        onRobinIdleShadow: onShadow,
         robinTextIdleTimeoutMs: 250,
         robinToolIdleTimeoutMs: 120,
         onToolCallRepair: info => repairedCalls.push(info),
@@ -1038,6 +1041,19 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       expect(Date.now() - t0).toBeLessThan(1_500);
       expect(res1.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text).join('')).toBe('这是一段正常正文，但末尾完成信号丢了。');
       expect(res1.at(-1)?.candidates?.[0]?.finishReason).toBe('MAX_TOKENS');
+      expect(onShadow).toHaveBeenCalledTimes(1);
+      expect(onShadow.mock.calls[0]?.[0]).toMatchObject({ end: 'idle', censored: true, candidates: [] });
+
+      const disabled = new GatewayClient({
+        baseUrl, protocol: 'robin', generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinTextIdleTimeoutMs: 250, onRobinIdleShadow: onShadow,
+        auth: { accessToken: async () => 'fresh-token' },
+      });
+      const withoutShadow = await consume(disabled.stream({
+        model: 'gemini-robin-fast', contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+      }));
+      expect(withoutShadow).toEqual(res1);
+      expect(onShadow).toHaveBeenCalledTimes(1);
 
       // 2. Mid-stream pause shorter than textIdleTimeoutMs -> NOT cut off, completes cleanly with STOP.
       scenario = 'mid-stream-pause';

@@ -141,6 +141,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     inputFiles,
     mirrorSubscriptionSpend,
     estimateRobinTokens,
+    robinIdleShadow: boolOpt('robinIdleShadow'),
     ...(robinFirstProgressTimeoutMs !== undefined ? { robinFirstProgressTimeoutMs } : {}),
   };
 }

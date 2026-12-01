@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LLMProviderEntry } from 'cortico/core/types.ts';
 import { nullLogger } from 'cortico/core/util.ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   classifyRobinCannedRejection,
   GatewayClient,
@@ -754,15 +754,18 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
             authMode: 'oauth',
             generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
             robinFirstProgressTimeoutMs: 70,
+            robinIdleShadow: true,
           },
         };
+        const logger = nullLogger();
+        const info = vi.spyOn(logger, 'info');
         const instance = provider.create('gemini-gateway', optEntry, {
           stateDir: dir,
           secret: () => '',
           readBlob: () => null,
           keepThinking: () => false,
           currentEntry: () => optEntry,
-          log: nullLogger(),
+          log: logger,
         });
         mode = 'hang-all';
         seenTokens.length = 0;
@@ -773,6 +776,7 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
         }, { origin: { instance: 'gemini-gateway', module: 'gemini-gateway', model: 'gemini-4-neon', compatibilityDomain: 'test' } })).rejects.toThrow(/timed out waiting for progress/i);
         expect(Date.now() - t0).toBeLessThan(1_000);
         expect(seenTokens).toEqual(['tok-A']);
+        expect(info).toHaveBeenCalledWith('Robin idle shadow', expect.objectContaining({ end: 'first_progress', censored: true, candidates: [] }));
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

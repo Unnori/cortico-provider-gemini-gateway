@@ -308,6 +308,7 @@ export const GEMINI_GATEWAY = {
         },
       },
       resolveRobinModeCategory: (model, accountId) => oauth.resolveDiscoveredModeCategory(model, accountId),
+      onRobinIdleShadow: sample => host.log.info('Robin idle shadow', { ...sample }),
       estimateRobinTokens: () => configuration(current()).estimateRobinTokens !== false,
       onRobinRouting: (obs, accountId) => {
         oauth.recordRouting(obs, accountId);
