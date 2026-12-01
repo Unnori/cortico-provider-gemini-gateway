@@ -5,6 +5,7 @@ import { connectionBlocks } from 'cortico/providers/webui/config.ts';
 import type { ProviderWebUiHost } from 'cortico/providers/webui/types.ts';
 import type { WebUiPageContribution } from 'cortico/web/shared/webui-protocol.ts';
 import type { GatewayInstanceControl } from '../index.ts';
+import { geminiBaseline, geminiModelId } from '../catalog.ts';
 import { maskProxyDisplay, parseProxyUrlInput } from '../http.ts';
 import type { AccountTermsStatus } from '../oauth.ts';
 import {
@@ -338,6 +339,22 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           await control.refreshCatalog();
           entry = syncDefaultMultimodal(entry);
           return settingsFor(entry);
+        }
+        if (method === 'model-select') {
+          const requestedModel = typeof raw.model === 'string' ? geminiModelId(raw.model.trim()) : '';
+          if (!requestedModel || !geminiBaseline(requestedModel)) {
+            throw new Error(en ? 'Invalid Gemini model ID' : '无效的 Gemini 模型 ID');
+          }
+          const next: LLMProviderEntry = {
+            ...entry,
+            spec: {
+              ...entry.spec,
+              thinking: entry.spec?.thinking ?? true,
+              model: requestedModel,
+            },
+          };
+          host.save(name, next);
+          return settingsFor(syncDefaultMultimodal(next));
         }
         if (method === 'pricing-mirror') {
           const enabled = raw.enabled;

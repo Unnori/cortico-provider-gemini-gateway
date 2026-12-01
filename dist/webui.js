@@ -100,6 +100,14 @@ var modelSettingsPanel = {
     const routeNote = ui.h("p", "tdesc");
     const tierNotice = ui.h("div", "ggw-tier-notice");
     tierNotice.hidden = true;
+    const manualRouteText = ui.h("span", "ggw-manual-route-text");
+    const fillHydrogenBtn = ui.button(
+      en ? "Use gemini-4-hydrogen" : "\u586B\u5165 gemini-4-hydrogen",
+      { size: "sm", onClick: () => void applyManualModel("gemini-4-hydrogen") }
+    );
+    const manualRouteBar = ui.h("div", "ggw-manual-route");
+    manualRouteBar.hidden = true;
+    manualRouteBar.append(manualRouteText, fillHydrogenBtn);
     const switches = ui.h("div", "ggw-input-switches");
     switches.style.cssText = "display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0";
     switches.setAttribute("role", "group");
@@ -138,7 +146,7 @@ var modelSettingsPanel = {
       raw,
       applyBtn
     );
-    ctx.root.append(headerRow, routeNote, tierNotice, switches, formatDetails, info, mirror, fields, actions, advanced);
+    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, formatDetails, info, mirror, fields, actions, advanced);
     let state;
     let fingerprint = "";
     let pricingFingerprint = "";
@@ -151,6 +159,7 @@ var modelSettingsPanel = {
     let jsonDirty = false;
     let rateDirty = false;
     let syncingHostSwitch = false;
+    let syncingHostModel = false;
     let modelInputDebounce;
     const boundHostElements = /* @__PURE__ */ new WeakSet();
     let mutationChain = Promise.resolve();
@@ -183,6 +192,20 @@ var modelSettingsPanel = {
         syncingHostSwitch = false;
       }
     }
+    function syncHostModelInput(nextModel) {
+      const { hostModelInput } = findHostControls();
+      if (!hostModelInput || hostModelInput.value.trim() === nextModel) return;
+      syncingHostModel = true;
+      try {
+        const valueSetter = typeof HTMLInputElement !== "undefined" ? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set : void 0;
+        if (valueSetter) valueSetter.call(hostModelInput, nextModel);
+        else hostModelInput.value = nextModel;
+        hostModelInput.dispatchEvent(new Event("input", { bubbles: true }));
+        hostModelInput.dispatchEvent(new Event("change", { bubbles: true }));
+      } finally {
+        syncingHostModel = false;
+      }
+    }
     function bindHostControls() {
       const { hostImageSwitch, hostModelInput } = findHostControls();
       if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
@@ -201,6 +224,7 @@ var modelSettingsPanel = {
       if (hostModelInput && !boundHostElements.has(hostModelInput)) {
         boundHostElements.add(hostModelInput);
         const scheduleRefresh = (delayMs) => {
+          if (syncingHostModel || ctx.signal.aborted) return;
           if (modelInputDebounce !== void 0) {
             clearTimeout(modelInputDebounce);
             modelInputDebounce = void 0;
@@ -262,6 +286,29 @@ var modelSettingsPanel = {
         tierNotice.textContent = configured === null ? `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF1A\u8BE5\u5C42\u7EA7\u5B98\u65B9\u83B7\u5F97\u7684\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6CE8\u610F\u8C03\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u3002` : withinLimit ? `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF08\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel} / ${hint.recommendedTokens} tokens\uFF09\uFF0C\u5F53\u524D\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u914D\u7F6E\uFF08${configured} tokens\uFF09\u5DF2\u5728\u8BE5\u8303\u56F4\u5185\u3002` : `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF1A\u8BE5\u5C42\u7EA7\u5B98\u65B9\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u4E8E\u5F53\u524D\u914D\u7F6E\u7684 ${configured} tokens\uFF0C\u8BF7\u6CE8\u610F\u5C06\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u8C03\u6574\u4E3A ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
       }
       tierNotice.hidden = false;
+    }
+    function renderManualRoute(next) {
+      const r = next.robinRoute;
+      const mode1Missing = next.protocol === "robin" && Boolean(
+        Array.isArray(r?.officialModeCategories) && !r.officialModeCategories.includes(1) || !Array.isArray(r?.officialModeCategories) && r?.contextHint?.tier === "free"
+      );
+      if (!mode1Missing) {
+        manualRouteText.textContent = "";
+        manualRouteBar.hidden = true;
+        return;
+      }
+      const normalized = next.model.trim().replace(/^(?:models\/)?(?:google\/)?/, "").toLowerCase();
+      const usingHydrogen = normalized === "gemini-4-hydrogen" || normalized === "gemini-robin-fast";
+      if (usingHydrogen) {
+        manualRouteText.textContent = en ? `Currently using ${normalized} (requests mode 1 / 4 Hydrogen; actual routing and thinking depth depend on upstream policy).` : zhHant ? `\u76EE\u524D\u5DF2\u586B\u5165 ${normalized}\uFF08\u5C07\u4F9D mode 1 \u8ACB\u6C42 4 Hydrogen\uFF1B\u5BE6\u969B\u8DEF\u7531\u8207\u601D\u8003\u6DF1\u5EA6\u53D6\u6C7A\u65BC\u4E0A\u6E38\u7B56\u7565\uFF09\u3002` : `\u5F53\u524D\u5DF2\u586B\u5165 ${normalized}\uFF08\u5C06\u6309 mode 1 \u8BF7\u6C42 4 Hydrogen\uFF1B\u5B9E\u9645\u8DEF\u7531\u4E0E\u601D\u8003\u6DF1\u5EA6\u4EE5\u4E0A\u6E38\u7B56\u7565\u4E3A\u51C6\uFF09\u3002`;
+        fillHydrogenBtn.textContent = en ? "Applied" : "\u5DF2\u586B\u5165";
+        fillHydrogenBtn.disabled = true;
+      } else {
+        manualRouteText.textContent = en ? "4 Hydrogen (mode 1) is not in this account's official list; you can fill gemini-4-hydrogen manually to try it (actual routing depends on upstream policy)." : zhHant ? "\u76EE\u524D\u5E33\u865F\u4E0B\u767C\u5217\u8868\u672A\u5305\u542B 4 Hydrogen\uFF08mode 1\uFF09\uFF1B\u5982\u9700\u5617\u8A66\u547C\u53EB\uFF0C\u53EF\u4E00\u9375\u6216\u624B\u52D5\u586B\u5165 gemini-4-hydrogen\uFF08\u5BE6\u969B\u8DEF\u7531\u4EE5\u4E0A\u6E38\u7576\u4E0B\u7B56\u7565\u70BA\u6E96\uFF09\u3002" : "\u5F53\u524D\u8D26\u53F7\u4E0B\u53D1\u5217\u8868\u672A\u5305\u542B 4 Hydrogen\uFF08mode 1\uFF09\uFF1B\u5982\u9700\u5C1D\u8BD5\u8C03\u7528\uFF0C\u53EF\u4E00\u952E\u6216\u624B\u52A8\u586B\u5165 gemini-4-hydrogen\uFF08\u5B9E\u9645\u8DEF\u7531\u4EE5\u4E0A\u6E38\u5F53\u4E0B\u7B56\u7565\u4E3A\u51C6\uFF09\u3002";
+        fillHydrogenBtn.textContent = en ? "Use gemini-4-hydrogen" : "\u586B\u5165 gemini-4-hydrogen";
+        fillHydrogenBtn.disabled = false;
+      }
+      manualRouteBar.hidden = false;
     }
     function paint(next, opts) {
       state = next;
@@ -332,6 +379,7 @@ var modelSettingsPanel = {
           routeNote.hidden = true;
         }
         renderTierNotice(next);
+        renderManualRoute(next);
         inputTypes.textContent = next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");
         sourceNote.textContent = next.catalogSource !== "unknown" ? en ? `Declaration source: ${next.catalogSource}` : `\u58F0\u660E\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E Gemini \u57FA\u7EBF\u58F0\u660E" : next.catalogSource}` : "";
         switches.replaceChildren();
@@ -510,6 +558,30 @@ var modelSettingsPanel = {
         });
       } finally {
         refreshBtn.disabled = false;
+      }
+    }
+    async function applyManualModel(targetModel) {
+      if (!state || ctx.signal.aborted) return;
+      fillHydrogenBtn.disabled = true;
+      status.classList.remove("bad");
+      try {
+        syncHostModelInput(targetModel);
+        await runMutation(async (seq) => {
+          const next = await ctx.invoke("model-select", [{ name, model: targetModel }]);
+          if (ctx.signal.aborted) return;
+          state = next;
+          if (seq === mutationSeq) {
+            fingerprint = "";
+            pricingFingerprint = "";
+            paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            status.textContent = en ? `Filled ${targetModel} (click Save below if editing connection).` : zhHant ? `\u5DF2\u586B\u5165 ${targetModel}\uFF08\u82E5\u5728\u7DE8\u8F2F\u9801\uFF0C\u8ACB\u540C\u6B65\u78BA\u8A8D\u9801\u9762\u5E95\u90E8\u300C\u5132\u5B58\u300D\uFF09\u3002` : `\u5DF2\u586B\u5165 ${targetModel}\uFF08\u82E5\u5728\u7F16\u8F91\u9875\uFF0C\u8BF7\u540C\u6B65\u786E\u8BA4\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\uFF09\u3002`;
+            status.classList.remove("bad");
+          }
+        }, () => {
+          if (state) renderManualRoute(state);
+        });
+      } finally {
+        if (state) renderManualRoute(state);
       }
     }
     async function saveSwitch(method, toggle, args = {}) {

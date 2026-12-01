@@ -752,6 +752,8 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       observedAccount: 'y***3@gmail.com',
     });
     expect(summary.officialEntitled).toBe(false);
+    expect(summary.officialModeCategories).toEqual([6]);
+    expect(ultraCarbonSummary.officialModeCategories).toEqual([3, 8]);
     expect(summary.routeMismatch).toBe(true);
     expect(summary.routeMismatchDetail).toBe('downgradeReason=2 (Used auto model selection)');
     expect(summary.downgraded).toBe(true);

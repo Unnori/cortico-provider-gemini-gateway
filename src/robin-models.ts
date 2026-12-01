@@ -27,6 +27,8 @@ export interface RobinRouteSummary {
   requestedThinkingLevel?: number;
   officialEntitled?: boolean;
   officialLabel?: string;
+  /** Mode categories explicitly entitled in the active account's live `GetUserStatus`. */
+  officialModeCategories?: number[];
   ultraOnly?: boolean;
   contextHint?: RobinTierContextHint;
   lastAttribution?: string;
@@ -336,6 +338,9 @@ export function buildRobinRouteSummary(opts: {
   const official = userStatus?.modes.find(m =>
     m.entitled !== false && (m.modelId === geminiModelId(model) || m.modeCategory === resolved.modeCategory),
   );
+  const officialModeCategories = userStatus
+    ? [...new Set(userStatus.modes.filter(m => m.entitled !== false).map(m => m.modeCategory))]
+    : undefined;
   const mismatchDetail = observed ? detectRobinRoutingMismatch(observed) : null;
   const routeMismatch = Boolean(mismatchDetail);
   const requestedThinkingLevel = observed?.requestedThinkingLevel ?? resolved.thinkingLevel;
@@ -347,6 +352,7 @@ export function buildRobinRouteSummary(opts: {
     ...(resolved.modeCategory !== undefined ? { requestedModeCategory: resolved.modeCategory } : {}),
     ...(requestedThinkingLevel !== undefined ? { requestedThinkingLevel } : {}),
     ...(userStatus ? { officialEntitled: Boolean(official) } : {}),
+    ...(officialModeCategories ? { officialModeCategories } : {}),
     ...(official ? { officialLabel: `${official.modelName} (mode ${official.modeCategory})` } : {}),
     ...(ultraOnly ? { ultraOnly: true } : {}),
     ...(contextHint ? { contextHint } : {}),

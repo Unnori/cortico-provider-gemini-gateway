@@ -275,6 +275,27 @@
   line-height: 1.45;
   color: var(--warn);
 }
+.ggw-manual-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 4px 0 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-2);
+  background: var(--sheet-2);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.ggw-manual-route[hidden] {
+  display: none;
+}
+.ggw-manual-route-text {
+  flex: 1 1 220px;
+}
 
 /* The model-settings panel owns multimodal toggles too. Hide the host's duplicate
    switch only after our toggles render inside this connection's flow. */

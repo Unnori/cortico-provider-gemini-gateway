@@ -291,6 +291,19 @@ describe('model declared formats and automatic pricing (opencode style)', () => 
       expect(optedOut.inputs.find(i => i.kind === 'image')?.enabled).toBe(false);
       expect(currentEntry.multimodal).toBe(false);
 
+      // Quick-selecting an unlisted Robin model updates spec.model cleanly and validates Gemini IDs.
+      const selectedHydrogen = await ui.invoke!(MODEL_SETTINGS_PANEL, 'model-select', [{
+        name: 'local-robin',
+        model: 'models/gemini-4-hydrogen',
+      }]) as ModelSettings;
+      expect(selectedHydrogen.model).toBe('gemini-4-hydrogen');
+      expect(currentEntry.spec?.model).toBe('gemini-4-hydrogen');
+      expect(selectedHydrogen.robinRoute?.requestedModeCategory).toBe(1);
+      await expect(ui.invoke!(MODEL_SETTINGS_PANEL, 'model-select', [{
+        name: 'local-robin',
+        model: 'invalid-model',
+      }])).rejects.toThrow('Gemini');
+
       // Applying preset restores image support when omitted or upgrading from a non-upload protocol.
       delete currentEntry.multimodal;
       await ui.invoke!('gateway', 'apply-preset', [{ name: 'local-robin', preset: 'gemini' }]);

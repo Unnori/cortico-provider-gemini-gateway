@@ -52,6 +52,14 @@ export const modelSettingsPanel: WebUiPanel = {
     const routeNote = ui.h('p', 'tdesc');
     const tierNotice = ui.h('div', 'ggw-tier-notice');
     tierNotice.hidden = true;
+    const manualRouteText = ui.h('span', 'ggw-manual-route-text');
+    const fillHydrogenBtn = ui.button(
+      en ? 'Use gemini-4-hydrogen' : '填入 gemini-4-hydrogen',
+      { size: 'sm', onClick: () => void applyManualModel('gemini-4-hydrogen') },
+    );
+    const manualRouteBar = ui.h('div', 'ggw-manual-route');
+    manualRouteBar.hidden = true;
+    manualRouteBar.append(manualRouteText, fillHydrogenBtn);
     const switches = ui.h('div', 'ggw-input-switches');
     switches.style.cssText = 'display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0';
     switches.setAttribute('role', 'group');
@@ -115,7 +123,7 @@ export const modelSettingsPanel: WebUiPanel = {
       applyBtn,
     );
 
-    ctx.root.append(headerRow, routeNote, tierNotice, switches, formatDetails, info, mirror, fields, actions, advanced);
+    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, formatDetails, info, mirror, fields, actions, advanced);
 
     let state: ModelSettings | undefined;
     let fingerprint = '';
@@ -129,6 +137,7 @@ export const modelSettingsPanel: WebUiPanel = {
     let jsonDirty = false;
     let rateDirty = false;
     let syncingHostSwitch = false;
+    let syncingHostModel = false;
     let modelInputDebounce: ReturnType<typeof setTimeout> | undefined;
     const boundHostElements = new WeakSet<HTMLElement>();
     let mutationChain: Promise<void> = Promise.resolve();
@@ -166,6 +175,23 @@ export const modelSettingsPanel: WebUiPanel = {
       }
     }
 
+    function syncHostModelInput(nextModel: string) {
+      const { hostModelInput } = findHostControls();
+      if (!hostModelInput || hostModelInput.value.trim() === nextModel) return;
+      syncingHostModel = true;
+      try {
+        const valueSetter = typeof HTMLInputElement !== 'undefined'
+          ? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+          : undefined;
+        if (valueSetter) valueSetter.call(hostModelInput, nextModel);
+        else hostModelInput.value = nextModel;
+        hostModelInput.dispatchEvent(new Event('input', { bubbles: true }));
+        hostModelInput.dispatchEvent(new Event('change', { bubbles: true }));
+      } finally {
+        syncingHostModel = false;
+      }
+    }
+
     function bindHostControls() {
       const { hostImageSwitch, hostModelInput } = findHostControls();
       if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
@@ -184,6 +210,7 @@ export const modelSettingsPanel: WebUiPanel = {
       if (hostModelInput && !boundHostElements.has(hostModelInput)) {
         boundHostElements.add(hostModelInput);
         const scheduleRefresh = (delayMs: number) => {
+          if (syncingHostModel || ctx.signal.aborted) return;
           if (modelInputDebounce !== undefined) {
             clearTimeout(modelInputDebounce);
             modelInputDebounce = undefined;
@@ -266,6 +293,40 @@ export const modelSettingsPanel: WebUiPanel = {
             : `当前登录账号为 ${hint.planLabel} 层级：该层级官方上下文窗口为 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小于当前配置的 ${configured} tokens，请注意将上方「上下文窗口」调整为 ${hint.recommendedTokens} 或以下。`;
       }
       tierNotice.hidden = false;
+    }
+
+    function renderManualRoute(next: ModelSettings) {
+      const r = next.robinRoute;
+      const mode1Missing = next.protocol === 'robin'
+        && Boolean(
+          (Array.isArray(r?.officialModeCategories) && !r.officialModeCategories.includes(1))
+          || (!Array.isArray(r?.officialModeCategories) && r?.contextHint?.tier === 'free'),
+        );
+      if (!mode1Missing) {
+        manualRouteText.textContent = '';
+        manualRouteBar.hidden = true;
+        return;
+      }
+      const normalized = next.model.trim().replace(/^(?:models\/)?(?:google\/)?/, '').toLowerCase();
+      const usingHydrogen = normalized === 'gemini-4-hydrogen' || normalized === 'gemini-robin-fast';
+      if (usingHydrogen) {
+        manualRouteText.textContent = en
+          ? `Currently using ${normalized} (requests mode 1 / 4 Hydrogen; actual routing and thinking depth depend on upstream policy).`
+          : zhHant
+            ? `目前已填入 ${normalized}（將依 mode 1 請求 4 Hydrogen；實際路由與思考深度取決於上游策略）。`
+            : `当前已填入 ${normalized}（将按 mode 1 请求 4 Hydrogen；实际路由与思考深度以上游策略为准）。`;
+        fillHydrogenBtn.textContent = en ? 'Applied' : '已填入';
+        fillHydrogenBtn.disabled = true;
+      } else {
+        manualRouteText.textContent = en
+          ? '4 Hydrogen (mode 1) is not in this account\'s official list; you can fill gemini-4-hydrogen manually to try it (actual routing depends on upstream policy).'
+          : zhHant
+            ? '目前帳號下發列表未包含 4 Hydrogen（mode 1）；如需嘗試呼叫，可一鍵或手動填入 gemini-4-hydrogen（實際路由以上游當下策略為準）。'
+            : '当前账号下发列表未包含 4 Hydrogen（mode 1）；如需尝试调用，可一键或手动填入 gemini-4-hydrogen（实际路由以上游当下策略为准）。';
+        fillHydrogenBtn.textContent = en ? 'Use gemini-4-hydrogen' : '填入 gemini-4-hydrogen';
+        fillHydrogenBtn.disabled = false;
+      }
+      manualRouteBar.hidden = false;
     }
 
     function paint(next: ModelSettings, opts?: { skipPricingFields?: boolean }) {
@@ -374,6 +435,7 @@ export const modelSettingsPanel: WebUiPanel = {
         routeNote.hidden = true;
       }
       renderTierNotice(next);
+      renderManualRoute(next);
 
       inputTypes.textContent = next.input.join(', ')
         || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : '暂未获得声明，请点击上方「获取声明格式与价格」或先选择模型。');
@@ -592,6 +654,35 @@ export const modelSettingsPanel: WebUiPanel = {
         });
       } finally {
         refreshBtn.disabled = false;
+      }
+    }
+
+    async function applyManualModel(targetModel: string) {
+      if (!state || ctx.signal.aborted) return;
+      fillHydrogenBtn.disabled = true;
+      status.classList.remove('bad');
+      try {
+        syncHostModelInput(targetModel);
+        await runMutation(async (seq) => {
+          const next = await ctx.invoke<ModelSettings>('model-select', [{ name, model: targetModel }]);
+          if (ctx.signal.aborted) return;
+          state = next;
+          if (seq === mutationSeq) {
+            fingerprint = '';
+            pricingFingerprint = '';
+            paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            status.textContent = en
+              ? `Filled ${targetModel} (click Save below if editing connection).`
+              : zhHant
+                ? `已填入 ${targetModel}（若在編輯頁，請同步確認頁面底部「儲存」）。`
+                : `已填入 ${targetModel}（若在编辑页，请同步确认页面底部「保存」）。`;
+            status.classList.remove('bad');
+          }
+        }, () => {
+          if (state) renderManualRoute(state);
+        });
+      } finally {
+        if (state) renderManualRoute(state);
       }
     }
 

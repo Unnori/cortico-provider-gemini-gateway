@@ -717,4 +717,80 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(routeNote.textContent).not.toContain('降级');
     expect(routeNote.title).toContain('路由差异明细：mode 3 -> Used 3.1 Pro model');
   });
+
+  it('offers one-click gemini-4-hydrogen entry when active Robin account omits mode 1 and hides it when listed', async () => {
+    let settings = makeSettings({
+      model: 'gemini-3.5-flash-lite',
+      robinRoute: {
+        plan: 'Free',
+        userTier: 'TIER_BASIC',
+        requestedModeCategory: 6,
+        requestedThinkingLevel: 2,
+        officialEntitled: true,
+        officialLabel: '3.5 Flash-Lite (mode 6)',
+        officialModeCategories: [6],
+        contextHint: {
+          tier: 'free',
+          planLabel: 'Free',
+          recommendedTokens: 32_768,
+          limitLabel: '32K',
+        },
+      },
+    });
+    const hostInputEvents: string[] = [];
+    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
+      if (method === 'model-select') {
+        const model = String(((args?.[0] ?? {}) as Record<string, unknown>).model ?? '');
+        settings = makeSettings({
+          model,
+          robinRoute: {
+            ...settings.robinRoute!,
+            requestedModeCategory: 1,
+            officialEntitled: false,
+            officialLabel: undefined,
+          },
+        });
+      }
+      return settings;
+    });
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true, initialHostModel: 'gemini-3.5-flash-lite' });
+    cleanups.push(fx.dispose);
+    fx.hostModelInput.addEventListener('input', () => hostInputEvents.push(`input:${fx.hostModelInput.value}`));
+    fx.hostModelInput.addEventListener('change', () => hostInputEvents.push(`change:${fx.hostModelInput.value}`));
+
+    const bar = fx.root.querySelector('.ggw-manual-route')!;
+    const barText = bar.querySelector('.ggw-manual-route-text')!;
+    const btn = bar.querySelector('button')!;
+    expect(bar.hidden).toBe(false);
+    expect(barText.textContent).toContain('gemini-4-hydrogen');
+    expect(btn.disabled).toBe(false);
+
+    btn.dispatchEvent(new Event('click'));
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    expect(fx.hostModelInput.value).toBe('gemini-4-hydrogen');
+    expect(hostInputEvents).toEqual(['input:gemini-4-hydrogen', 'change:gemini-4-hydrogen']);
+    expect(invoke).toHaveBeenCalledWith('model-select', [{ name: 'gemini-main', model: 'gemini-4-hydrogen' }]);
+    expect(btn.disabled).toBe(true);
+    expect(btn.textContent).toBe('已填入');
+    expect(barText.textContent).toContain('当前已填入 gemini-4-hydrogen');
+    expect(bar.hidden).toBe(false);
+
+    // Pro/Ultra accounts that already receive mode 1 from GetUserStatus hide the manual shortcut cleanly.
+    settings = makeSettings({
+      model: 'gemini-4-hydrogen',
+      robinRoute: {
+        plan: 'Pro',
+        userTier: 'TIER1',
+        requestedModeCategory: 1,
+        officialEntitled: true,
+        officialLabel: '4 Hydrogen (mode 1)',
+        officialModeCategories: [6, 1, 3],
+      },
+    });
+    fx.intervals[0]();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    expect(bar.hidden).toBe(true);
+  });
 });
