@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LLMProviderEntry } from 'cortico/core/types.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GatewayClient } from '../src/client.ts';
 import { GatewayControl } from '../src/control.ts';
+import { configuration } from '../src/options.ts';
+import { GatewayError } from '../src/queue.ts';
 import * as robin from '../src/robin-grpc.ts';
 
 const neon = 'gemini-4-neon';
@@ -134,5 +137,135 @@ describe('strict account-local Robin mode selection', () => {
     reply.resolve(status(3, true));
     await expect(other).resolves.toEqual(['primary']);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+const accepting = { ...entry, options: { ...entry.options, acceptRoutedOutput: true } };
+describe('next-generation Robin account preferences', () => {
+  it.each([
+    { code: 502, detail: 'truncated frame', blocked: false },
+    { code: 504, detail: 'local timeout', blocked: false },
+    { code: 504, detail: 'upstream deadline', blocked: true },
+    { code: 429, detail: 'rate limit', blocked: true },
+    { code: 403, detail: 'denied', blocked: true },
+    { code: 400, detail: 'accept our terms of service', blocked: true },
+  ])('handles the next turn on a single account after $code $detail', async ({ code, detail, blocked }) => {
+    const ctrl = setup(['A']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue(status(3, true));
+    await ctrl.queryUserStatus(accepting, host, undefined, true, 'A');
+    const rpc = vi.spyOn(robin, 'streamRobinGrpc').mockImplementationOnce(async function* (options) {
+      if (detail === 'upstream deadline') options.onStreamSummary?.({
+        sawCompleted: false, sawGrpcStatusOk: false, endedByIdleTimeout: false, endedByDeadline: 'upstream',
+      });
+      throw new GatewayError(code, 'generation', { detail });
+    }).mockImplementation(async function* (options) {
+      yield { text: 'Next turn', completed: true };
+      options.onStreamSummary?.({ sawCompleted: true, sawGrpcStatusOk: true, endedByIdleTimeout: false });
+    });
+    const client = new GatewayClient({
+      ...configuration(accepting), generationEndpoint: robin.ROBIN_GRPC_PROCESS_QUERY,
+      auth: {
+        accessToken: async () => 'A', accessTokenFor: async id => id,
+        selectAccounts: () => ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon),
+        isAccountCoolingDown: id => ctrl.isAccountCoolingDown(id),
+        onAccountFailure: (id, statusCode) => ctrl.markAccountCooldown(id, 90_000, 'HTTP ' + statusCode),
+      },
+    });
+    const turn = async () => {
+      const text: string[] = [];
+      for await (const c of client.stream({ model: neon, contents: [{ role: 'user', parts: [{ text: 'ping' }] }] })) {
+        for (const part of c.candidates?.[0]?.content?.parts ?? []) if (part.text) text.push(part.text);
+      }
+      return text.join('');
+    };
+    await expect(turn()).rejects.toMatchObject({ status: code });
+    expect(ctrl.isAccountCoolingDown('A')).toBe(blocked);
+    if (blocked) await expect(turn()).rejects.toMatchObject({ status: 503 });
+    else await expect(turn()).resolves.toBe('Next turn');
+    expect(rpc).toHaveBeenCalledTimes(blocked ? 1 : 2);
+  });
+
+  it('switches only after an accepted change, prefers the last usable account if both are demoted, and leaves hard limits in force', async () => {
+    const ctrl = setup(['A', 'B']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue(status(3, true));
+    for (const id of ['A', 'B']) await ctrl.queryUserStatus(accepting, host, undefined, true, id);
+    const order = () => ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon);
+    ctrl.recordRouting({ requestedModel: neon, requestedModeCategory: 3, requestedThinkingLevel: 2, resolvedModeCategory: 1,
+      downgradeReason: 5, thoughtChars: 0, observedAt: new Date().toISOString() }, 'A', false);
+    expect(await order()).toEqual(['A', 'B']);
+    ctrl.rememberAcceptedRoute(neon, 'A', true);
+    expect(await order()).toEqual(['B', 'A']);
+    ctrl.rememberAcceptedRoute(neon, 'A', false);
+    expect(await order()).toEqual(['B', 'A']);
+    ctrl.rememberAcceptedRoute(neon, 'A', false, true);
+    expect(await order()).toEqual(['A', 'B']);
+    ctrl.rememberAcceptedRoute(neon, 'A', true);
+    expect(ctrl.isAccountCoolingDown('A')).toBe(false);
+    ctrl.rememberAcceptedRoute(neon, 'B', true);
+    expect(await order()).toEqual(['B', 'A']);
+    ctrl.markAccountCooldown('B', 300_000, 'HTTP 429');
+    expect(await order()).toEqual(['A']);
+    ctrl.markAccountCooldown('A', 300_000, 'HTTP 403');
+    await expect(order()).rejects.toThrow(/No available Robin account/);
+  });
+
+  it('retains the next-request preference after a long idle interval', async () => {
+    const ctrl = setup(['A', 'B']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue(status(3, true));
+    await ctrl.queryUserStatus(accepting, host, undefined, true, 'A');
+    ctrl.rememberAcceptedRoute(neon, 'A', true);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
+    for (const id of ['A', 'B']) await ctrl.queryUserStatus(accepting, host, undefined, true, id);
+    ctrl.rememberAcceptedRoute(neon, 'A', false);
+    expect(await ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon)).toEqual(['B', 'A']);
+    ctrl.rememberAcceptedRoute(neon, 'B', false, true);
+    expect(await ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon)).toEqual(['A', 'B']);
+  });
+
+  it('keeps the previous usable account when a catalog lists no entitled choice or lacks entitlement policy, using standard fixed wire mode', async () => {
+    const ctrl = setup(['A', 'B']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue(status(19, false));
+    for (const id of ['A', 'B']) await ctrl.queryUserStatus(accepting, host, undefined, true, id);
+    ctrl.rememberAcceptedRoute(neon, 'B', true);
+    expect(await ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon)).toEqual(['B']);
+    expect(ctrl.resolveDiscoveredModeCategory(neon, 'B', true, true)).toBeUndefined();
+    expect(() => ctrl.resolveDiscoveredModeCategory(neon, 'B', true)).toThrow(/unavailable/);
+    await expect(ctrl.pickStrictRobinAccounts(accepting, host, 'failover', 'gemini-new-dynamic')).rejects.toThrow(/No suitable/);
+
+    // Also verify catalog with hasEntitlementPolicy: false and no Neon entry falls back to standard fixed wire mode.
+    const ctrlNoPolicy = setup(['A', 'B']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue({
+      hasEntitlementPolicy: false,
+      fetchedAt: new Date().toISOString(),
+      thinkingOptions: [],
+      modes: [{ title: 'Flash-Lite', modelName: '3.5 Flash-Lite', modelId: 'gemini-3.5-flash-lite', modeCategory: 6, entitled: true }],
+    });
+    for (const id of ['A', 'B']) await ctrlNoPolicy.queryUserStatus(accepting, host, undefined, true, id);
+    ctrlNoPolicy.rememberAcceptedRoute(neon, 'A', true);
+    expect(await ctrlNoPolicy.pickStrictRobinAccounts(accepting, host, 'failover', neon)).toEqual(['B']);
+    expect(ctrlNoPolicy.resolveDiscoveredModeCategory(neon, 'B', true, true)).toBeUndefined();
+    expect(robin.resolveRobinMode(neon, true, 'high', ctrlNoPolicy.resolveDiscoveredModeCategory(neon, 'B', true, true)))
+      .toEqual({ modeCategory: 3, thinkingLevel: 2, smartModelSelection: false });
+  });
+
+  it('tries the next unknown account after one backup directory denied access', async () => {
+    const ctrl = setup(['A', 'B', 'C']);
+    vi.spyOn(ctrl, 'queryUserStatus').mockImplementation(async (_entry, _host, _signal, _force, id) => {
+      if (id === 'B') throw new GatewayError(403, 'status');
+      return status(3, true);
+    });
+    ctrl.rememberAcceptedRoute(neon, 'A', true);
+    const pick = () => ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon);
+    expect(await pick()).toEqual(['A']);
+    expect(await pick()).toEqual(['C']);
+  });
+
+  it.each([401, 403, 429])('returns the usable primary when the alternate account directory answers %i', async code => {
+    const ctrl = setup(['A', 'B']);
+    vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValueOnce(status(3, true))
+      .mockRejectedValue(new GatewayError(code, 'status'));
+    await ctrl.queryUserStatus(accepting, host, undefined, true, 'A');
+    ctrl.rememberAcceptedRoute(neon, 'A', true);
+    expect(await ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon)).toEqual(['A']);
   });
 });

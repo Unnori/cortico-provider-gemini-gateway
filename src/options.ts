@@ -104,13 +104,20 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     }
     return val;
   };
-  const inputAudio = boolOpt('inputAudio');
-  const inputVideo = boolOpt('inputVideo');
-  const inputFiles = boolOpt('inputFiles');
-  const mirrorSubscriptionSpend = boolOpt('mirrorSubscriptionSpend');
-  const estimateRobinTokens = boolOpt('estimateRobinTokens');
-  const apiKeyConfigured = boolOpt('apiKeyConfigured');
-  const robinFirstProgressTimeoutMs = nonNegativeNumberOpt('robinFirstProgressTimeoutMs');
+  const robinTimeoutKeys = [
+    'robinFirstProgressTimeoutMs',
+    'robinCompletedGraceMs',
+    'robinTextIdleTimeoutMs',
+    'robinOpenToolIdleTimeoutMs',
+    'robinToolIdleTimeoutMs',
+    'robinEndTurnIdleTimeoutMs',
+    'robinTransientRetryDelayMs',
+  ] as const;
+  const robinTimeouts: Partial<Record<(typeof robinTimeoutKeys)[number], number>> = {};
+  for (const key of robinTimeoutKeys) {
+    const val = nonNegativeNumberOpt(key);
+    if (val !== undefined) robinTimeouts[key] = val;
+  }
   const headers = stringMap(entry.options?.headers, 'Gateway headers');
   const secretHeaders = stringMap(entry.options?.secretHeaders, 'Gateway secretHeaders');
   return {
@@ -119,6 +126,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     authMode,
     accountRouting,
     strictModelRouting: boolOpt('strictModelRouting'),
+    acceptRoutedOutput: boolOpt('acceptRoutedOutput'),
     generationEndpoint,
     uploadEndpoint,
     deleteEndpoint,
@@ -135,15 +143,15 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     modelsDevUrl,
     openRouterUrl,
     oauthProfile,
-    apiKeyConfigured,
+    apiKeyConfigured: boolOpt('apiKeyConfigured'),
     attachments: attachments as 'auto' | 'off' | undefined,
-    inputAudio,
-    inputVideo,
-    inputFiles,
-    mirrorSubscriptionSpend,
-    estimateRobinTokens,
+    inputAudio: boolOpt('inputAudio'),
+    inputVideo: boolOpt('inputVideo'),
+    inputFiles: boolOpt('inputFiles'),
+    mirrorSubscriptionSpend: boolOpt('mirrorSubscriptionSpend'),
+    estimateRobinTokens: boolOpt('estimateRobinTokens'),
     robinIdleShadow: boolOpt('robinIdleShadow'),
-    ...(robinFirstProgressTimeoutMs !== undefined ? { robinFirstProgressTimeoutMs } : {}),
+    ...robinTimeouts,
   };
 }
 

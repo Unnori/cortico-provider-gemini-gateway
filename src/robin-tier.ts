@@ -17,6 +17,18 @@ export function isPlusPlan(plan?: string, userTier?: string): boolean {
     || plan?.trim().toLowerCase() === 'plus';
 }
 
+export function inferRobinPlanFromPolicy(policy?: string): { plan: string; userTier: string } | undefined {
+  const lower = policy?.trim().toLowerCase();
+  if (!lower) return undefined;
+  if (lower.includes('ultra')) return { plan: 'Ultra', userTier: 'TIER2' };
+  if (lower.includes('pro')) return { plan: 'Pro', userTier: 'TIER1' };
+  if (lower.includes('plus') || lower.includes('lite') || lower.includes('helium')) {
+    return { plan: 'Plus', userTier: 'TIER_PLUS' };
+  }
+  if (lower.includes('free')) return { plan: 'Free', userTier: 'TIER_BASIC' };
+  return undefined;
+}
+
 /**
  * Returns a context-window warning metadata entry for Robin consumer tiers whose official
  * Gemini web/desktop context limit (Free: 32K, Plus: 128K) is smaller than the 1M default.

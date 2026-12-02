@@ -173,6 +173,7 @@ function chatUsage(usage: Record<string, unknown>): Record<string, unknown> | un
 function chatFinish(reason: string): string {
   if (reason === 'STOP' || reason === 'FINISH_REASON_UNSPECIFIED') return 'stop';
   if (reason === 'MAX_TOKENS') return 'length';
+  if (reason === 'ROBIN_INCOMPLETE_STREAM') return 'incomplete_stream';
   if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT'].includes(reason)) return 'content_filter';
   throw new Error(`Gemini gateway finished with ${reason}`);
 }
@@ -318,20 +319,23 @@ class GatewayResponseAssembly {
     this.lastTouched = index;
   }
 
-  setFinishReason(reason: string, meta: ChunkMeta, emit: (event: StreamEvent) => void): void {
+  setFinishReason(reason: string, meta: ChunkMeta, emit: (event: StreamEvent) => void, finalRobinModel?: string): void {
     this.ensureStarted(meta, emit);
+    // Observed Robin attribution can settle after text starts; keep response ID stable
+    // and publish the final observed attribution with the terminal event.
+    if (finalRobinModel) this.response.model = finalRobinModel;
     this.finishReason = reason;
   }
 
   finish(emit: (event: StreamEvent) => void): Response {
     if (!this.finishReason) throw new ResponseProtocolError('Chat transport ended without finish_reason');
-    const incomplete = this.finishReason === 'length' || this.finishReason === 'content_filter';
+    const incomplete = this.finishReason === 'length' || this.finishReason === 'content_filter' || this.finishReason === 'incomplete_stream';
     this.closeOpenText(incomplete && this.openText?.index === this.lastTouched, emit);
     this.response.output = this.output as OutputItem[];
     this.response.usage = standardUsage(this.usage);
     this.response.status = incomplete ? 'incomplete' : 'completed';
     this.response.completed_at = Math.floor(Date.now() / 1000);
-    this.response.incomplete_details = incomplete
+    this.response.incomplete_details = incomplete && this.finishReason !== 'incomplete_stream'
       ? { reason: this.finishReason === 'length' ? 'max_output_tokens' : 'content_filter' }
       : null;
     this.send({ type: `response.${this.response.status}`, response: this.response }, emit);
@@ -445,7 +449,7 @@ export class CustomGeminiProvider extends BaseProvider {
           }
         }
         if (candidate?.finishReason) {
-          assembly.setFinishReason(chatFinish(candidate.finishReason), metadata, emit);
+          assembly.setFinishReason(chatFinish(candidate.finishReason), metadata, emit, chunk.robinFinalAttribution);
         } else if (!parts.length) {
           assembly.feedMeta(metadata, emit);
         }

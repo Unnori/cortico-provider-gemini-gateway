@@ -23,7 +23,7 @@ import {
   stringField,
   varintField,
 } from '../src/robin-grpc.ts';
-import { type GeminiRequest } from '../src/shim.ts';
+import { type GeminiPart, type GeminiRequest } from '../src/shim.ts';
 
 function encodeProcessQueryResponse(opts: {
   text?: string;
@@ -825,6 +825,114 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       expect(failures).toEqual([{ accountId: 'acct_A', status: 502 }]);
     } finally {
       for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it.each([
+    { mode: 'completed frame', recover: true, requests: 2 },
+    { mode: 'OK trailers only', recover: true, requests: 2 },
+    { mode: 'repeated empty', recover: false, requests: 2 },
+    { mode: 'delivered thought', recover: false, requests: 1 },
+  ])('handles an empty accepted response with $mode', async ({ mode, recover, requests }) => {
+    let attempts = 0;
+    const sessions: http2.ServerHttp2Session[] = [];
+    const server = http2.createServer();
+    server.on('session', s => sessions.push(s));
+    server.on('stream', stream => {
+      stream.on('error', () => {});
+      stream.resume();
+      stream.on('end', () => {
+        attempts++;
+        const trailersOnly = mode === 'OK trailers only' && attempts === 1;
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: trailersOnly });
+        if (trailersOnly) {
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+          stream.end();
+          return;
+        }
+        stream.end(frameGrpcMessage(encodeProcessQueryResponse({
+          completed: true,
+          text: attempts === 2 && recover ? 'Recovered' : undefined,
+          thought: mode === 'delivered thought' ? 'Thinking' : undefined,
+        })));
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const client = new GatewayClient({
+        baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
+        protocol: 'robin', generationEndpoint: ROBIN_GRPC_PROCESS_QUERY, acceptRoutedOutput: true,
+        auth: { accessToken: async () => 'example' }, robinTransientRetryDelayMs: 0,
+      });
+      const parts: GeminiPart[] = [];
+      const drain = async () => {
+        for await (const chunk of client.stream({
+          model: 'gemini-4-neon', contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
+        })) parts.push(...(chunk.candidates?.[0]?.content?.parts ?? []));
+      };
+      if (recover) {
+        await drain();
+        expect(parts).toEqual([{ text: 'Recovered' }]);
+      } else {
+        await expect(drain()).rejects.toMatchObject({ status: 502, message: expect.stringContaining('without visible text or a tool call') });
+        expect(parts).toEqual(mode === 'delivered thought' ? [{ thought: true, text: 'Thinking' }] : []);
+      }
+      expect(attempts).toBe(requests);
+    } finally {
+      for (const s of sessions) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it.each([13, 4])('rechecks backup cooldowns on an accepted stream after gRPC status %i', async status => {
+    const used: string[] = [];
+    let bCooling = false;
+    const sessions: http2.ServerHttp2Session[] = [];
+    const server = http2.createServer();
+    server.on('session', s => sessions.push(s));
+    server.on('stream', (stream, headers) => {
+      stream.on('error', () => {});
+      const id = String(headers.authorization).replace('Bearer ', '');
+      used.push(id);
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        if (id === 'A') bCooling = true;
+        if (id === 'C' || (id === 'A' && status === 13)) {
+          // A's tool is complete locally but stays buffered until the attempt can be delivered.
+          stream.write(frameGrpcMessage(encodeProcessQueryResponse({
+            text: '<tool_call>{"name":"reply","args":{"from":"' + id + '"}}</tool_call>', completed: id === 'C',
+          })));
+        }
+        stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': id === 'C' ? '0' : String(status) }));
+        stream.end();
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const client = new GatewayClient({
+        baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
+        protocol: 'robin', generationEndpoint: ROBIN_GRPC_PROCESS_QUERY, acceptRoutedOutput: true,
+        auth: {
+          accessToken: async () => 'A', accessTokenFor: async id => id,
+          selectAccounts: () => ['A', 'B', 'C'], isAccountCoolingDown: id => id === 'B' && bCooling,
+        },
+      });
+      const result = await consume(client.stream({
+        model: 'gemini-4-neon', contents: [{ role: 'user', parts: [{ text: 'Hello' }] }],
+        tools: [{ functionDeclarations: [{ name: 'reply', parameters: { type: 'object' } }] }],
+      }));
+      expect(used).toEqual(['A', 'C']);
+      expect(result.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
+        { functionCall: { name: 'reply', args: { from: 'C' } } },
+      ]);
+    } finally {
+      for (const s of sessions) {
         try { s.destroy(); } catch { /* ignore */ }
       }
       await new Promise<void>(resolve => server.close(() => resolve()));

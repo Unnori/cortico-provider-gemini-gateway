@@ -1,6 +1,6 @@
 import { createHttp2Connector, createProxyFetchFor, type Http2Connector } from './http.ts';
 import type { AccountRoutingMode } from './options.ts';
-import { GatewayError, inspectHttpError } from './queue.ts';
+import { GatewayError, inspectHttpError, sleepAbortable } from './queue.ts';
 import { isRobinGrpcRoute, queryRobinGrpcUsageInfo, ROBIN_GRPC_GET_USAGE_INFO } from './robin-grpc.ts';
 import { httpUrl, record } from './state.ts';
 
@@ -246,29 +246,6 @@ export function isTransientQuotaTransportError(error: unknown): boolean {
       || /HTTP\/2 connection failed|gRPC stream error/i.test(error.message);
   }
   return isTransientTransportLeaf(error);
-}
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) {
-    signal?.throwIfAborted();
-    return Promise.resolve();
-  }
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason ?? new Error('Aborted'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new Error('Aborted'));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    timer.unref();
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 export async function queryGatewayQuota(options: QuotaQueryOptions, signal?: AbortSignal): Promise<QuotaSnapshot> {

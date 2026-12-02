@@ -1,5 +1,5 @@
 import { canonicalMime } from './catalog.ts';
-import { ROBIN_ATTACHMENT_EXT } from './robin-grpc.ts';
+import { classifyRobinAttachment, type RobinAttachmentKind } from './robin-grpc.ts';
 import { record } from './state.ts';
 
 type JsonObject = Record<string, unknown>;
@@ -27,6 +27,7 @@ export interface GeminiChunk {
   usageMetadata?: JsonObject;
   responseId?: string;
   modelVersion?: string;
+  robinFinalAttribution?: string;
 }
 
 export type UploadAttachment = (blob: Blob, mimeType: string) => Promise<string>;
@@ -289,22 +290,6 @@ function cleanHistoricalAssistantText(text: string): string {
   return lines.join('\n').trim();
 }
 
-type RobinAttachmentKind = 'image' | 'audio' | 'video' | 'file';
-
-function attachmentKindAndExt(mimeType: string): { kind: RobinAttachmentKind; ext: string } | undefined {
-  const norm = canonicalMime(mimeType);
-  const ext = ROBIN_ATTACHMENT_EXT[norm];
-  if (!ext) return undefined;
-  const kind: RobinAttachmentKind = norm.startsWith('image/')
-    ? 'image'
-    : norm.startsWith('audio/')
-      ? 'audio'
-      : norm.startsWith('video/')
-        ? 'video'
-        : 'file';
-  return { kind, ext };
-}
-
 function formatRobinPart(
   part: ScriptPart,
   role?: 'user' | 'model',
@@ -404,7 +389,7 @@ export async function toRobinRequest(request: GeminiRequest, upload?: UploadAtta
   const trackAttachment = (part: ScriptPart) => {
     if (part.type !== 'attachment') return;
     attachments.push({ id: part.id, mimeType: part.mimeType });
-    const info = attachmentKindAndExt(part.mimeType);
+    const info = classifyRobinAttachment(part.mimeType);
     if (info) {
       kindCounts[info.kind] += 1;
       attachmentLabels.set(part, { kind: info.kind, name: `${info.kind}-${kindCounts[info.kind]}.${info.ext}` });

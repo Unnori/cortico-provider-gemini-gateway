@@ -2,8 +2,9 @@ import { RobinIdleShadow, type ShadowEnd, type RobinIdleSample } from './robin-i
 import { randomUUID } from 'node:crypto';
 import http2 from 'node:http2';
 import { TextDecoder } from 'node:util';
+import { canonicalMime } from './catalog.ts';
 import { connectHttp2, type Http2Connector } from './http.ts';
-import { GatewayError, sanitizeUpstreamText } from './queue.ts';
+import { GatewayError, isRobinTermsError, sanitizeUpstreamText } from './queue.ts';
 import type { QuotaSnapshot, QuotaWindow } from './quota.ts';
 
 export const ROBIN_GRPC_PROCESS_QUERY = '/assistant.mobile.robin.RobinService/ProcessQuery';
@@ -55,18 +56,7 @@ export const ROBIN_ATTACHMENT_EXT: Readonly<Record<string, string>> = {
 };
 
 export const ROBIN_NATIVE_ATTACHMENT_MIMES: ReadonlySet<string> = new Set(Object.keys(ROBIN_ATTACHMENT_EXT));
-
-const ROBIN_MIME_ALIASES: Readonly<Record<string, string>> = {
-  'image/jpg': 'image/jpeg',
-  'audio/mp3': 'audio/mpeg',
-  'audio/x-wav': 'audio/wav',
-  'audio/wave': 'audio/wav',
-  'audio/m4a': 'audio/mp4',
-  'audio/x-m4a': 'audio/mp4',
-  'audio/opus': 'audio/ogg',
-  'video/mov': 'video/quicktime',
-  'video/avi': 'video/x-msvideo',
-};
+export type RobinAttachmentKind = 'image' | 'audio' | 'video' | 'file';
 
 const STRICT_MAGIC_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']);
 
@@ -86,9 +76,23 @@ const EBML_SIGNATURE = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 
 function normalizeRobinMime(mime?: string): string | undefined {
   if (!mime) return undefined;
-  const cleaned = mime.split(';', 1)[0].trim().toLowerCase();
-  if (!cleaned) return undefined;
-  return ROBIN_MIME_ALIASES[cleaned] ?? cleaned;
+  const normalized = canonicalMime(mime);
+  return normalized || undefined;
+}
+
+export function classifyRobinAttachment(mimeType: string): { kind: RobinAttachmentKind; ext: string } | undefined {
+  const norm = normalizeRobinMime(mimeType);
+  if (!norm) return undefined;
+  const ext = ROBIN_ATTACHMENT_EXT[norm];
+  if (!ext) return undefined;
+  const kind: RobinAttachmentKind = norm.startsWith('image/')
+    ? 'image'
+    : norm.startsWith('audio/')
+      ? 'audio'
+      : norm.startsWith('video/')
+        ? 'video'
+        : 'file';
+  return { kind, ext };
 }
 
 /** Inspects actual magic bytes so mislabeled/corrupted images cannot poison a Robin turn. */
@@ -145,15 +149,10 @@ export function resolveRobinAttachmentMime(bytes: Buffer, declaredMime?: string)
   return null;
 }
 
-function defaultAttachmentName(mimeType: string, counters: Record<'image' | 'audio' | 'video' | 'file', number>): string {
-  const ext = ROBIN_ATTACHMENT_EXT[mimeType] ?? 'bin';
-  const kind: 'image' | 'audio' | 'video' | 'file' = mimeType.startsWith('image/')
-    ? 'image'
-    : mimeType.startsWith('audio/')
-      ? 'audio'
-      : mimeType.startsWith('video/')
-        ? 'video'
-        : 'file';
+function defaultAttachmentName(mimeType: string, counters: Record<RobinAttachmentKind, number>): string {
+  const classified = classifyRobinAttachment(mimeType);
+  const kind: RobinAttachmentKind = classified?.kind ?? 'file';
+  const ext = classified?.ext ?? 'bin';
   counters[kind] += 1;
   return `${kind}-${counters[kind]}.${ext}`;
 }
@@ -773,7 +772,7 @@ function formatGrpcErrorDetail(grpcStatus: number, grpcMessage: string, operatio
   if (grpcStatus === 16 && operation === 'quota') {
     return `${base}（OAuth 凭证已失效，请重新登录）`;
   }
-  if (/accept our terms of service/i.test(base)) {
+  if (isRobinTermsError(base)) {
     return `${base}（请在「浏览器 OAuth 认证」面板点击「同意 Gemini 服务条款」完成一次确认后再调用）`;
   }
   return base;
@@ -839,11 +838,23 @@ export interface StreamRobinGrpcOptions {
   toolIdleTimeoutMs?: number;
   /** Shortest idle time once a terminal `end_turn` tool call has closed at the tail of visible text. */
   endTurnIdleTimeoutMs?: number;
+  /** Preserve decoded output as incomplete when a local or upstream deadline expires. */
+  keepPartialOnDeadline?: boolean;
   connectHttp2?: Http2Connector;
   onStatus?: (httpStatus: number | null, requestId: string | null) => void;
   onIdleShadow?: (sample: RobinIdleSample) => void;
   onStreamSummary?: (summary: RobinGrpcStreamSummary) => void;
 }
+
+const ROBIN_PROGRESS_ROUTE_KEYS = [
+  'modelVersion',
+  'resolvedModeCategory',
+  'resolvedThinkingLevel',
+  'fallback',
+  'downgradeReason',
+  'modeVariantId',
+  'routingVariantId',
+] as const;
 
 function hasPartialToolOpenPrefix(text: string): boolean {
   const open = '<tool_call>';
@@ -918,7 +929,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   let sawCompleted = false;
   let sawVisibleText = false;
   let latestText = '';
-  let latestThoughtLen = 0;
+  let latestThought = '';
+  const observedRoute = new Map<(typeof ROBIN_PROGRESS_ROUTE_KEYS)[number], string | number>();
   let endedByIdleTimeout = false;
   let summaryReported = false;
 
@@ -928,7 +940,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   let completedTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const reportSummary = (endedByDeadline?: 'local' | 'upstream') => {
+  const reportSummary = (endedByDeadline?: RobinGrpcStreamSummary['endedByDeadline']) => {
     if (summaryReported) return;
     summaryReported = true;
     options.onStreamSummary?.({
@@ -981,17 +993,26 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     stop(false);
   };
 
-  const finish = () => {
+  const failOnGrpcError = (reportUpstreamDeadline = false): boolean => {
+    if (grpcStatus === null || grpcStatus === 0) return false;
+    if (reportUpstreamDeadline && grpcStatus === 4) reportSummary('upstream');
+    const mapped = grpcStatusToHttp(grpcStatus);
+    const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
+    fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
+    return true;
+  };
+
+  const finish = (endedByDeadline?: RobinGrpcStreamSummary['endedByDeadline']) => {
     if (closed) return;
     closed = true;
     ended = true;
-    reportSummary();
+    reportSummary(endedByDeadline);
     if (waiting) {
       const { resolve } = waiting;
       waiting = null;
       resolve({ value: undefined, done: true });
     }
-    stop(true);
+    stop(!endedByDeadline);
   };
 
   const clearFirstProgressTimer = () => {
@@ -1004,12 +1025,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     if (closed || sawVisibleText || sawCompleted || firstProgressTimeoutMs <= 0) return;
     firstProgressTimer = setTimeout(() => {
       if (closed || sawVisibleText || sawCompleted) return;
-      if (grpcStatus !== null && grpcStatus !== 0) {
-        const mapped = grpcStatusToHttp(grpcStatus);
-        const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
-        fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
-        return;
-      }
+      if (failOnGrpcError()) return;
       shadowEnd = 'first_progress';
       fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out waiting for progress' }));
     }, firstProgressTimeoutMs);
@@ -1021,12 +1037,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     clearTimeout(completedTimer);
     completedTimer = setTimeout(() => {
       if (closed) return;
-      if (grpcStatus !== null && grpcStatus !== 0) {
-        const mapped = grpcStatusToHttp(grpcStatus);
-        const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
-        fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
-        return;
-      }
+      if (failOnGrpcError()) return;
       shadowEnd = 'completed_grace';
       finish();
     }, completedGraceMs);
@@ -1048,12 +1059,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     if (delay <= 0) return;
     idleTimer = setTimeout(() => {
       if (closed) return;
-      if (grpcStatus !== null && grpcStatus !== 0) {
-        const mapped = grpcStatusToHttp(grpcStatus);
-        const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
-        fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
-        return;
-      }
+      if (failOnGrpcError()) return;
       endedByIdleTimeout = true;
       shadowEnd = 'idle';
       finish();
@@ -1083,13 +1089,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       if (parsed === 0 && grpcStatus !== 0 && !closed) shadow?.grpcOk(performance.now());
       if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 16) grpcStatus = parsed;
     }
-    if (grpcStatus !== null && grpcStatus !== 0) {
-      if (grpcStatus === 4) reportSummary('upstream');
-      const mapped = grpcStatusToHttp(grpcStatus);
-      const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
-      fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
+    if (grpcStatus === 4 && httpStatus === 200 && options.keepPartialOnDeadline && sawVisibleText) {
+      finish('upstream');
       return;
     }
+    if (failOnGrpcError(true)) return;
     if (httpStatus !== null && httpStatus !== 200) {
       const detail = grpcMessage || `gRPC HTTP ${httpStatus}`;
       fail(new GatewayError(httpStatus, 'generation', { detail, body: detail }));
@@ -1112,6 +1116,10 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   });
 
   timer = setTimeout(() => {
+    if (options.keepPartialOnDeadline && sawVisibleText) {
+      finish('local');
+      return;
+    }
     reportSummary('local');
     fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
   }, timeoutMs);
@@ -1136,17 +1144,21 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         if (decoded) {
           shadow?.frame(receivedAt, decoded);
           pushFrame(decoded);
-          if (typeof decoded.thought === 'string' && decoded.thought.length > latestThoughtLen) {
-            latestThoughtLen = decoded.thought.length;
+          if (decoded.thought !== undefined && decoded.thought !== latestThought) {
+            latestThought = decoded.thought;
             madeProgress = true;
           }
-          if (typeof decoded.text === 'string' && decoded.text.length > 0) {
-            sawVisibleText = true;
-            if (
-              decoded.text.length > latestText.length
-              || (decoded.text !== latestText && decoded.text.includes('</tool_call>'))
-            ) {
+          if (decoded.text !== undefined) {
+            if (decoded.text.length > 0) sawVisibleText = true;
+            if (decoded.text !== latestText) {
               latestText = decoded.text;
+              madeProgress = true;
+            }
+          }
+          for (const key of ROBIN_PROGRESS_ROUTE_KEYS) {
+            const value = decoded[key];
+            if (value !== undefined && value !== observedRoute.get(key)) {
+              observedRoute.set(key, value);
               madeProgress = true;
             }
           }
@@ -1161,18 +1173,18 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
           }
         }
       }
-      // Clear firstProgressTimer once visible text or completion arrives; otherwise reset it only on real thought progress.
+      // Clear firstProgressTimer once visible text or completion arrives; otherwise reset it only on real progress.
       if (sawVisibleText || sawCompleted) {
         clearFirstProgressTimer();
       } else if (madeProgress) {
         armFirstProgressTimer();
       }
-      // Reset the completed grace countdown if a trailing frame still delivers new text/thought content,
+      // Reset the completed grace countdown if a trailing frame still delivers new content/route updates,
       // while ignoring empty/heartbeat frames so a stalled END_STREAM still closes cleanly after completedGraceMs.
       if (sawCompleted && madeProgress) {
         armCompletedTimer();
       }
-      // Only reset the idle countdown when text/thought actually grows (never let empty/heartbeat frames extend it).
+      // Only reset the idle countdown on real frame updates (never let empty/heartbeat frames extend it).
       if (sawVisibleText && !sawCompleted && (madeProgress || !idleTimer)) {
         armIdleTimer();
       }
@@ -1191,12 +1203,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       fail(new GatewayError(502, 'generation', { detail: err instanceof Error ? err.message : 'Truncated gRPC stream', cause: err }));
       return;
     }
-    if (grpcStatus !== null && grpcStatus !== 0) {
-      const mapped = grpcStatusToHttp(grpcStatus);
-      const detail = formatGrpcErrorDetail(grpcStatus, grpcMessage, 'generation');
-      fail(new GatewayError(mapped, 'generation', { detail, body: detail }));
-      return;
-    }
+    if (failOnGrpcError()) return;
     if (httpStatus !== null && httpStatus !== 200) {
       fail(new GatewayError(httpStatus, 'generation', { detail: grpcMessage || `gRPC HTTP ${httpStatus}` }));
       return;

@@ -55,6 +55,10 @@
 
 Robin 每次尝试的用量记录在 `attempt.meters.native.robinRouting` 中包含请求模式和实际路由。请求完成编码后还会记录自动选模开关、发出的 UTF-8 文本字节数及附件数量。`firstWireTextMs`、`lastWireTextMs` 记录从尝试开始到首个及末次正文帧更新的毫秒数（含工具标记）。`upstreamCompletion` 表示是否收到上游完成确认，`streamEnd` 在已知时记录收尾原因。
 
+设置 `options.acceptRoutedOutput: true`（默认关闭）后，返回其他模型或模型身份不明确时也会接收有效输出：已解析的正文与思考直接流式交付，完整闭合的工具调用在本轮收束后仅交付一次；缺少上游结束确认或本地/上游总时限前已收到可用输出时，响应标记为 `incomplete` 并保留有效内容，未闭合的工具调用不会执行。为避免长上下文或工具轮缺少 `completed` 信号时尾挂到总时限，接收模式启用分层空闲收流策略：闭合 `end_turn` 工具尾默认 `3s` 收束，闭合普通 `<tool_call>` 尾默认 `15s` 保守收束（任何正文、思考或路由更新均重置计时），未闭合 `<tool_call>` 设 `45s` 防卡死保护，纯文本默认不提前截断（可通过 `robinEndTurnIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` / `robinTextIdleTimeoutMs` 按需覆写）。
+
+当上游明确报告换模时，provider 会立即记录一次变更通知并继续交付本轮；同时启用 `strictModelRouting` 时，下一次请求优先选用其他可用且适合请求模型的账号（旧账号换模偏好保留五分钟），没有替代账号时固定模型可沿用当前可用账号。接收模式保留默认安全拒答（`422`）切换/重试语义，且没有账号错误证据的输出前本地传输失败不会冷却唯一可用账号。
+
 ---
 
 ### 2. ✨ 官方 Gemini API 模式（Google AI Studio 官方 Key 直连）
