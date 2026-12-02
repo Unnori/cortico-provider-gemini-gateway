@@ -90,11 +90,12 @@ var modelSettingsPanel = {
     ctx.root.classList.add("ggw-panel");
     const headerRow = ui.rowbar();
     const label = ui.h("div", "ggw-model-label");
+    const pricingModePill = ui.h("span", "ggw-tag primary", en ? "Auto pricing" : zhHant ? "\u81EA\u52D5\u50F9\u683C" : "\u81EA\u52A8\u4EF7\u683C");
     const refreshBtn = ui.button(en ? "Refresh formats & prices" : zhHant ? "\u91CD\u65B0\u6574\u7406\u683C\u5F0F\u8207\u50F9\u683C" : "\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C", {
       size: "sm",
       onClick: () => void refreshCatalog()
     });
-    headerRow.append(label, refreshBtn);
+    headerRow.append(label, pricingModePill, refreshBtn);
     const inputTypes = ui.h("p", "tdesc");
     const sourceNote = ui.h("p", "tdesc");
     const routeNote = ui.h("p", "tdesc");
@@ -322,6 +323,8 @@ var modelSettingsPanel = {
       if (topKey !== fingerprint) {
         fingerprint = topKey;
         label.textContent = `${next.model || "\u2014"} \xB7 ${next.automatic ? en ? "Automatic prices" : zhHant ? "\u81EA\u52D5\u50F9\u683C" : "\u81EA\u52A8\u4EF7\u683C" : en ? "Custom prices" : zhHant ? "\u542B\u81EA\u8A02\u50F9\u683C" : "\u542B\u81EA\u5B9A\u4E49\u4EF7\u683C"}`;
+        pricingModePill.textContent = next.automatic ? en ? "Auto" : zhHant ? "\u81EA\u52D5\u8A08\u50F9" : "\u81EA\u52A8\u8BA1\u4EF7" : en ? "Custom" : zhHant ? "\u81EA\u8A02\u8A08\u50F9" : "\u81EA\u5B9A\u4E49\u8BA1\u4EF7";
+        pricingModePill.className = next.automatic ? "ggw-tag primary" : "ggw-tag warn";
         if (next.robinRoute) {
           const r = next.robinRoute;
           const parts = [];
@@ -400,10 +403,8 @@ var modelSettingsPanel = {
         }
         mirror.replaceChildren();
         if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean") {
-          const robinBillingBox = ui.h("div", "ggw-account-card");
-          robinBillingBox.style.cssText = "display:grid;gap:10px;margin:6px 0 10px";
-          const controlsRow = ui.h("div");
-          controlsRow.style.cssText = "display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center";
+          const robinBillingBox = ui.h("div", "ggw-account-card ggw-billing-card");
+          const controlsRow = ui.h("div", "ggw-billing-controls");
           if (typeof next.estimateRobinTokens === "boolean") {
             const check = ui.h("input");
             check.type = "checkbox";
@@ -449,13 +450,11 @@ var modelSettingsPanel = {
           pricingFingerprint = pKey;
           fields.replaceChildren();
           for (const [index, definition] of next.definitions.entries()) {
-            const group = ui.h("div");
-            group.style.margin = "12px 0";
+            const group = ui.h("div", "ggw-pricing-group");
             group.append(ui.section(
               `${definition.currency} \xB7 ${definition.basis === "equivalent" ? en ? "Subscription equivalent" : "\u8BA2\u9605\u989D\u5EA6\u6298\u7B97\u8BA1\u4EF7" : en ? "Marginal API cost" : "\u6309\u91CF\u8D39\u7528\u8BA1\u4EF7"}` + (definition.source ? ` \xB7 ${definition.source}` : "")
             ));
-            const grid = ui.h("div");
-            grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px 18px";
+            const grid = ui.h("div", "ggw-pricing-grid ggw-tabular");
             for (const rule of definition.rules) {
               const title = en ? rule.meter : meterNames[rule.meter] ?? rule.meter.replace("detail:cache_write_", "\u7F13\u5B58\u5199\u5165 / ");
               const input = ui.input({ type: "number", value: String(rule.perMillion) });
@@ -774,6 +773,33 @@ function accountDisplayName(id, email, zh, masked = true) {
   if (email) return masked ? maskEmail(email) ?? email : email;
   const suffix = id.replace(/^acct_/, "").slice(0, 6);
   return zh ? `Google \u8D26\u53F7 (${suffix})` : `Account (${suffix})`;
+}
+function createQuotaRingSvg(percent, tone) {
+  if (typeof document === "undefined" || typeof document.createElementNS !== "function") return null;
+  const ns = "http://www.w3.org/2000/svg";
+  const clamped = Math.min(Math.max(percent, 0), 100);
+  const r = 5.5;
+  const circumference = 2 * Math.PI * r;
+  const offset = circumference * (1 - clamped / 100);
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "ggw-ring-svg");
+  svg.setAttribute("aria-hidden", "true");
+  const track = document.createElementNS(ns, "circle");
+  track.setAttribute("cx", "8");
+  track.setAttribute("cy", "8");
+  track.setAttribute("r", String(r));
+  track.setAttribute("class", "ggw-ring-track");
+  const arc = document.createElementNS(ns, "circle");
+  arc.setAttribute("cx", "8");
+  arc.setAttribute("cy", "8");
+  arc.setAttribute("r", String(r));
+  arc.setAttribute("class", tone ? `ggw-ring-arc ${tone}` : "ggw-ring-arc");
+  arc.setAttribute("stroke-dasharray", circumference.toFixed(2));
+  arc.setAttribute("stroke-dashoffset", offset.toFixed(2));
+  arc.setAttribute("transform", "rotate(-90 8 8)");
+  svg.append(track, arc);
+  return svg;
 }
 var authPanel = {
   async mount(ctx) {
@@ -1115,15 +1141,17 @@ var authPanel = {
       const used = Math.round((100 - remaining) * 10) / 10;
       const showRemaining = barMode !== "used";
       const tone = remaining <= 10 ? "bad" : remaining <= 25 ? "warn" : "";
-      const val = ui.h(
-        "span",
-        tone ? `ggw-acct-quota-main ${tone}` : "ggw-acct-quota-main",
+      const displayPercent = showRemaining ? remaining : used;
+      const val = ui.h("span", tone ? `ggw-acct-quota-main ${tone}` : "ggw-acct-quota-main");
+      const ring = createQuotaRingSvg(displayPercent, tone);
+      if (ring) val.append(ring);
+      val.append(
         isFiveHourPriority ? showRemaining ? t(`5h \u5269\u4F59 ${remaining}%`, `5h ${remaining}% left`) : t(`5h \u5DF2\u7528 ${used}%`, `5h ${used}% used`) : showRemaining ? t(`\u5468\u5269\u4F59 ${remaining}%`, `${remaining}% left`) : t(`\u5468\u5DF2\u7528 ${used}%`, `${used}% used`)
       );
       head.append(lbl, val);
       const track = ui.h("div", "ggw-qbar-track");
       const fill = ui.h("div", tone ? `ggw-qbar-fill ${tone}` : "ggw-qbar-fill");
-      fill.style.width = `${showRemaining ? remaining : used}%`;
+      fill.style.width = `${displayPercent}%`;
       track.append(fill);
       const subParts = [
         showRemaining ? t(`\u5DF2\u7528 ${used}%`, `${used}% used`) : t(`\u5269\u4F59 ${remaining}%`, `${remaining}% left`)
@@ -1848,10 +1876,13 @@ var quotaPanel = {
       const bar = ui.h("div", "ggw-qbar");
       const head = ui.h("div", "ggw-qbar-head");
       const lbl = ui.h("span", "ggw-qbar-lbl", windowTitle(win.id, win.title));
+      const valWrap = ui.h("span", "ggw-qbar-val-wrap");
       const val = ui.h("span", "ggw-qbar-val");
       const showRemaining = quotaBarMode !== "used";
       const remaining = Math.min(Math.max(win.remainingPercent, 0), 100);
       const used = Math.min(Math.max(win.usedPercent, 0), 100);
+      const barTone = win.usedPercent >= 90 ? "bad" : win.usedPercent >= 75 ? "warn" : "";
+      const displayPercent = showRemaining ? remaining : used;
       const mainStrong = ui.h(
         "b",
         "",
@@ -1859,11 +1890,14 @@ var quotaPanel = {
       );
       const subText = showRemaining ? t(` \xB7 \u5DF2\u7528 ${win.usedPercent}%`, ` \xB7 ${win.usedPercent}% used`) : t(` \xB7 \u5269\u4F59 ${win.remainingPercent}%`, ` \xB7 ${win.remainingPercent}% left`);
       val.append(mainStrong, subText);
-      head.append(lbl, val);
+      const ring = createQuotaRingSvg(displayPercent, barTone);
+      if (ring) valWrap.append(ring);
+      valWrap.append(val);
+      head.append(lbl, valWrap);
       const track = ui.h("div", "ggw-qbar-track");
-      const fillTone = win.usedPercent >= 90 ? "ggw-qbar-fill bad" : win.usedPercent >= 75 ? "ggw-qbar-fill warn" : "ggw-qbar-fill";
+      const fillTone = barTone ? `ggw-qbar-fill ${barTone}` : "ggw-qbar-fill";
       const fill = ui.h("div", fillTone);
-      fill.style.width = `${showRemaining ? remaining : used}%`;
+      fill.style.width = `${displayPercent}%`;
       track.append(fill);
       bar.append(head, track);
       if (win.resetsAt) {
@@ -2099,7 +2133,8 @@ var gatewayPanel = {
       onClick: () => void applyPreset("rpc")
     });
     modeRow.append(robinBtn, officialBtn, geminiBtn, rpcBtn);
-    const summaryBox = ui.h("div");
+    const summaryBox = ui.h("div", "ggw-ticket");
+    const riskBanner = ui.h("div", "ggw-risk-banner");
     const baseUrlInput = ui.input({
       cls: "mono",
       placeholder: "http://127.0.0.1:8080",
@@ -2133,6 +2168,7 @@ var gatewayPanel = {
     testRow.append(testBtn);
     const message = ui.msgline();
     root.append(
+      riskBanner,
       modeRow,
       summaryBox,
       baseUrlField,
@@ -2147,12 +2183,43 @@ var gatewayPanel = {
     let currentOfficial = false;
     let lastSavedProxyUrl = "";
     function modeDescription(protocol, isOfficialGemini) {
-      if (protocol === "robin") return t("RobinService HTTP/2 gRPC\uFF08\u81EA\u52A8\u5207\u6362\u5B98\u65B9\u7AEF\u70B9\u4E0E\u8DEF\u7531\uFF09", "RobinService HTTP/2 gRPC (auto endpoint & routes)");
+      if (protocol === "robin") return t("Robin HTTP/2 gRPC\uFF08\u81EA\u52A8\u5207\u6362\u517C\u5BB9\u7AEF\u70B9\u4E0E\u8DEF\u7531\uFF09", "Robin HTTP/2 gRPC (auto endpoint & routes)");
       if (isOfficialGemini) return t("\u5B98\u65B9 Google Gemini REST SSE\uFF08\u4F7F\u7528\u5B98\u65B9 API Key\uFF0C\u65E0\u9700\u81EA\u5EFA\u672C\u5730\u670D\u52A1\uFF09", "Official Google Gemini REST SSE (direct official API Key, no local server)");
       if (protocol === "gemini") return t("\u81EA\u5EFA Web2API Gemini REST SSE\uFF08\u81EA\u52A8\u62FC\u63A5\u6D41\u5F0F\u751F\u6210\u8DEF\u7531\uFF09", "Self-hosted Web2API Gemini REST SSE (auto stream route)");
       return t("\u81EA\u5B9A\u4E49\u4F1A\u8BDD\u5267\u672C RPC\uFF08\u81EA\u52A8\u62FC\u63A5 generate \u8DEF\u7531\uFF09", "Custom session RPC (auto generate route)");
     }
+    function updateRiskBanner(state) {
+      if (state.isOfficialGemini) {
+        riskBanner.hidden = true;
+        riskBanner.replaceChildren();
+        return;
+      }
+      const badge = ui.h("span", "ggw-tag");
+      badge.setAttribute("data-tone", "sakura");
+      badge.textContent = t("\u975E\u5B98\u65B9\u63A5\u53E3\u98CE\u9669", "Unofficial API Risk");
+      const heading = ui.h(
+        "span",
+        "",
+        t("\u5F53\u524D\u4E3A\u975E Google \u5B98\u65B9 API \u65B9\u6848\uFF08\u5B58\u5728\u505C\u7528/\u5C01\u7981\u98CE\u9669\uFF09", "Non-official Google API mode (suspension / ban risk)")
+      );
+      const titleRow = ui.h("div", "ggw-risk-title");
+      titleRow.append(badge, heading);
+      const bodyText = state.protocol === "robin" ? t(
+        "\u684C\u9762 OAuth\uFF08Robin\uFF09\u5C5E\u4E8E\u975E Google \u5B98\u65B9\u5F00\u53D1\u8005 API \u65B9\u6848\uFF0C\u81EA\u52A8\u5316\u8C03\u7528\u6D88\u8D39\u7EA7\u63A5\u53E3\u53EF\u80FD\u89E6\u53D1\u98CE\u63A7\u3001\u9650\u6D41\u3001\u6388\u6743\u5931\u6548\uFF0C\u4E25\u91CD\u65F6\u53EF\u80FD\u5BFC\u81F4\u60A8\u7684 Google \u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u751A\u81F3\u6C38\u4E45\u5C01\u7981\u3002\u591A\u53F7\u9891\u7E41\u8F6E\u8BE2\u6216\u624B\u52A8\u6307\u5B9A\u5217\u8868\u5916\u6A21\u578B\u4F1A\u8FDB\u4E00\u6B65\u63D0\u9AD8\u98CE\u63A7\u98CE\u9669\u3002\u8BF7\u52FF\u4F7F\u7528\u91CD\u8981\u4E3B\u529B\u8D26\u53F7\uFF1B\u8FFD\u6C42\u96F6\u8D26\u53F7\u98CE\u9669\u8BF7\u6539\u7528\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        'Desktop OAuth (Robin) is a non-official Google developer API mode. Automated consumer requests may trigger throttling, revoked sessions, account suspension, or even permanent Google account bans, especially with multi-account pooling or manual unlisted models. Never use primary accounts; choose "Official Gemini API" for official keys.'
+      ) : state.protocol === "gemini" ? t(
+        "Web2API \u81EA\u5EFA\u53CD\u4EE3\u4F9D\u8D56\u975E\u5B98\u65B9\u6D88\u8D39\u7EA7\u517C\u5BB9\u63A5\u53E3\uFF0C\u4F7F\u7528\u8FC7\u7A0B\u4E2D\u5B58\u5728\u89E6\u53D1\u98CE\u63A7\u5BFC\u81F4\u4E0A\u6E38 Google \u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u6216\u6C38\u4E45\u5C01\u7981\u7684\u98CE\u9669\u3002\u8BF7\u52FF\u7ED1\u5B9A\u91CD\u8981\u4E3B\u529B\u8D26\u53F7\uFF1B\u8FFD\u6C42\u5B98\u65B9\u5408\u89C4\u4E0E\u7A33\u5B9A\u8BF7\u5207\u6362\u4E3A\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        'Self-hosted Web2API proxies rely on non-official consumer compatibility layers and may expose upstream Google accounts to restrictions, suspension, or permanent ban. Avoid primary accounts, or switch to "Official Gemini API".'
+      ) : t(
+        "\u81EA\u5B9A\u4E49 RPC \u5982\u8FDE\u63A5\u975E\u5B98\u65B9 Gemini \u53CD\u4EE3\u670D\u52A1\uFF0C\u540C\u6837\u5B58\u5728\u89E6\u53D1\u98CE\u63A7\u5BFC\u81F4\u4E0A\u6E38\u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u6216\u5C01\u7981\u7684\u98CE\u9669\uFF1B\u8BF7\u786E\u4FDD\u81EA\u5EFA\u7F51\u5173\u7B26\u5408\u5408\u89C4\u4F7F\u7528\u6761\u6B3E\uFF0C\u6216\u5207\u6362\u81F3\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        "Custom RPC carries upstream account suspension or ban risks whenever pointed at unofficial Gemini reverse-proxy backends."
+      );
+      const bodyRow = ui.h("div", "ggw-risk-body", bodyText);
+      riskBanner.hidden = false;
+      riskBanner.replaceChildren(titleRow, bodyRow);
+    }
     function fill(state) {
+      updateRiskBanner(state);
       currentProtocol = state.protocol;
       currentOfficial = state.isOfficialGemini;
       robinBtn.classList.toggle("primary", state.protocol === "robin");
@@ -2169,10 +2236,32 @@ var gatewayPanel = {
       if (!baseUrlField.hidden) {
         baseUrlInput.value = state.baseUrl;
       }
-      summaryBox.replaceChildren(ui.kv([
-        { k: t("\u81EA\u52A8\u63A5\u53E3\u5730\u5740", "Active API URL"), v: state.baseUrl },
-        { k: t("\u4F20\u8F93\u6A21\u5F0F", "Transport"), v: modeDescription(state.protocol, state.isOfficialGemini) }
-      ]));
+      const protoTag = ui.h("span", "ggw-tag");
+      if (state.protocol === "robin") {
+        protoTag.textContent = t("\u77E5\u66F4\u9E1F Robin gRPC", "Robin Desktop gRPC");
+        protoTag.setAttribute("data-tone", "lavender");
+      } else if (state.isOfficialGemini) {
+        protoTag.textContent = t("\u5B98\u65B9 Gemini v1beta", "Official Gemini v1beta");
+        protoTag.setAttribute("data-tone", "sky");
+      } else if (state.protocol === "gemini") {
+        protoTag.textContent = t("Web2API \u53CD\u4EE3 SSE", "Web2API Proxy SSE");
+        protoTag.setAttribute("data-tone", "mint");
+      } else {
+        protoTag.textContent = t("\u81EA\u5B9A\u4E49\u4F1A\u8BDD RPC", "Custom Session RPC");
+        protoTag.setAttribute("data-tone", "slate");
+      }
+      const summaryHead = ui.h("div", "ggw-ticket-head");
+      summaryHead.append(
+        ui.h("span", "ggw-desc", t("\u5F53\u524D\u8FDE\u63A5\u7AEF\u70B9\u6982\u89C8", "Active connection summary")),
+        protoTag
+      );
+      summaryBox.replaceChildren(
+        summaryHead,
+        ui.kv([
+          { k: t("\u81EA\u52A8\u63A5\u53E3\u5730\u5740", "Active API URL"), v: state.baseUrl },
+          { k: t("\u4F20\u8F93\u6A21\u5F0F", "Transport"), v: modeDescription(state.protocol, state.isOfficialGemini) }
+        ])
+      );
     }
     async function load() {
       const state = await ctx.invoke("state", [{ name }]);

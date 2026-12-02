@@ -1,144 +1,271 @@
 <p align="center">
-  <img src="assets/icon.png" width="120" alt="Gemini 多合一粮仓" />
+  <img src="https://readme.sqnori.com/hero/gemini-gateway.webp" width="170" alt="cortico-provider-gemini-gateway" />
 </p>
 
-### 📦**Gemini 多合一粮仓（Robin / 官方 API / Web2API / 自定义 RPC）**
-给自家桌宠搭的多合一 Gemini 喂食通道，WebUI 面板随切随用：
-- **🐦 知更鸟模式（Robin）**：支持绑多个号轮着喂（主备切号 / 雨露均沾 / 周额度优先 / 5小时窗口优先，带路由异常切号保护），自带 5h & 周剩余额度小看板、原生多模态附件上传（图/音/视/PDF）和账号打码防社死。
-- **✨ 官方 Gemini API**：一键切到 Google 官方接口（`generativelanguage.googleapis.com`），填官方 API Key（`AIzaSy...`）开箱即用，无需自建本地服务，自动按官方 `v1beta` 规范适配思考配置与工具调用签名。
-- **🔑 Web2API 模式（自建反代）**：填你自建的 `gemini-web2api-go` 或第三方兼容反代地址和密钥。
-- **🛠️ 自定义 RPC**：给喜欢自己搭网关的折腾党留的后门。
+<h1 align="center">Gemini 多合一粮仓 · cortico-provider-gemini-gateway</h1>
+
+<p align="center">
+  把 Robin 桌面 OAuth 多号池、官方 Gemini API、自建 Web2API 与自定义 RPC 收进同一套 WebUI 面板，安静喂饱你家 Coo，也替每个账号守住额度与隐私边界。
+</p>
+
+<p align="center">
+  简体中文 ｜ <a href="./README_en.md">English</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=Provider%20API%20v6&amp;tone=lavender&amp;mode=dark" />
+    <img src="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=Provider%20API%20v6&amp;tone=lavender&amp;mode=light" alt="Cortico Provider API v6" />
+  </picture>
+  <a href="https://www.npmjs.com/package/cortico-provider-gemini-gateway">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/npm/cortico-provider-gemini-gateway?mode=dark" />
+      <img src="https://readme.sqnori.com/svg/npm/cortico-provider-gemini-gateway?mode=light" alt="npm version" />
+    </picture>
+  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=dark" />
+    <img src="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=light" alt="License MIT" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=Node&amp;value=%3E%3D22&amp;tone=mint&amp;mode=dark" />
+    <img src="https://readme.sqnori.com/svg/badge?label=Node&amp;value=%3E%3D22&amp;tone=mint&amp;mode=light" alt="Node >= 22" />
+  </picture>
+</p>
+
+> **Cortico 分层与标签**：`kind = "provider"` · `api = 6` · Tags：`experimental` · `unofficial-api`
+
+> [!CAUTION]
+> **⚠️ 重要风险警示：本扩展包含非 Google 官方 API 方案，使用存在账号停用或永久封禁风险**
+>
+> 请在配置与使用前**务必仔细评估**：除「官方 Gemini API」直连模式外，本扩展内置的 **桌面 OAuth（Robin）** 与 **Web2API 自建反代** 等消费级接入模式**均属于非 Google 官方开发者 API 方案**。自动化调用消费级接口存在明确合规与风控风险，**可能导致您的 Google 账号出现功能受限、强制注销、被停用，甚至被永久封禁**（并可能连带影响同一账号下的 Gmail、Google Drive 等服务）。
+>
+> **结合本扩展使用场景的主要风险点：**
+> - **服务条款与反自动化风控风险**：非官方消费级接口与自建反代会话不享有官方 API 合规保障，上游随时可能触发验证拦截、重签条款、限流保护、刷新令牌失效、服务权限降级或账号锁定与封禁。
+> - **高频调用与多号调度会提高风控概率**：同一网络出口下绑定多账号频繁轮询（故障转移 / 轮询 / 余量优先）、短时间内高频刷新额度、连续长多轮工具调用，或手动指定账号列表外的高阶模型，均可能触发异常流量判定，进而影响单号或同池关联账号。
+> - **无稳定性与长期可用 SLA**：非官方接口协议、额度策略与可用模型范围随时可能调整或停止服务，不保证持续可用。
+>
+> **建议做法**：若你无法承担任何账号受限、停用或封禁风险，**请直接选用本扩展的「官方 Gemini API」模式**（使用 Google AI Studio 官方 API Key）。若仍需使用非官方模式，**切勿绑定日常主力、工作或存有重要资产与邮件的 Google 账号**，仅使用可随时舍弃的测试账号并控制调用频率，一切使用后果与风险均由使用者自行承担。
 
 ---
 
-## 🚀 怎么塞进 Coopanion（30 秒装好）
+<!-- UNNORI-GALLERY:START -->
+<p align="center">
+  <img src="https://img.sqnori.com/readme/screenshots/gemini-gateway/01-cover.webp" width="840" alt="🐦 Gemini 多合一粮仓 宣传首图" />
+</p>
+<!-- UNNORI-GALLERY:END -->
 
-1. 打开 Coopanion 的 **扩展 → 模型供应商（Provider）** 页面。
-2. 展开 **「手动安装」→「从 npm 安装」**，填包名（不要粘贴网页链接）：
+## ✨ 核心能力
+
+不用在配置文件里手写一长串协议字段——在连接面板第一步切好模式，后续步骤与模型配置面板会实时跟着变形，用什么才给你展示什么：
+
+| 模式 | 适用场景 | 鉴权与密钥存储 | 多模态附件 | 额度看板与多号调度 |
+| :--- | :--- | :--- | :---: | :---: |
+| **Robin 桌面 OAuth** | 消费级 Google 账号轻量喂食与多号分摊 | 自备 OAuth JSON + 回环登录 | ✅ | ✅ |
+| **官方 Gemini API** | Google AI Studio 官方 `v1beta` 直连 | 官方 API Key（本地加密目录存储） | ✅ | ⚠️ |
+| **Web2API 自建反代** | 接入 `gemini-web2api-go` 或兼容反代 | 反代 Key（支持多种 Header 预设） | ✅ | ⚠️ |
+| **自定义 RPC** | 自写网关与定制路由 / 鉴权格式 | API Key 或自定义 OAuth / Secret 映射 | ⚠️ | ⚠️ |
+
+- **四种账号调度 + 双窗口额度环**：支持主备故障转移（`failover`）、轮询（`round-robin`）、周额度余量优先（`least-used`）与 5 小时窗口余量优先（`least-used-5h`），并在 WebUI 实时渲染 5h 与周额度双进度环，支持「剩余额度 / 已用用量」一键互切。
+- **原生多模态与长对话瘦身**：覆盖图片（含 GIF/HEIC）、音频（MP3/WAV/OGG/M4A/FLAC）、视频（MP4/WebM/MOV）与 PDF/文本；同批次工具续轮自动复用 10 分钟 SHA-256 上传缓存，已完结的旧轮媒体自动降级为轻量占位，并剥离旧思考链与 Schema 冗余样板。
+- **官方接口自动对齐**：切到官方 Gemini API 时不附带非官方 `temporary_chat` 字段，自动区分 Gemini 2.5 `thinkingBudget` 与 Gemini 3/4 `thinkingLevel`，并在多轮工具调用间缓存透传 `thoughtSignature`。
+
+> <img src="https://img.sqnori.com/stickers/Nori_idea.webp" width="58" align="left" alt="Nori 亮起小灯泡" />
+> <strong>设计小思路</strong>：一个扩展同时管住 Robin 消费级网关与官方 REST 两条腿——日常用多账号分摊短窗口算力，需要绝对稳定时一秒切回官方 API Key，不用为 Coo 拆成两份配置来回倒腾。<br clear="left" />
+
+---
+
+## 🚀 30 秒本地启用
+
+1. 打开 Coopanion 的 **模型供应商 → 扩展市场**（或高级模式下的模型连接页）。
+2. 展开 **「手动安装」→「从 npm 安装」**，填入扩展市场包名（不要粘贴网页链接）：
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 小提示：刚发新版未满 24 小时想抢鲜体验，记得把版本号带上，比如 `cortico-provider-gemini-gateway@0.2.13`。
-3. 点 **「安装」**，装完 **重启 Coopanion**，去 **模型供应商 → 新建** 选它就能开喂啦！
-
-**装不上？先看这两条避坑小纸条：**
-- **提示找不到包 / 404**：多半是国内 npm 镜像还在同步中，去扩展页把 **「npm 源」留空保存**（切回官方源），或者等几分钟再试。
-- **本机连不上 npm**：直接去 [Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下压缩包解压，在手动安装里切到 **「从本机目录安装」** 选文件夹照样能装。
-
----
-
-## 🍱 三种喂食姿势，随切随用
-
-不用死记一堆 JSON 字段——在连接配置页 **第一步** 选好模式，**第二步** 和 **第三步** 的面板会自动跟着变身，用到啥才给你看啥。
-
-### 1. 🐦 知更鸟模式（Robin 桌面 OAuth）
-
-专门为想用消费级账号喂桌宠准备的省心模式：
-
-- **先说安全底线**：出于公开分发规范，包里的 [desktop-oauth.example.json](resources/desktop-oauth.example.json) 默认把 `clientId` 和 `clientSecret` 留空，**绝不在安装包里夹带任何密钥**。打开第二步如果还没填过配置，输入框会自动展开，把你自己准备好的 OAuth 客户端 JSON 粘进去点 **「保存 OAuth 配置」**，就可以点 **「打开浏览器认证」** 登录啦（自己换设备或备份时，也能点 **「复制当前配置」** 一键带走）。
-- **多号轮着喂，四种调度随你切（带瞬间降级保护）**：往同一个供应商里想绑几个 Google 账号就绑几个，面板会按策略自动变样，且付费模型优先匹配有对应权益的账号；若对话首帧检测到模型静默降级（如订阅到期回退为免费档或触发额度回落），无论当前处于主备还是轮询模式都会在输出前自动转移至池内其他账号，并将降级账号冷却并后台刷新状态：
-  - **主备切号（故障转移）**：平时盯着主号吃，主号撞 429 限流、报异常、刷新失败或触发模型降级时，自动冷却并无缝切给备用号顶上。
-  - **雨露均沾（轮询）**：取消主从高低，每个号平起平坐轮流上阵，卡片亮出大家的额度条。
-  - **周额度余量优先**：实时按 **每周剩余额度** 从多到少排队（5 小时窗口耗尽的号靠后），尽量不把单号周额度吃穿。
-  - **5 小时窗口余量优先**：实时按 **5 小时窗口剩余额度** 从多到少排队（周额度耗尽的号靠后，5 小时余量相同时按周余量排序），适合高频连续对话时优先分摊短窗口压力。
-- **几个超顺手的小功能**：
-  - **账号打码防社死**：所有邮箱全局默认打成 `5***3@gmail.com`，截图、录屏、发教程都安心；想核对原名时点一下 **「显示账号名」** 就能一键显隐。
-  - **条款状态小助手**：新绑进来的号，或者上游提示还没同意服务条款时，对应卡片会亮出 **「同意条款」** 按钮，点一下搞定，通过后按钮自动消失。
-  - **原生多模态上传不串号**：支持通过 Robin 默认通道上传图片（含 GIF/HEIC）、音频（MP3/WAV/OGG/M4A/FLAC 等）、视频（MP4/WebM/MOV 等）与 PDF/文本，按账号单独缓存和上传，并在「模型输入与计价」中按类别开关控制。
-  - **内置省粮瘦身三件套**：专门针对桌宠长对话 + 多步调工具的耗粮痛点做了底层减负——① **历史附件只带最新一批输入**，连发图片被新消息抢占或说话打断时仍会一并带上当前批次的媒体，而更早已完成回复的旧轮次截图或媒体附件自动换成轻量占位，不再反复重读；② **自动剥离旧轮次思考链**，不把上几轮的草稿文本滚雪球喂回去（当前轮思考照常输出）；③ **工具 Schema 无损去噪**，只剔除 `$schema`、`additionalProperties`、空数组等纯格式样板，完整保留全部工具说明与参数定义，省额度同时尽量保持工具调用准确。
-  - **独立代理小通道（可选）**：第一步「测试连接」上方新增了 **独立代理地址** 输入框（留空默认跟系统代理，支持填 `7890` 或 `http://127.0.0.1:7890` 的 HTTP/混合代理端口）。日常系统代理继续挂香港逛网页打游戏，给桌宠单独分一条美/日/新端口，全平台（Windows / macOS / Linux）都能轻松分流，OAuth 登录、查额度、传附件和对话全链路生效。
-  - **额度小看板（默认剩余显示 + 一键切换）**：第三步自带 **5 小时窗口 + 每周上限** 双进度条，默认按**剩余额度**展示（满格代表余量充足），也可在工具栏点击「显示：剩余额度 / 显示：已用用量」随时切换并同步到第二步卡片；小科普一下，Robin 是按算力权重扣的（上下文越长、开深度思考、用 Pro/Neon 档掉得越快；Fast/Hydrogen 档日常最划算；Flash-Lite 最轻，主额度吃空后通常也会自动回落到它兜底）。
-
-#### 固定模型校验
-
-需要确保每轮使用指定模型时，在 Robin provider 的 `options` 中设置 `"strictModelRouting": true`。该选项默认关闭。开启后，provider 会优先使用该账号近期模型目录中已明确授权的模型，并在收到上游结束信号、核对模型归属后，才交付正文、思考和工具调用。首个可见事件会相应延后。已确认使用同一模型时，上游调整思考档位的回复可以正常交付。Free 账号可在面板中手动填入 Hydrogen。开启严格校验时，若该账号的权限目录明确未授权 Hydrogen，provider 会排除该账号；所有候选账号均不适用时返回 400。
-
-Robin 每次尝试的用量记录在 `attempt.meters.native.robinRouting` 中包含请求模式和实际路由。请求完成编码后还会记录自动选模开关、发出的 UTF-8 文本字节数及附件数量。`firstWireTextMs`、`lastWireTextMs` 记录从尝试开始到首个及末次正文帧更新的毫秒数（含工具标记）。`upstreamCompletion` 表示是否收到上游完成确认，`streamEnd` 在已知时记录收尾原因。
-
-设置 `options.acceptRoutedOutput: true`（默认关闭）后，返回其他模型或模型身份不明确时也会接收有效输出：已解析的正文与思考直接流式交付，完整闭合的工具调用在本轮收束后仅交付一次；缺少上游结束确认或本地/上游总时限前已收到可用输出时，响应标记为 `incomplete` 并保留有效内容，未闭合的工具调用不会执行。为避免长上下文或工具轮缺少 `completed` 信号时尾挂到总时限，接收模式启用分层空闲收流策略：闭合 `end_turn` 工具尾默认 `3s` 收束，闭合普通 `<tool_call>` 尾默认 `15s` 保守收束（任何正文、思考或路由更新均重置计时），未闭合 `<tool_call>` 设 `45s` 防卡死保护，纯文本默认不提前截断（可通过 `robinEndTurnIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` / `robinTextIdleTimeoutMs` 按需覆写）。
-
-当上游明确报告换模时，provider 会立即记录一次变更通知并继续交付本轮；同时启用 `strictModelRouting` 时，下一次请求优先选用其他可用且适合请求模型的账号（旧账号换模偏好保留五分钟），没有替代账号时固定模型可沿用当前可用账号。接收模式保留默认安全拒答（`422`）切换/重试语义，且没有账号错误证据的输出前本地传输失败不会冷却唯一可用账号。
+   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.14`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
+3. 安装完成后重启 Coopanion，在 **模型供应商 → 新建** 中选中本扩展。
+4. 在 WebUI 连接配置页 **第一步** 点选目标模式，再按面板引导完成第二步鉴权与 **「测试连接」**：
+   - **Robin 模式**：粘入你自己准备好的桌面 OAuth 客户端 JSON，点击 **「保存 OAuth 配置」** 后点击 **「打开浏览器认证」**。
+   - **官方 Gemini API / Web2API / 自定义 RPC**：填入地址（官方模式默认 `https://generativelanguage.googleapis.com`）与 API Key，保存后点击 **「测试连接」**。
 
 ---
 
-### 2. ✨ 官方 Gemini API 模式（Google AI Studio 官方 Key 直连）
+## 📖 核心机制与使用指南
 
-有 Google 官方 Gemini API Key（`AIzaSy...`）、不想搭任何本地服务？选它就对了：
+### Robin 多号池调度、层级提示与隐私打码
 
-1. 第一步点击 **「官方 Gemini API」**，会自动指向官方地址 `https://generativelanguage.googleapis.com`（按需也可填独立代理端口）。
-2. 第二步直接粘贴官方 API Key 保存即可，默认走官方 `x-goog-api-key` 请求头，密钥仅以本地文件保存、不写进明文 `config.json`。
-3. 点击第一步 **「测试连接」** 会实时校验密钥与模型列表（`GET /v1beta/models`），请求体自动按 Google 官方 `v1beta` 规范发送（不附带非官方 `temporary_chat` 字段、区分 Gemini 2.5 `thinkingBudget` 与 Gemini 3/4 `thinkingLevel`、并在多轮工具调用中自动缓存/透传 `thoughtSignature`）。
+- **多号调度与降级切号**：同一个供应商端点可绑定多个 Google 账号；检测到主号触发 429 限流、异常断流或首次输出前发生静态权限回落时，会自动冷却当前账号并无缝切换至池内下一可用账号（支持点击 **「同意条款」** 直接完成上游条款确认）。
+- **账号层级与 Hydrogen 快捷入口**：结合账户实测状态提示官方 Free（`32K` / `32,768` tokens）与 Plus（`128K` / `131,072` tokens）上下文窗口；当某账号官方下发列表中未包含 `gemini-4-hydrogen`（`mode 1`）时，模型设置面板会亮出按需提示栏与一键快捷填入按钮，实际路由与思考深度以上游策略为准。
+- **独立代理小通道（`proxyUrl`）**：第一步支持直接填写端口或完整地址（例如 `7890` 或 `http://127.0.0.1:7890`），OAuth 登录、查额度、传附件与对话生成全链路独立分流，留空则跟随系统代理。
+- **全局打码防社死**：WebUI 默认把邮箱掩码为 `5***3@gmail.com`，随时可点 **「显示账号名」** 切换显隐，放心截图录屏。
 
----
+### 固定模型校验、路由容错与分层空闲收流
 
-### 3. 🔑 Web2API 模式（自建反代）
+> <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori 探头观察" />
+> <strong>巡查说明</strong>：Robin 上游在长思考与多工具轮次里偶有不发送结束帧或静默换模的情况；扩展把每次尝试的路由归属、首/末帧耗时与流收尾原因记入真实诊断字段，不靠猜状态硬撑整轮超时。<br clear="left" />
 
-如果你自己搭了 [`gemini-web2api-go`](https://github.com/zexadev/gemini-web2api-go) 等本地/远程兼容反代服务：
+- **固定模型校验（`strictModelRouting: true`）**：优先匹配近期模型目录中明确授权目标模型的账号，并在收到上游完成信号且核对归属后才交付正文与工具调用；若候选账号权限目录明确未授权，则主动排除，全部不适用时返回 `400`。
+- **路由容错与分层空闲收流（`acceptRoutedOutput: true`）**：换模或未明示归属时直接流式交付已解析正文与思考，完整闭合的工具调用在本轮收束后交付一次，未闭合工具不会执行且缺尾帧时标为 `incomplete`；配套分层空闲收流避免尾部干等到总时限（闭合 `end_turn` 默认 `3s`、闭合普通 `<tool_call>` 默认 `15s`、未闭合 `<tool_call>` 防卡死 `45s`、纯文本默认 `0` 不提前截断）。
+- **被动收流影子观测（`robinIdleShadow: true`）**：以只读单调时钟记录候选收尾窗口命中与晚到帧类别统计，不改变原有超时、切号或输出行为。
 
-1. 第一步切到 **「Web2API Gemini (自建反代)」**，填入你的反代地址（默认 `http://127.0.0.1:8080`）。
-2. 第二步会自动变成 **「API 密钥配置」**，粘进反代 Key，按网关习惯选一下 `x-goog-api-key` / `Authorization: Bearer` / 自定义请求头预设，保存就能聊。
-3. 密钥单独保存在端点数据目录里（仅当前用户可读），既不进代码仓库，也不会写死进配置模板。
+### 官方 REST、Web2API 与自定义 RPC
 
----
-
-### 4. 🛠️ 自定义 RPC 模式（给折腾党留的后门）
-
-如果你自己手搓了会话式转发网关，第一步切到 **「自定义 RPC」**：
-- 第二步管鉴权（API Key 或自定义 OAuth 都行）。
-- 第三步直接变成 **「自定义路由与端点」**，生成、上传附件、删临时会话、查额度四条路由随便改。
-
-顺手附一张进阶玩家用的字段速查表（WebUI 改完会自动写入 `config.json`，想手写也能参考 [provider.example.json](resources/provider.example.json)）：
-
-| 你想调啥 | 对应字段 | 怎么玩 |
-| --- | --- | --- |
-| 走哪种协议 | `options.protocol` | `robin`（知更鸟）/ `gemini`（原生 REST）/ `rpc`（自定义会话剧本） |
-| 生成接口路由 | `options.generationEndpoint` | 支持相对路由、绝对 URL 和 `{model}` 占位符；不填会按协议自动套默认值 |
-| 附件上传路由 | `options.uploadEndpoint` | 给自建 RPC / 反代用：multipart POST 发 `file` 和 `mimeType`，自动识别返回的 `id` / `attachmentId` / `fileUri` |
-| 聊完自动清会话 | `options.deleteEndpoint` / `options.temporaryChat` | 默认开启无痕（`temporaryChat: true`）；填了删除路由后，哪怕对话中途打断也会帮你把临时会话清干净 |
-| 会话 ID 响应头 | `options.conversationHeader` | 网关把会话 ID 塞在响应头里时改这里，默认读 `x-conversation-id` |
-| 自定义请求头 | `options.headers` / `options.secretHeaders` | 明文头放前者，不想明文暴露的头用后者映射到 `.env` 变量名 |
-| 鉴权头格式 | `options.credentialHeader` / `options.authHeader` | API Key 默认走 `x-goog-api-key`，OAuth 默认走 `Authorization: Bearer `，随时可改 |
-| 模型目录源 | `options.modelsDevUrl` / `options.openRouterUrl` | 默认自动拉 `models.dev`（失败兜底 `OpenRouter`，缓存 24h）；未收录的 `gemini-*` 自动按 1M 上下文 / 64K 输出基线兜底 |
-
-> 协议实现细节都整理在 [docs/DESKTOP_OAUTH.md](docs/DESKTOP_OAUTH.md) 和 [docs/GEMINI_REST.md](docs/GEMINI_REST.md) 里，折腾魔改时可以当字典翻；另外还支持直接 `import { GatewayClient }` 自己写 `encodeRequest` / `decodeEvent` 接奇奇怪怪的网关格式。
+- **官方 Gemini API**：直连 `https://generativelanguage.googleapis.com`，默认 `x-goog-api-key` 与 `temporaryChat: false`，按模型目录自动拉取 `GET /v1beta/models` 并叠加成本计价。
+- **Web2API 自建反代**：默认指向 `http://127.0.0.1:8080`，支持在 `x-goog-api-key`、`Authorization: Bearer` 与自定义头之间切换，并保留临时无痕会话能力。
+- **自定义 RPC 与目录缓存**：支持 `generationEndpoint`、`uploadEndpoint`（multipart 上传并识别 `id` / `attachmentId` / `fileUri`）、`deleteEndpoint`（含 `{conversationId}` 占位，即使中断也会尽力清理临时会话）及 `quotaEndpoint`；模型规格默认拉取 `models.dev`（兜底 `OpenRouter`，缓存 24 小时），未收录的 `gemini-*` 按 `1M` 上下文 / `64K` 输出基线兜底。
 
 ---
 
-## 💻 命令行 & 开发者小工具
+## 🛡️ 隐私边界与安全防护
 
-- **纯命令行登录 OAuth**（跑独立脚本时会自动读 `HTTPS_PROXY` / `HTTP_PROXY` 和 Windows 系统代理，记得让代理放行 `localhost` 回环回调）：
+> <img src="https://img.sqnori.com/stickers/Nori_plead.webp" width="58" align="left" alt="Nori 认真提醒" />
+> <strong>安全提醒</strong>：公开包绝不内置任何客户端密钥；分享配置或提交 Issue 日志前，请继续保持邮箱打码开启，也不要粘贴本地端点目录下的密钥与令牌 JSON。<br clear="left" />
+
+- **零内置凭据分发**：安装包内的 [desktop-oauth.example.json](./resources/desktop-oauth.example.json) 默认将 `clientId` 与 `clientSecret` 置空，必须由用户在本地粘入自己的配置；API Key 与多账号 OAuth 令牌单独保存在端点数据目录内，不直接明文写入 `config.json`。
+- **回环绑定与生命周期清理**：本地 OAuth 回调服务严格绑定 `127.0.0.1` / `::1` 回环地址（不回退通配网卡）；停止或卸载 Provider 时由 `stop()` 主动取消登录等待并关闭回环监听。
+- **跨源重定向脱敏与错误遮罩**：`fetchWithRedirects()` 在跨域重定向时自动剥离 `Authorization`、`x-goog-api-key`、`x-api-key`、`Proxy-Authorization` 与 `Cookie`；上游错误经 `sanitizeUpstreamText()` 自动遮罩 `AIza...`、`sk-...` 等密钥前缀与凭证片段。
+- **传输外发透明**：除你配置的模型端点、代理及可选的 `models.dev` / `OpenRouter` 模型目录外，本扩展不向任何第三方遥测服务器上传对话或账号信息。
+
+---
+
+## 🧩 Cortico 契约、Tags 与 Philosophy 对齐
+
+- **架构契约与四层边界**：在 `package.json` 中声明 `cortico.kind = "provider"` 与 `cortico.api = 6`，在 [describe.json](./describe.json) 中公开支持的协议（`gemini`、`custom-gemini-rpc`）、鉴权（`oauth`、`api-key`）、多模态输入与五档 `reasoningTiers`；运行时只负责向宿主的模型调用层提供响应流、模型规格与额度回执，**绝不越界读写 `Memory`、`Persona` 或 `World` 状态**。
+- **Tags 依据（实事求是声明）**：
+  - `experimental`：持续演进多账号流式恢复、严格/宽松模型路由校验与分层空闲收流策略。
+  - `unofficial-api`：内置的 Robin 桌面 OAuth / gRPC 通道面向非官方消费级接口，同时并列提供官方 Gemini API 与自建反代/RPC 选项。
+- **Philosophy 三原则真实落点**：
+  - **面向未来设计**：请求编解码（`GatewayClient`）、协议适配、HTTP/2 代理工厂与模型目录缓存（`catalog.ts`）解耦分层，不靠脆弱的模型名硬编码分支拼凑流程。
+  - **最小先验干预**：只在真实安全与防卡死边界兜底（回环绑定、跨源剥头、显式开启 `strictModelRouting` 时的目录核对、未闭合工具 `45s` 防挂死），其余交由上游响应与用户选择决定。
+  - **诚实的认知论**：`robinRouting` 指标与 WebUI 面板始终区分「请求档位」与「上游实际路由归属」，缺尾帧时标为 `incomplete` 而非虚报完整结束，估算 Token 明确标记为 `estimateRobinTokens` 而非模拟官方账单数值。
+
+---
+
+## ⚙️ 常用配置项
+
+WebUI 修改会自动同步至配置；若需手写或批量托管（完整字段参考 [provider.example.json](./resources/provider.example.json) 与 [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md)），常用 `options` 如下：
+
+| 配置项 (`options.*`) | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `protocol` | `'rpc'`（面板可选 `robin` / `gemini` / `rpc`） | 底层协议适配器：知更鸟、Gemini REST（官方与兼容）或自定义会话 RPC |
+| `authMode` | `'auto'` | 鉴权策略：`'auto'`、`'oauth'` 或 `'api-key'` |
+| `accountRouting` | `'failover'` | 多账号调度：`'failover'` / `'round-robin'` / `'least-used'` / `'least-used-5h'` |
+| `proxyUrl` | 跟随系统代理 | 独立 HTTP/混合代理端口或完整 URL（如 `7890`） |
+| `temporaryChat` | Robin/反代 `true`，官方 `false` | 会话模式是否标记无痕；配置 `deleteEndpoint` 后将在结束或中断后尝试删除 |
+| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | 自动随协议启用 | 控制是否发送附件及按媒体类型细分开关 |
+| `strictModelRouting` | `false` | 按单账号授权目录选号，并在收到完成确认且核对模型归属后再交付可见内容 |
+| `acceptRoutedOutput` | `false` | 换模或归属不明时保留有效正文与闭合工具调用，配合分层空闲收流避免长悬停 |
+| `robinIdleShadow` | `false` | 只读记录各窗口候选收尾时机与晚到帧分类统计 |
+| `robinFirstProgressTimeoutMs` / `robinTextIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinEndTurnIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` | 按模式自适 | Robin 首帧进展及分层空闲收流超时毫秒数覆写（非负数字，`0` 为关闭对应超时） |
+| `generationEndpoint` / `uploadEndpoint` / `deleteEndpoint` / `quotaEndpoint` | 按预设自动填充 | 自定义 RPC / 反代的四类接口路由，支持 `{model}` 与 `{conversationId}` 占位 |
+| `headers` / `secretHeaders` | `{}` | 明文自定义请求头，以及映射到主机环境变量的密钥头名称 |
+| `modelsDevUrl` / `openRouterUrl` | 默认官方目录源 | 覆写模型规格目录拉取地址（缓存 24 小时） |
+
+---
+
+## 🧰 进阶文件、命令行与本地验证
+
+<details>
+<summary>文档索引、命令行登录与本地验证脚本</summary>
+
+- **设计文档与示例配置**：
+  - [docs/DESKTOP_OAUTH.md](./docs/DESKTOP_OAUTH.md)：桌面 OAuth 配置格式与加密/回环细节
+  - [docs/GEMINI_REST.md](./docs/GEMINI_REST.md)：Gemini REST 与会话 RPC 接口映射说明
+  - [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) ｜ [resources/provider.example.json](./resources/provider.example.json) ｜ [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md) ｜ [CHANGELOG.md](./CHANGELOG.md)
+- **纯命令行登录 OAuth**（自动读取 `HTTPS_PROXY` / `HTTP_PROXY` 及系统代理，确保代理放行 `localhost` 回环回调）：
   ```sh
-  pnpm login /path/to/deployment/providers/<端点目录>
+  pnpm login /path/to/deployment/providers/<endpoint-dir>
   ```
-  令牌会自动存在端点目录的 `oauth-accounts.json`（并同步主号到 `oauth-tokens.json`），快过期自动续期，401 自动抢救重放一次。
-
-- **本地改代码 & 跑体检**：
+- **本地开发构建与测试**：
   ```sh
   pnpm install
-  pnpm verify   # 一键打 WebUI 包 + 双向 TS 类型检查 + 跑全套单元测试
+  pnpm verify   # 依次运行 build:webui（esbuild + CSS）+ 双端 tsconfig 校验 + vitest 单元测试
   ```
+- **社区致谢**：感谢 [@rtmhjx](https://github.com/rtmhjx) 等贡献者在 Robin 稳定性、长思考超时控制、路由核对与分层收流方面提交的多轮 PR 改进。
 
----
+</details>
 
-## Robin 收流观测（可选）
+<!-- 1. 明暗自适应四角星渐隐分割线 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/divider?mode=dark" />
+    <img src="https://readme.sqnori.com/svg/divider?mode=light" alt="divider" width="100%" />
+  </picture>
+</p>
 
-设置 `options.robinIdleShadow: true` 后，provider 为每次已发起的 Robin 生成流写一条 `Robin idle shadow` 结构化日志。它使用单调时钟回算候选时间，沿用原有超时、切号和交付策略。默认关闭。
+<!-- 2. 云纪的 Cortico 扩展家族 -->
+<details>
+<summary>✨ 云纪的 Cortico 扩展家族（Unnori Suite）</summary>
 
-- 闭合的 `end_turn` 分别观察 1.2 秒、3 秒窗口，其他闭合工具观察 2.5、10、15 秒，普通正文观察 12、20、30 秒。工具闭合判定要求尾部标签完整、JSON 可解析且有工具名。工具标记尚未收全时继续观测。
-- 正文或思考文字发生变化、路由字段首次出现或变化，都会重新开始计时。重复帧和心跳沿用原计时。上游完成帧或成功 gRPC 状态会停止产生新候选点。
-- `candidates` 对每种状态和窗口至多保留一次触发。`atMs` 是从建立流观测开始到首次候选收尾的毫秒数。`late` 记录此后实际出现过的正文变化、更多工具闭合标记、思考变化、路由信息变化、完成帧或成功 gRPC 状态。日志只含分类与计时。
-- 用 `elapsedMs - atMs` 估计截至实际收流的可省时间。`censored: true` 表示本地计时器、消费端、异常或完成宽限终止了观测，无法得知之后上游是否仍有帧。尤其在默认空闲计时器先收尾时，空候选列表不能证明较长窗口安全。自然 EOF 样本可评估直至流关闭前实见的晚到内容。
+<!-- UNNORI-SUITE:START -->
+| 分类 | 扩展 | 扩展市场包名 | 简介 | 链接 |
+| :--- | :--- | :--- | :--- | :---: |
+| 陪伴 | 漂流瓶 (Bottle) | `cortico-world-bottle` | 和桌宠一起写信、捞信、回信与留小纸条的海边信箱 | [GitHub](https://github.com/Unnori/cortico-world-bottle-client) / [npm](https://www.npmjs.com/package/cortico-world-bottle) |
+| 游戏 | 跳舞的线 (Dancing Line) | `cortico-world-dancingline` | 可逆 Steam 注入与双语立绘气泡陪玩伴侣 | [GitHub](https://github.com/Unnori/cortico-world-dancingline) / [npm](https://www.npmjs.com/package/cortico-world-dancingline) |
+| 游戏 | Steam 伴侣 | `cortico-world-steam` | Steam 状态感知、战绩汇报与游戏陪伴工具集 | [GitHub](https://github.com/Unnori/cortico-world-steam) / [npm](https://www.npmjs.com/package/cortico-world-steam) |
+| 游戏 | PEAK 爬山伴侣 | `cortico-world-peak` | 深入 PEAK 游戏内协助攀爬与救援的桌宠 Mod（开发中） | 开发中 |
+| 通讯 | 微信 ClawBot | `cortico-world-wechat-claw` | 微信桌面端消息观察与对话桥接 | [GitHub](https://github.com/Unnori/cortico-world-wechat-claw) / [npm](https://www.npmjs.com/package/cortico-world-wechat-claw) |
+| 通讯 | 企业微信 WeCom | `cortico-world-wecom` | 企业微信应用双向消息与客服通道 | [GitHub](https://github.com/Unnori/cortico-world-wecom) / [npm](https://www.npmjs.com/package/cortico-world-wecom) |
+| 工具 | Office 办公 | `cortico-world-office` | 文档与应用协作陪伴边界扩展 | [GitHub](https://github.com/Unnori/cortico-world-office) / [npm](https://www.npmjs.com/package/cortico-world-office) |
+| 工具 | OpenCode Quota | `cortico-world-opencode-quota` | 用量与配额状态诊断面板 | [GitHub](https://github.com/Unnori/cortico-world-opencode-quota) / [npm](https://www.npmjs.com/package/cortico-world-opencode-quota) |
+| 模型 | **Gemini Gateway** | `cortico-provider-gemini-gateway` | 多姿势接入 Gemini 能力的轻量网关端点 | **[已在此处]** |
+| 模型 | OpenCode Provider | `cortico-provider-opencode` | 面向 OpenCode 协议兼容的模型接入端 | [GitHub](https://github.com/Unnori/cortico-provider-opencode) / [npm](https://www.npmjs.com/package/cortico-provider-opencode) |
+<!-- UNNORI-SUITE:END -->
 
----
+</details>
 
-## ⚠️ 温馨小提醒
+<!-- 3. 专属动态小纸条卡片 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/note/@gemini-gateway?mode=dark" />
+    <img src="https://readme.sqnori.com/note/@gemini-gateway?mode=light" alt="Cat Note" />
+  </picture>
+</p>
 
-- **知更鸟（Robin）模式**走的是非官方消费级接口，请合理控制频率、善用多账号分摊，别把心爱的账号累到吃红牌；要绝对稳妥直接切 **Web2API 模式** 上官方 API Key 就好。
-- 本扩展采用 **MIT** 协议开源，欢迎提 Issue 或一起来玩。
-- **贡献者致谢**：感谢 [@rtmhjx](https://github.com/rtmhjx) 等社区贡献者对稳定性与多账号调度提出的改进 PR。
+<!-- 4. 自制 OC 举牌计数器 -->
+<p align="center">
+  <img src="https://counter.sqnori.com/@Unnori.cortico-provider-gemini-gateway?length=5&amp;height=112&amp;gap=2&amp;hd=1" alt="Visits" />
+</p>
 
----
+<!-- 5. 折叠微信赞赏区 -->
+<details>
+<summary>☕ 请猫猫喝杯奶茶（微信赞赏与留言）</summary>
 
 <p align="center">
-  Made with ❤️ by <strong>云纪&云洄</strong>
+  <em>“有钱的捧个钱场，没钱的捧个人场～啥都不捧也可以～祝身体倍儿棒！”</em><br/>
+  微信扫码赞赏时<strong>可以选择匿名</strong>，也欢迎顺手<strong>留下一句话</strong>（打个招呼或点播想看的扩展都行～）
+</p>
+
+<p align="center">
+  <img src="https://img.sqnori.com/2026/11/d2f19471e015c047bdeaf020ac6a3ea8.jpg" width="210" alt="米诺Minus 的微信赞赏码" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="https://img.sqnori.com/stickers/Nori_love.webp" width="196" alt="云纪递爱心表情包（画师：米画师 @十一飒）" />
+</p>
+
+<p align="center">
+  <sub>
+    右侧表情包画师：米画师 <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> ｜ 约稿人：@云纪<br/>
+    允许日常聊天用作表情包，<strong>严禁 AI 生图/训练投喂、冒作个人 OC 或任何商业用途</strong>，完整条款见 <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a> 与 <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>。
+  </sub>
+</p>
+
+</details>
+
+<!-- 6. 轻量撒花感谢语 + 三 OC 联名署名章 + 分层版权一行说明 -->
+<p align="center">
+  <img src="https://img.sqnori.com/stickers/Nori_sparkle.webp" width="56" align="middle" alt="Nori 抱爱心撒花" />
+  &nbsp;如果这个小扩展正好帮到你，欢迎点颗 Star 或在赞赏栏留句话，三只小家伙都会超开心～
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/crest?mode=dark" />
+    <img src="https://readme.sqnori.com/svg/crest?mode=light" alt="Made with love by 云纪 & 云洄 & Gemini" />
+  </picture>
+</p>
+
+<p align="center">
+  <sub>
+    云纪表情包（<code>Nori_*.webp</code>）画师：米画师 <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a>（约稿人 @云纪，见 <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a>）；其余装饰配图均为 AI 辅助生成（含二创改造形象），详见 <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>。
+  </sub>
 </p>

@@ -1,0 +1,271 @@
+<p align="center">
+  <img src="https://readme.sqnori.com/hero/gemini-gateway.webp" width="170" alt="cortico-provider-gemini-gateway" />
+</p>
+
+<h1 align="center">Gemini All-in-One Feeder · cortico-provider-gemini-gateway</h1>
+
+<p align="center">
+  Bring Robin desktop OAuth pools, Official Gemini API, self-hosted Web2API, and Custom RPC together in one adaptive WebUI — keeping your Coo fed while guarding every account's quota and privacy.
+</p>
+
+<p align="center">
+  <a href="./README.md">简体中文</a> ｜ English
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=Provider%20API%20v6&amp;tone=lavender&amp;mode=dark" />
+    <img src="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=Provider%20API%20v6&amp;tone=lavender&amp;mode=light" alt="Cortico Provider API v6" />
+  </picture>
+  <a href="https://www.npmjs.com/package/cortico-provider-gemini-gateway">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/npm/cortico-provider-gemini-gateway?mode=dark" />
+      <img src="https://readme.sqnori.com/svg/npm/cortico-provider-gemini-gateway?mode=light" alt="npm version" />
+    </picture>
+  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=dark" />
+    <img src="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=light" alt="License MIT" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=Node&amp;value=%3E%3D22&amp;tone=mint&amp;mode=dark" />
+    <img src="https://readme.sqnori.com/svg/badge?label=Node&amp;value=%3E%3D22&amp;tone=mint&amp;mode=light" alt="Node >= 22" />
+  </picture>
+</p>
+
+> **Cortico Layer & Tags**: `kind = "provider"` · `api = 6` · Tags: `experimental` · `unofficial-api`
+
+> [!CAUTION]
+> **⚠️ IMPORTANT RISK WARNING: Includes Non-Official Google API Modes (Risk of Account Suspension or Permanent Ban)**
+>
+> **Please read carefully before configuring or using this extension**: Aside from the Official Gemini API mode, this extension's **Desktop OAuth (Robin)** and **self-hosted Web2API** consumer integration modes **are NOT official Google developer APIs**. Automated calls through non-official consumer interfaces carry real policy and enforcement risks and **may result in feature restrictions, forced sign-outs, account suspension, or even permanent banning of your Google account** (potentially affecting linked Gmail, Google Drive, and other Google services).
+>
+> **Key Risk Factors in This Extension:**
+> - **Terms of Service & Anti-Abuse Enforcement**: Non-official consumer modes and self-hosted proxies carry no official API guarantees; upstream may impose stricter verification prompts, throttling, token invalidation, tier downgrades, or account suspension and termination without warning.
+> - **High Frequency & Multi-Account Pooling Amplify Risk**: Frequent multi-account rotation across failover, round-robin, or quota-first pools from one network exit, repeated quota refreshes, extended multi-tool agent loops, or selecting models outside your account's listed tiers can elevate automated-traffic flags across linked accounts.
+> - **No SLA or Continuity Guarantee**: Non-official schemas, quota weights, and accessible model tiers may change or stop working at any time.
+>
+> **Recommended Mitigation**: If you cannot accept any risk of account suspension or loss, **use ONLY the "Official Gemini API" mode** (with an official Google AI Studio API Key). Never sign in with a primary, work, or data-critical Google account on non-official modes—use disposable test accounts at a conservative request cadence, solely at your own risk.
+
+---
+
+<!-- UNNORI-GALLERY:START -->
+<p align="center">
+  <img src="https://img.sqnori.com/readme/screenshots/gemini-gateway/01-cover-en.webp" width="840" alt="🐦 Gemini All-in-One Feeder Cover" />
+</p>
+<!-- UNNORI-GALLERY:END -->
+
+## ✨ Highlights
+
+Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection panel and Steps 2 and 3 reshape live to show only the controls you need:
+
+| Mode | Best For | Auth & Secret Storage | Multimodal Uploads | Quota Gauges & Pool Routing |
+| :--- | :--- | :--- | :---: | :---: |
+| **Robin Desktop OAuth** | Consumer Google accounts & multi-account pooling | User-supplied OAuth JSON + loopback login | ✅ | ✅ |
+| **Official Gemini API** | Direct Google AI Studio `v1beta` REST | Official API Key (stored in endpoint data dir) | ✅ | ⚠️ |
+| **Web2API Self-Hosted** | `gemini-web2api-go` or compatible reverse proxies | Reverse-proxy key (preset header options) | ✅ | ⚠️ |
+| **Custom RPC** | Self-written gateways & custom endpoint layouts | API Key, custom OAuth, or env `secretHeaders` | ⚠️ | ⚠️ |
+
+- **Four Pool Routing Strategies + Dual Quota Rings**: Route across accounts by `failover`, `round-robin`, `least-used` (weekly remaining first), or `least-used-5h` (5-hour window remaining first), rendered as circular SVG gauges with one-click Remaining / Used switching.
+- **Native Multimodal & Long-Turn Context Trimming**: Supports images (including GIF/HEIC), audio (MP3/WAV/OGG/M4A/FLAC), video (MP4/WebM/MOV), and PDF/text; intermediate tool turns reuse the 10-minute SHA-256 upload cache while completed turns replace older media with lightweight placeholders, strip prior thinking chains, and remove schema boilerplate.
+- **Official `v1beta` Fidelity**: Automatically omits non-standard `temporary_chat` on Google's official endpoint, adapts between Gemini 2.5 `thinkingBudget` and Gemini 3/4 `thinkingLevel`, and preserves `thoughtSignature` across multi-turn tool calls.
+
+> <img src="https://img.sqnori.com/stickers/Nori_idea.webp" width="58" align="left" alt="Nori lightbulb idea" />
+> <strong>Design Note</strong>: Keeping consumer Robin pools and official Google REST under one roof means your Coo can spread everyday bursts across pooled accounts and switch to an official API Key in one click whenever stability comes first.<br clear="left" />
+
+---
+
+## 🚀 30-Second Quick Start
+
+1. Open Coopanion and go to **Model connections → Extension market**.
+2. Expand **Manual install → Install from npm** and enter the package name (not a full URL):
+   ```text
+   cortico-provider-gemini-gateway
+   ```
+   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.14`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
+3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
+4. Select your protocol mode in Step 1 of the WebUI panel, complete Step 2 credentials, and click **Test connection**:
+   - **Robin mode**: Paste your own desktop OAuth client JSON, click **Save OAuth config**, then click **Open browser auth**.
+   - **Official Gemini API / Web2API / Custom RPC**: Verify the base URL (defaults to `https://generativelanguage.googleapis.com` for Official mode), save your API Key, and run **Test connection**.
+
+---
+
+## 📖 How It Works
+
+### Robin Multi-Account Pooling, Tier Hints & Privacy Masking
+
+- **Failover & Downgrade Protection**: Bind multiple Google accounts to one endpoint. On `429` rate limits, stream failures, or pre-output tier fallbacks, the active account enters cooldown and hands off seamlessly to another eligible account (cards also surface an inline **Accept terms** helper when upstream requires ToS consent).
+- **Tier Context Windows & Hydrogen Quick-Fill**: Surfaces observed `Free` (`32K` / `32,768` tokens) and `Plus` (`128K` / `131,072` tokens) context limits across cards and model settings. When an account's official list omits `gemini-4-hydrogen` (`mode 1`), the model panel offers a conditional helper and one-click fill button while clearly stating that upstream policy governs actual routing and thinking depth.
+- **Dedicated Proxy Port (`proxyUrl`)**: Accepts a bare port like `7890` or a full URL like `http://127.0.0.1:7890`, routing OAuth login, quota checks, uploads, and generation independently from your system proxy.
+- **Default Email Masking**: Account emails display masked globally as `5***3@gmail.com` for safer screenshots and recordings, with an instant reveal toggle in the WebUI.
+
+### Strict Model Verification, Routed Acceptance & Tiered Idle Tailing
+
+> <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori peeking" />
+> <strong>Inspection Note</strong>: Upstream Robin streams occasionally omit final completion frames or silently reroute models during heavy thinking or tool turns. The gateway logs actual observed model attribution and frame timings instead of guessing completion state.<br clear="left" />
+
+- **Strict Model Routing (`strictModelRouting: true`)**: Prefers accounts whose recent catalog explicitly authorizes the target model and holds visible text, thinking, and tool calls until upstream confirms completion with matching attribution; accounts explicitly lacking permission are skipped, returning `400` if no candidate qualifies.
+- **Routed Output Acceptance & Tiered Idle Recovery (`acceptRoutedOutput: true`)**: Streams text and thinking cleanly when attribution shifts, commits complete closed tool calls once at turn end without executing unclosed calls, and marks streams lacking completion frames as `incomplete`. Tiered idle timers prevent indefinite tail hangs (`3s` after closed `end_turn`, `15s` after closed `<tool_call>`, `45s` safety cap for open `<tool_call>`, and `0` disabled by default for plain text).
+- **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
+
+### Official REST, Web2API & Custom RPC
+
+- **Official Gemini API**: Connects directly to `https://generativelanguage.googleapis.com` using `x-goog-api-key` and `temporaryChat: false`, discovering models via `GET /v1beta/models`.
+- **Self-Hosted Web2API**: Defaults to `http://127.0.0.1:8080`, switching between `x-goog-api-key`, `Authorization: Bearer`, and custom header presets with optional ephemeral sessions.
+- **Custom RPC & Catalog Fallbacks**: Customize `generationEndpoint`, `uploadEndpoint` (multipart upload parsing `id`, `attachmentId`, or `fileUri`), `deleteEndpoint` (with `{conversationId}` cleanup even on aborted turns), and `quotaEndpoint`. Model specs sync from `models.dev` with an `OpenRouter` fallback and a `1M` context / `64K` output baseline for unlisted `gemini-*` models.
+
+---
+
+## 🛡️ Privacy & Security Boundaries
+
+> <img src="https://img.sqnori.com/stickers/Nori_plead.webp" width="58" align="left" alt="Nori cautious reminder" />
+> <strong>Security Reminder</strong>: Zero OAuth client secrets ship inside this package. When sharing screenshots or filing bug reports, keep email masking enabled and never attach raw token or credential files from your endpoint directory.<br clear="left" />
+
+- **No Bundled OAuth Credentials**: [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) intentionally leaves `clientId` and `clientSecret` blank. Keys and OAuth token pools live in private endpoint-scoped files outside plaintext `config.json`.
+- **Loopback-Only OAuth Callback & Teardown**: The temporary OAuth callback server binds strictly to `127.0.0.1` / `::1` without wildcard fallback; stopping or unloading the provider aborts pending logins and closes the loopback listener cleanly via `stop()`.
+- **Cross-Origin Redirect Stripping & Secret Redaction**: `fetchWithRedirects()` strips `Authorization`, `x-goog-api-key`, `x-api-key`, `Proxy-Authorization`, and `Cookie` headers on cross-origin redirects, while `sanitizeUpstreamText()` masks `AIza...`, `sk-...`, tokens, and credential fragments before errors reach logs or UI.
+- **Transparent Network Footprint**: Network calls go only to your configured provider/proxy host and optional public model catalog sources (`models.dev` / `OpenRouter`), with zero third-party analytics.
+
+---
+
+## 🧩 Cortico Contract, Tags & Philosophy
+
+- **Layer Contract & Isolation**: Declares `cortico.kind = "provider"` and `cortico.api = 6` in [package.json](./package.json) alongside capabilities in [describe.json](./describe.json) (`protocols`, `auth`, `input`, and 5 `reasoningTiers`). Operates strictly within the Provider boundary—never reading or mutating `Memory`, `Persona`, or `World` data.
+- **Declared Tags**:
+  - `experimental`: Reflects active iteration across multi-account failover recovery, strict/routed selection, and tiered idle tailing.
+  - `unofficial-api`: Disclosed because Robin desktop OAuth speaks to Google's consumer Robin endpoint, paired with optional Official `v1beta` REST and self-hosted RPC modes.
+- **Philosophy in Practice**:
+  - **Future-facing architecture**: Clean separation across `GatewayClient`, protocol shims, proxy/HTTP2 transport (`http.ts`), and catalog lookups (`catalog.ts`) avoids brittle per-model prompt/branch hacks.
+  - **Minimal prior intervention**: Enforces hard safety and hang boundaries only (loopback OAuth bind, redirect credential stripping, explicit `strictModelRouting` checks, `45s` unclosed-tool hang cap), letting upstream and user choices lead.
+  - **Honest epistemology**: `meters.native.robinRouting` and WebUI pills report actual observed attribution and route mismatches separately from requested modes, flag unconfirmed cuts as `incomplete`, and keep estimated Robin tokens distinct via `estimateRobinTokens`.
+
+---
+
+## ⚙️ Configuration
+
+Changes in the WebUI write cleanly to your endpoint config; for manual setups or templates (see [provider.example.json](./resources/provider.example.json) and [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md)), core `options` include:
+
+| Option (`options.*`) | Default | Description |
+| :--- | :--- | :--- |
+| `protocol` | `'rpc'` (`robin` / `gemini` / `rpc` presets) | Protocol adapter for Robin gRPC, Gemini REST, or custom session RPC |
+| `authMode` | `'auto'` | Auth strategy: `'auto'`, `'oauth'`, or `'api-key'` |
+| `accountRouting` | `'failover'` | Multi-account selection: `'failover'`, `'round-robin'`, `'least-used'`, or `'least-used-5h'` |
+| `proxyUrl` | Follows system proxy | Dedicated HTTP/mixed proxy port or URL (e.g. `7890`) |
+| `temporaryChat` | `true` (Robin/RPC), `false` (Official) | Ephemeral session flag; triggers `deleteEndpoint` cleanup when configured |
+| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Global and per-media multimodal upload toggles |
+| `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
+| `acceptRoutedOutput` | `false` | Accept rerouted/unattributed streams with closed-tool commits and tiered idle timers |
+| `robinIdleShadow` | `false` | Passive monotonic-clock logging of candidate idle cutoffs and late upstream frames |
+| `robinFirstProgressTimeoutMs` / `robinTextIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinEndTurnIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` | Mode-adaptive | Non-negative millisecond overrides for Robin first-progress and tiered idle tail timers (`0` disables) |
+| `generationEndpoint` / `uploadEndpoint` / `deleteEndpoint` / `quotaEndpoint` | Auto by preset | Custom route templates supporting `{model}` and `{conversationId}` placeholders |
+| `headers` / `secretHeaders` | `{}` | Plaintext custom headers and host environment variable secret header mappings |
+| `modelsDevUrl` / `openRouterUrl` | Default public catalogs | Override URLs for 24h-cached model context and pricing metadata |
+
+---
+
+## 🧰 Docs, CLI & Local Verification
+
+<details>
+<summary>Documentation index, command-line OAuth login, and local checks</summary>
+
+- **Reference Docs & Examples**:
+  - [docs/DESKTOP_OAUTH.md](./docs/DESKTOP_OAUTH.md): Desktop OAuth client schema and loopback flow details
+  - [docs/GEMINI_REST.md](./docs/GEMINI_REST.md): Gemini REST and custom RPC payload mapping
+  - [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) ｜ [resources/provider.example.json](./resources/provider.example.json) ｜ [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md) ｜ [CHANGELOG.md](./CHANGELOG.md)
+- **Command-Line OAuth Login** (reads `HTTPS_PROXY` / `HTTP_PROXY` and system proxy settings; allow `localhost` loopback callbacks):
+  ```sh
+  pnpm login /path/to/deployment/providers/<endpoint-dir>
+  ```
+- **Build & Test Locally**:
+  ```sh
+  pnpm install
+  pnpm verify   # Builds WebUI bundle + CSS, runs dual tsconfig checks, and executes vitest suite
+  ```
+- **Contributors**: Special thanks to [@rtmhjx](https://github.com/rtmhjx) and community contributors for stability, timeout guards, routing attribution, and tiered idle tailing PRs.
+
+</details>
+
+<!-- 1. Adaptive four-point star divider -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/divider?mode=dark" />
+    <img src="https://readme.sqnori.com/svg/divider?mode=light" alt="divider" width="100%" />
+  </picture>
+</p>
+
+<!-- 2. Unnori Cortico Extension Suite -->
+<details>
+<summary>✨ Unnori's Cortico Extension Suite</summary>
+
+<!-- UNNORI-SUITE-EN:START -->
+| Category | Extension | Marketplace Package | Overview | Links |
+| :--- | :--- | :--- | :--- | :---: |
+| Companion | Message in a Bottle | `cortico-world-bottle` | Seaside bottle-letter & short-note mailbox with your companion | [GitHub](https://github.com/Unnori/cortico-world-bottle-client) / [npm](https://www.npmjs.com/package/cortico-world-bottle) |
+| Game | Dancing Line | `cortico-world-dancingline` | Reversible Steam companion & bilingual bubble overlay | [GitHub](https://github.com/Unnori/cortico-world-dancingline) / [npm](https://www.npmjs.com/package/cortico-world-dancingline) |
+| Game | Steam Companion | `cortico-world-steam` | Steam presence, stats & gaming companion World | [GitHub](https://github.com/Unnori/cortico-world-steam) / [npm](https://www.npmjs.com/package/cortico-world-steam) |
+| Game | PEAK Companion | `cortico-world-peak` | In-game PEAK climbing & rescue companion Mod (WIP) | WIP |
+| Messaging | WeChat ClawBot | `cortico-world-wechat-claw` | WeChat desktop observation & message bridge | [GitHub](https://github.com/Unnori/cortico-world-wechat-claw) / [npm](https://www.npmjs.com/package/cortico-world-wechat-claw) |
+| Messaging | WeCom | `cortico-world-wecom` | Bidirectional WeCom app & service messaging World | [GitHub](https://github.com/Unnori/cortico-world-wecom) / [npm](https://www.npmjs.com/package/cortico-world-wecom) |
+| Tools | Office | `cortico-world-office` | Document & workspace collaboration boundary World | [GitHub](https://github.com/Unnori/cortico-world-office) / [npm](https://www.npmjs.com/package/cortico-world-office) |
+| Tools | OpenCode Quota | `cortico-world-opencode-quota` | Usage & quota status diagnostics panel | [GitHub](https://github.com/Unnori/cortico-world-opencode-quota) / [npm](https://www.npmjs.com/package/cortico-world-opencode-quota) |
+| Provider | **Gemini Gateway** | `cortico-provider-gemini-gateway` | Lightweight multi-mode Gemini API gateway | **[You are here]** |
+| Provider | OpenCode Provider | `cortico-provider-opencode` | OpenCode-compatible model endpoint provider | [GitHub](https://github.com/Unnori/cortico-provider-opencode) / [npm](https://www.npmjs.com/package/cortico-provider-opencode) |
+<!-- UNNORI-SUITE-EN:END -->
+
+</details>
+
+<!-- 3. Bespoke dynamic note card (English &amp;lang=en) -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/note/@gemini-gateway?mode=dark&amp;lang=en" />
+    <img src="https://readme.sqnori.com/note/@gemini-gateway?mode=light&amp;lang=en" alt="Studio Note" />
+  </picture>
+</p>
+
+<!-- 4. Custom OC visit counter -->
+<p align="center">
+  <img src="https://counter.sqnori.com/@Unnori.cortico-provider-gemini-gateway?length=5&amp;height=112&amp;gap=2&amp;hd=1" alt="Visits" />
+</p>
+
+<!-- 5. Collapsible tip jar -->
+<details>
+<summary>☕ Buy the Cats a Milk Tea (WeChat Tip &amp; Message)</summary>
+
+<p align="center">
+  <em>"Support with a tip if you can, or just stop by and say hi—no pressure at all, wishing you good health!"</em><br/>
+  WeChat tips support <strong>anonymous sending</strong> and an optional <strong>note</strong> (say hi or suggest an extension idea!).
+</p>
+
+<p align="center">
+  <img src="https://img.sqnori.com/2026/11/d2f19471e015c047bdeaf020ac6a3ea8.jpg" width="210" alt="WeChat Tip QR Code" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="https://img.sqnori.com/stickers/Nori_love.webp" width="196" alt="Nori Love Sticker (Artist: MihuaShi @十一飒)" />
+</p>
+
+<p align="center">
+  <sub>
+    Sticker artist: MihuaShi <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> | Commissioner: @云纪 (Nori)<br/>
+    Free for personal chat stickers; <strong>no AI training/generation, no claiming as your own OC, and no commercial use</strong>. See <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a> &amp; <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>.
+  </sub>
+</p>
+
+</details>
+
+<!-- 6. Thank-you line + English Studio Crest -->
+<p align="center">
+  <img src="https://img.sqnori.com/stickers/Nori_sparkle.webp" width="56" align="middle" alt="Nori Sparkle" />
+  &nbsp;If this extension helped you out, a Star or a quick note makes all three of us super happy!
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/crest?mode=dark&amp;lang=en" />
+    <img src="https://readme.sqnori.com/svg/crest?mode=light&amp;lang=en" alt="Made with love by Nori, Yunhui &amp; Gemini" />
+  </picture>
+</p>
+
+<p align="center">
+  <sub>
+    Commissioned Nori stickers (<code>Nori_*.webp</code>) by MihuaShi <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> (commissioned by @云纪, see <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a>); other decorative visuals are AI-generated (including fan-art adaptations)—see <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>.
+  </sub>
+</p>

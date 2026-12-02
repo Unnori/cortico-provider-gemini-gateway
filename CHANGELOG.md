@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.14 · 安全加固、Robin 分层收流与 Unnori 视觉升级
+
+🔒 加固本地 OAuth 与传输安全，收束 Robin 权限核对、影子观测与分层收流改进（[#8](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/8)、[#9](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/9)、[#10](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/10)，关闭 [#7](https://github.com/Unnori/cortico-provider-gemini-gateway/issues/7)），并升级图标、WebUI 样式与双语文档：
+- **OAuth 与传输安全加固**：
+  - 本地 OAuth 回调服务严格绑定回环地址（`127.0.0.1` / `::1`），不回退通配网卡；停止或卸载 Provider 时通过 `stop()` 主动取消登录等待并关闭回环监听。
+  - `fetchWithRedirects()` 跨源跳转时剥离 `Authorization`、`x-goog-api-key`、`x-api-key`、`Proxy-Authorization` 与 `Cookie` 请求头；`sanitizeUpstreamText()` 扩展遮罩 `AIza...` 与 `sk-...` 密钥前缀。
+- **Robin 路由核对、影子观测与分层收流（PR [#8](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/8)、[#9](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/9)、[#10](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/10)）**：
+  - 新增 `options.strictModelRouting` 按单账号授权目录选号并在终帧核对模型，记录 `meters.native.robinRouting` 尝试级路由证据；新增 `options.robinIdleShadow` 只读记录候选收尾时刻与晚到帧统计。
+  - 新增 `options.acceptRoutedOutput` 接收模式：换模或断流时保留已解析输出并按 `incomplete_stream` 收尾（已闭合完整工具仍可交付），下轮优先切换其他可用账号；默认启用分层空闲收流（`end_turn` `3s` / 闭合工具 `15s` / 未闭合工具 `45s` / 纯正文默认 `0` 不提前截断），并在 `options.ts` 统一校验透传全部 7 项 `robin*` 计时配置。
+- **图标、WebUI、双语文档与非官方 API 风险提示升级**：
+  - 替换为 `512×512` 新版应用图标；WebUI 面板接入 Unnori 5 色语义胶囊、明暗双主题、等宽数字、内联 SVG 额度圆环与虚线票据排版；在双语 README 最前方、WebUI 连接面板顶部与 `package.json` 简介醒目标注非 Google 官方 API 方案的账号受限/停用/封禁风险。
+  - 升级双语 README（`README.md` + `README_en.md`）、中英双语 16:9 云端封面（`01-cover.webp` / `01-cover-en.webp`）、双语动态小纸条与署名章（`&lang=en`）、`UNNORI-SUITE` 页脚与 `ASSETS_LICENSE.md`。
+
 ## 0.2.13
 
 🛠️ 合入 [@rtmhjx](https://github.com/rtmhjx) 的长思考超时修复（[#5](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/5)），并为官方下发列表未包含 `4 Hydrogen`（`mode 1`）的 Robin 账号补充手动快捷填入入口：

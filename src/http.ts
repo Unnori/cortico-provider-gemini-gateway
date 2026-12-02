@@ -456,7 +456,7 @@ async function sendViaProxy(
     }
     if (nextUrl.origin !== url.origin) {
       for (const key of Object.keys(headers)) {
-        if (/^authorization$/i.test(key)) delete headers[key];
+        if (/^(authorization|x-goog-api-key|x-api-key|proxy-authorization|cookie)$/i.test(key)) delete headers[key];
       }
     }
     url = nextUrl;

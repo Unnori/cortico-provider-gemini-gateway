@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { DesktopOAuth, OAUTH_CONFIG_FILE, parseOAuthConfig, readBundledOAuthConfig, readOAuthConfig, removeOAuthConfig, saveOAuthConfig, type DesktopOAuthConfig } from '../src/oauth.ts';
+import { sanitizeUpstreamText } from '../src/queue.ts';
 
 it('binds loopback, verifies state and PKCE, and persists rotated refresh tokens for later instances', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gemini-oauth-'));
@@ -169,4 +170,32 @@ it('ships a secret-free desktop OAuth template that stays unconfigured until fil
   expect(template.scopes).not.toContain('https://www.googleapis.com/auth/drive');
   expect(template.authParams?.access_type).toBe('offline');
   expect(() => parseOAuthConfig({ ...template, clientId: 'YOUR_CLIENT_ID' })).toThrow('Configure clientId');
+});
+
+it('binds localhost OAuth callbacks strictly to loopback interfaces and redacts Google API keys', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-oauth-loopback-'));
+  const cfg = saveOAuthConfig(dir, {
+    clientId: 'loopback-client',
+    authEndpoint: 'https://oauth.test/authorize',
+    tokenEndpoint: 'https://oauth.test/token',
+    scopes: ['openid'],
+    redirectHost: 'localhost',
+    redirectPath: '/cb',
+  });
+  const auth = new DesktopOAuth(cfg, dir);
+  try {
+    await auth.startLogin();
+    const pending = Reflect.get(auth, 'pending') as { servers: Array<{ address(): { address: string } | string | null }> } | undefined;
+    expect(pending?.servers.length).toBeGreaterThanOrEqual(1);
+    for (const s of pending!.servers) {
+      const addr = s.address();
+      expect(typeof addr).toBe('object');
+      const ip = (addr as { address: string }).address;
+      expect(['127.0.0.1', '::1']).toContain(ip);
+    }
+    expect(sanitizeUpstreamText('key=AIzaSyDummyKey12345678901234567890 sk-testsecret123456789')).toBe('key=[redacted] [redacted]');
+  } finally {
+    auth.cancelLogin();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

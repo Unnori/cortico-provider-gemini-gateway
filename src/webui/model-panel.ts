@@ -41,11 +41,12 @@ export const modelSettingsPanel: WebUiPanel = {
 
     const headerRow = ui.rowbar();
     const label = ui.h('div', 'ggw-model-label');
+    const pricingModePill = ui.h('span', 'ggw-tag primary', en ? 'Auto pricing' : zhHant ? '自動價格' : '自动价格');
     const refreshBtn = ui.button(en ? 'Refresh formats & prices' : zhHant ? '重新整理格式與價格' : '获取声明格式与价格', {
       size: 'sm',
       onClick: () => void refreshCatalog(),
     });
-    headerRow.append(label, refreshBtn);
+    headerRow.append(label, pricingModePill, refreshBtn);
 
     const inputTypes = ui.h('p', 'tdesc');
     const sourceNote = ui.h('p', 'tdesc');
@@ -345,6 +346,10 @@ export const modelSettingsPanel: WebUiPanel = {
       label.textContent = `${next.model || '—'} · ${next.automatic
         ? (en ? 'Automatic prices' : zhHant ? '自動價格' : '自动价格')
         : (en ? 'Custom prices' : zhHant ? '含自訂價格' : '含自定义价格')}`;
+      pricingModePill.textContent = next.automatic
+        ? (en ? 'Auto' : zhHant ? '自動計價' : '自动计价')
+        : (en ? 'Custom' : zhHant ? '自訂計價' : '自定义计价');
+      pricingModePill.className = next.automatic ? 'ggw-tag primary' : 'ggw-tag warn';
 
       if (next.robinRoute) {
         const r = next.robinRoute;
@@ -480,11 +485,9 @@ export const modelSettingsPanel: WebUiPanel = {
 
       mirror.replaceChildren();
       if (typeof next.mirrorSubscriptionSpend === 'boolean' || typeof next.estimateRobinTokens === 'boolean') {
-        const robinBillingBox = ui.h('div', 'ggw-account-card');
-        robinBillingBox.style.cssText = 'display:grid;gap:10px;margin:6px 0 10px';
+        const robinBillingBox = ui.h('div', 'ggw-account-card ggw-billing-card');
 
-        const controlsRow = ui.h('div');
-        controlsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center';
+        const controlsRow = ui.h('div', 'ggw-billing-controls');
 
         if (typeof next.estimateRobinTokens === 'boolean') {
           const check = ui.h('input');
@@ -535,16 +538,14 @@ export const modelSettingsPanel: WebUiPanel = {
           pricingFingerprint = pKey;
           fields.replaceChildren();
           for (const [index, definition] of next.definitions.entries()) {
-            const group = ui.h('div');
-            group.style.margin = '12px 0';
+            const group = ui.h('div', 'ggw-pricing-group');
             group.append(ui.section(
               `${definition.currency} · ${definition.basis === 'equivalent'
                 ? (en ? 'Subscription equivalent' : '订阅额度折算计价')
                 : (en ? 'Marginal API cost' : '按量费用计价')}`
               + (definition.source ? ` · ${definition.source}` : ''),
             ));
-            const grid = ui.h('div');
-            grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:12px 18px';
+            const grid = ui.h('div', 'ggw-pricing-grid ggw-tabular');
             for (const rule of definition.rules) {
               const title = en ? rule.meter : meterNames[rule.meter] ?? rule.meter.replace('detail:cache_write_', '缓存写入 / ');
               const input = ui.input({ type: 'number', value: String(rule.perMillion) });

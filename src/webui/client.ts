@@ -102,6 +102,41 @@ function accountDisplayName(id: string, email: string | undefined, zh: boolean, 
   return zh ? `Google 账号 (${suffix})` : `Account (${suffix})`;
 }
 
+/**
+ * Builds an inline 15x15 SVG progress ring without external icon deps or dynamic SVG strings.
+ */
+function createQuotaRingSvg(percent: number, tone: '' | 'warn' | 'bad'): SVGSVGElement | null {
+  if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null;
+  const ns = 'http://www.w3.org/2000/svg';
+  const clamped = Math.min(Math.max(percent, 0), 100);
+  const r = 5.5;
+  const circumference = 2 * Math.PI * r;
+  const offset = circumference * (1 - clamped / 100);
+
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', 'ggw-ring-svg');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(ns, 'circle');
+  track.setAttribute('cx', '8');
+  track.setAttribute('cy', '8');
+  track.setAttribute('r', String(r));
+  track.setAttribute('class', 'ggw-ring-track');
+
+  const arc = document.createElementNS(ns, 'circle');
+  arc.setAttribute('cx', '8');
+  arc.setAttribute('cy', '8');
+  arc.setAttribute('r', String(r));
+  arc.setAttribute('class', tone ? `ggw-ring-arc ${tone}` : 'ggw-ring-arc');
+  arc.setAttribute('stroke-dasharray', circumference.toFixed(2));
+  arc.setAttribute('stroke-dashoffset', offset.toFixed(2));
+  arc.setAttribute('transform', 'rotate(-90 8 8)');
+
+  svg.append(track, arc);
+  return svg;
+}
+
 const authPanel: WebUiPanel = {
   async mount(ctx) {
     const { ui, root, signal } = ctx;
@@ -479,9 +514,11 @@ const authPanel: WebUiPanel = {
       const used = Math.round((100 - remaining) * 10) / 10;
       const showRemaining = barMode !== 'used';
       const tone = remaining <= 10 ? 'bad' : remaining <= 25 ? 'warn' : '';
-      const val = ui.h(
-        'span',
-        tone ? `ggw-acct-quota-main ${tone}` : 'ggw-acct-quota-main',
+      const displayPercent = showRemaining ? remaining : used;
+      const val = ui.h('span', tone ? `ggw-acct-quota-main ${tone}` : 'ggw-acct-quota-main');
+      const ring = createQuotaRingSvg(displayPercent, tone);
+      if (ring) val.append(ring);
+      val.append(
         isFiveHourPriority
           ? (showRemaining ? t(`5h 剩余 ${remaining}%`, `5h ${remaining}% left`) : t(`5h 已用 ${used}%`, `5h ${used}% used`))
           : (showRemaining ? t(`周剩余 ${remaining}%`, `${remaining}% left`) : t(`周已用 ${used}%`, `${used}% used`)),
@@ -490,7 +527,7 @@ const authPanel: WebUiPanel = {
 
       const track = ui.h('div', 'ggw-qbar-track');
       const fill = ui.h('div', tone ? `ggw-qbar-fill ${tone}` : 'ggw-qbar-fill');
-      fill.style.width = `${showRemaining ? remaining : used}%`;
+      fill.style.width = `${displayPercent}%`;
       track.append(fill);
 
       const subParts: string[] = [
@@ -1339,10 +1376,13 @@ const quotaPanel: WebUiPanel = {
       const bar = ui.h('div', 'ggw-qbar');
       const head = ui.h('div', 'ggw-qbar-head');
       const lbl = ui.h('span', 'ggw-qbar-lbl', windowTitle(win.id, win.title));
+      const valWrap = ui.h('span', 'ggw-qbar-val-wrap');
       const val = ui.h('span', 'ggw-qbar-val');
       const showRemaining = quotaBarMode !== 'used';
       const remaining = Math.min(Math.max(win.remainingPercent, 0), 100);
       const used = Math.min(Math.max(win.usedPercent, 0), 100);
+      const barTone: '' | 'warn' | 'bad' = win.usedPercent >= 90 ? 'bad' : win.usedPercent >= 75 ? 'warn' : '';
+      const displayPercent = showRemaining ? remaining : used;
       const mainStrong = ui.h(
         'b',
         '',
@@ -1352,12 +1392,15 @@ const quotaPanel: WebUiPanel = {
         ? t(` · 已用 ${win.usedPercent}%`, ` · ${win.usedPercent}% used`)
         : t(` · 剩余 ${win.remainingPercent}%`, ` · ${win.remainingPercent}% left`);
       val.append(mainStrong, subText);
-      head.append(lbl, val);
+      const ring = createQuotaRingSvg(displayPercent, barTone);
+      if (ring) valWrap.append(ring);
+      valWrap.append(val);
+      head.append(lbl, valWrap);
 
       const track = ui.h('div', 'ggw-qbar-track');
-      const fillTone = win.usedPercent >= 90 ? 'ggw-qbar-fill bad' : win.usedPercent >= 75 ? 'ggw-qbar-fill warn' : 'ggw-qbar-fill';
+      const fillTone = barTone ? `ggw-qbar-fill ${barTone}` : 'ggw-qbar-fill';
       const fill = ui.h('div', fillTone);
-      fill.style.width = `${showRemaining ? remaining : used}%`;
+      fill.style.width = `${displayPercent}%`;
       track.append(fill);
 
       bar.append(head, track);
@@ -1635,7 +1678,8 @@ const gatewayPanel: WebUiPanel = {
     });
     modeRow.append(robinBtn, officialBtn, geminiBtn, rpcBtn);
 
-    const summaryBox = ui.h('div');
+    const summaryBox = ui.h('div', 'ggw-ticket');
+    const riskBanner = ui.h('div', 'ggw-risk-banner');
 
     const baseUrlInput = ui.input({
       cls: 'mono',
@@ -1675,6 +1719,7 @@ const gatewayPanel: WebUiPanel = {
     const message = ui.msgline();
 
     root.append(
+      riskBanner,
       modeRow,
       summaryBox,
       baseUrlField,
@@ -1691,13 +1736,51 @@ const gatewayPanel: WebUiPanel = {
     let lastSavedProxyUrl = '';
 
     function modeDescription(protocol: GatewayPanelState['protocol'], isOfficialGemini: boolean): string {
-      if (protocol === 'robin') return t('RobinService HTTP/2 gRPC（自动切换官方端点与路由）', 'RobinService HTTP/2 gRPC (auto endpoint & routes)');
+      if (protocol === 'robin') return t('Robin HTTP/2 gRPC（自动切换兼容端点与路由）', 'Robin HTTP/2 gRPC (auto endpoint & routes)');
       if (isOfficialGemini) return t('官方 Google Gemini REST SSE（使用官方 API Key，无需自建本地服务）', 'Official Google Gemini REST SSE (direct official API Key, no local server)');
       if (protocol === 'gemini') return t('自建 Web2API Gemini REST SSE（自动拼接流式生成路由）', 'Self-hosted Web2API Gemini REST SSE (auto stream route)');
       return t('自定义会话剧本 RPC（自动拼接 generate 路由）', 'Custom session RPC (auto generate route)');
     }
 
+    function updateRiskBanner(state: GatewayPanelState) {
+      if (state.isOfficialGemini) {
+        riskBanner.hidden = true;
+        riskBanner.replaceChildren();
+        return;
+      }
+      const badge = ui.h('span', 'ggw-tag');
+      badge.setAttribute('data-tone', 'sakura');
+      badge.textContent = t('非官方接口风险', 'Unofficial API Risk');
+
+      const heading = ui.h(
+        'span',
+        '',
+        t('当前为非 Google 官方 API 方案（存在停用/封禁风险）', 'Non-official Google API mode (suspension / ban risk)'),
+      );
+      const titleRow = ui.h('div', 'ggw-risk-title');
+      titleRow.append(badge, heading);
+
+      const bodyText = state.protocol === 'robin'
+        ? t(
+          '桌面 OAuth（Robin）属于非 Google 官方开发者 API 方案，自动化调用消费级接口可能触发风控、限流、授权失效，严重时可能导致您的 Google 账号受限、停用甚至永久封禁。多号频繁轮询或手动指定列表外模型会进一步提高风控风险。请勿使用重要主力账号；追求零账号风险请改用「官方 Gemini API」。',
+          'Desktop OAuth (Robin) is a non-official Google developer API mode. Automated consumer requests may trigger throttling, revoked sessions, account suspension, or even permanent Google account bans, especially with multi-account pooling or manual unlisted models. Never use primary accounts; choose "Official Gemini API" for official keys.',
+        )
+        : state.protocol === 'gemini'
+          ? t(
+            'Web2API 自建反代依赖非官方消费级兼容接口，使用过程中存在触发风控导致上游 Google 账号受限、停用或永久封禁的风险。请勿绑定重要主力账号；追求官方合规与稳定请切换为「官方 Gemini API」。',
+            'Self-hosted Web2API proxies rely on non-official consumer compatibility layers and may expose upstream Google accounts to restrictions, suspension, or permanent ban. Avoid primary accounts, or switch to "Official Gemini API".',
+          )
+          : t(
+            '自定义 RPC 如连接非官方 Gemini 反代服务，同样存在触发风控导致上游账号受限、停用或封禁的风险；请确保自建网关符合合规使用条款，或切换至「官方 Gemini API」。',
+            'Custom RPC carries upstream account suspension or ban risks whenever pointed at unofficial Gemini reverse-proxy backends.',
+          );
+      const bodyRow = ui.h('div', 'ggw-risk-body', bodyText);
+      riskBanner.hidden = false;
+      riskBanner.replaceChildren(titleRow, bodyRow);
+    }
+
     function fill(state: GatewayPanelState) {
+      updateRiskBanner(state);
       currentProtocol = state.protocol;
       currentOfficial = state.isOfficialGemini;
       robinBtn.classList.toggle('primary', state.protocol === 'robin');
@@ -1717,10 +1800,32 @@ const gatewayPanel: WebUiPanel = {
         baseUrlInput.value = state.baseUrl;
       }
 
-      summaryBox.replaceChildren(ui.kv([
-        { k: t('自动接口地址', 'Active API URL'), v: state.baseUrl },
-        { k: t('传输模式', 'Transport'), v: modeDescription(state.protocol, state.isOfficialGemini) },
-      ]));
+      const protoTag = ui.h('span', 'ggw-tag');
+      if (state.protocol === 'robin') {
+        protoTag.textContent = t('知更鸟 Robin gRPC', 'Robin Desktop gRPC');
+        protoTag.setAttribute('data-tone', 'lavender');
+      } else if (state.isOfficialGemini) {
+        protoTag.textContent = t('官方 Gemini v1beta', 'Official Gemini v1beta');
+        protoTag.setAttribute('data-tone', 'sky');
+      } else if (state.protocol === 'gemini') {
+        protoTag.textContent = t('Web2API 反代 SSE', 'Web2API Proxy SSE');
+        protoTag.setAttribute('data-tone', 'mint');
+      } else {
+        protoTag.textContent = t('自定义会话 RPC', 'Custom Session RPC');
+        protoTag.setAttribute('data-tone', 'slate');
+      }
+      const summaryHead = ui.h('div', 'ggw-ticket-head');
+      summaryHead.append(
+        ui.h('span', 'ggw-desc', t('当前连接端点概览', 'Active connection summary')),
+        protoTag,
+      );
+      summaryBox.replaceChildren(
+        summaryHead,
+        ui.kv([
+          { k: t('自动接口地址', 'Active API URL'), v: state.baseUrl },
+          { k: t('传输模式', 'Transport'), v: modeDescription(state.protocol, state.isOfficialGemini) },
+        ]),
+      );
     }
 
     async function load() {

@@ -49,7 +49,7 @@ export class SerialQueue {
 export function sanitizeUpstreamText(value: string, maxLength = 320): string {
   const cleaned = value
     .slice(0, 8192)
-    .replace(/\b(?:ya29\.[A-Za-z0-9._-]+|GOCSPX-[A-Za-z0-9_-]+|1\/\/[A-Za-z0-9._-]+|Bearer\s+\S+)\b/gi, '[redacted]')
+    .replace(/\b(?:ya29\.[A-Za-z0-9._-]+|GOCSPX-[A-Za-z0-9_-]+|1\/\/[A-Za-z0-9._-]+|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)\b/gi, '[redacted]')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, match => maskEmail(match) ?? '[email]')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
     .replace(/\s+/g, ' ')

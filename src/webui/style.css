@@ -1,4 +1,81 @@
-.ggw-panel { display: grid; gap: 10px; }
+/*
+ * Unnori Studio · Gemini Gateway 宿主页签轻融合样式
+ *
+ * 1. 容器与字体壳层 100% 继承 Cortico 宿主变量（--sheet / --line / --line-2 / --ink / --ink-soft / --accent）。
+ * 2. 仅状态胶囊、圆点、额度条与内联轻 SVG 指标采用 Unnori 5 色低饱和色板，通过 `:root[data-color-mode="dark"]` 联动明暗主题。
+ * 3. 所有数字、额度百分比、倒计时与计价率启用 tabular-nums，并支持 @container 窄容器自适应与 prefers-reduced-motion。
+ */
+
+.ggw-panel {
+  container-type: inline-size;
+  display: grid;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, #1b1a1e);
+
+  --un-ggw-lavender-fill: #e6e0ff;
+  --un-ggw-lavender-text: #3b2e78;
+  --un-ggw-lavender-dot: #8e84eb;
+  --un-ggw-lavender-border: #dfd7fb;
+
+  --un-ggw-sakura-fill: #fce1ee;
+  --un-ggw-sakura-text: #6e2549;
+  --un-ggw-sakura-dot: #ea75a8;
+  --un-ggw-sakura-border: #f5cfe0;
+
+  --un-ggw-mint-fill: #d8f5e5;
+  --un-ggw-mint-text: #1c5739;
+  --un-ggw-mint-dot: #4bb87f;
+  --un-ggw-mint-border: #c4ecd5;
+
+  --un-ggw-sky-fill: #d8f1fa;
+  --un-ggw-sky-text: #1a4966;
+  --un-ggw-sky-dot: #4da8c9;
+  --un-ggw-sky-border: #c5e6f2;
+
+  --un-ggw-amber-fill: #fcecc8;
+  --un-ggw-amber-text: #63430e;
+  --un-ggw-amber-dot: #dfa434;
+  --un-ggw-amber-border: #f2dfb3;
+
+  --un-ggw-slate-fill: #e9e6f0;
+  --un-ggw-slate-text: #3d3750;
+  --un-ggw-slate-dot: #8b83a1;
+  --un-ggw-slate-border: #dcd7e6;
+}
+
+:root[data-color-mode="dark"] .ggw-panel {
+  --un-ggw-lavender-fill: #4f46a8;
+  --un-ggw-lavender-text: #f4f1ff;
+  --un-ggw-lavender-dot: #b3bdfa;
+  --un-ggw-lavender-border: #2c2754;
+
+  --un-ggw-sakura-fill: #993e69;
+  --un-ggw-sakura-text: #fff2f8;
+  --un-ggw-sakura-dot: #f5a9cb;
+  --un-ggw-sakura-border: #422238;
+
+  --un-ggw-mint-fill: #256b48;
+  --un-ggw-mint-text: #edfff4;
+  --un-ggw-mint-dot: #8de0af;
+  --un-ggw-mint-border: #173828;
+
+  --un-ggw-sky-fill: #276885;
+  --un-ggw-sky-text: #ecfbff;
+  --un-ggw-sky-dot: #7cd8d6;
+  --un-ggw-sky-border: #1b354b;
+
+  --un-ggw-amber-fill: #87601c;
+  --un-ggw-amber-text: #fff8e8;
+  --un-ggw-amber-dot: #f5cf7a;
+  --un-ggw-amber-border: #3d2c12;
+
+  --un-ggw-slate-fill: #3d3c57;
+  --un-ggw-slate-text: #ebe8f7;
+  --un-ggw-slate-dot: #b0abc7;
+  --un-ggw-slate-border: #222136;
+}
+
 .ggw-panel .rowbar { flex-wrap: wrap; align-items: center; gap: 8px; }
 .ggw-section { display: grid; gap: 10px; }
 .ggw-section[hidden] { display: none; }
@@ -10,21 +87,76 @@
 .ggw-manual { display: grid; gap: 6px; padding-top: 4px; }
 .ggw-link { text-underline-offset: 3px; }
 .ggw-model-label { font-weight: 600; flex: 1 1 auto; }
+.ggw-tabular { font-variant-numeric: tabular-nums; }
+
+.ggw-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+/* Hand-journal receipt ticket card (shell follows host palette cleanly) */
+.ggw-ticket {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+}
+
+.ggw-ticket-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px dashed var(--line-2);
+}
+
+.ggw-risk-banner {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--un-ggw-sakura-border);
+  border-left: 3px solid var(--un-ggw-sakura-dot);
+  background: color-mix(in srgb, var(--un-ggw-sakura-fill) 34%, var(--sheet));
+  color: var(--ink);
+}
+.ggw-risk-banner[hidden] {
+  display: none;
+}
+.ggw-risk-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font: 600 12.5px/1.35 var(--sans);
+  color: var(--un-ggw-sakura-text);
+}
+.ggw-risk-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+}
 
 /* Multi-account management cards (Step 2) */
 .ggw-account-list { display: grid; gap: 8px; }
 .ggw-account-card {
   display: grid;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 7px;
+  padding: 11px 13px;
   border-radius: 10px;
   border: 1px solid var(--line-2);
   background: var(--sheet-2);
-  transition: border-color .14s ease;
+  transition: border-color .16s ease, background-color .16s ease;
 }
 .ggw-account-card.is-primary {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
-  background: color-mix(in srgb, var(--accent) 5%, var(--sheet-2));
+  border-color: color-mix(in srgb, var(--un-ggw-lavender-dot) 62%, var(--line-2));
+  background: color-mix(in srgb, var(--un-ggw-lavender-fill) 18%, var(--sheet-2));
 }
 .ggw-account-head {
   display: flex;
@@ -57,11 +189,12 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
 }
 .ggw-account-err {
   font-size: 12px;
   line-height: 1.4;
-  color: var(--danger);
+  color: var(--un-ggw-sakura-text);
   word-break: break-word;
 }
 .ggw-account-actions {
@@ -78,32 +211,37 @@
 }
 .ggw-acct-quota {
   display: grid;
-  gap: 4px;
-  padding: 6px 8px;
+  gap: 5px;
+  padding: 7px 9px;
   border-radius: 8px;
   background: var(--sheet);
-  border: 1px solid var(--line);
+  border: 1px dashed var(--line-2);
 }
 .ggw-acct-quota-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
   line-height: 1.3;
 }
 .ggw-acct-quota-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: 600 12.5px/1.3 var(--mono);
-  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  color: var(--un-ggw-mint-text);
 }
-.ggw-acct-quota-main.warn { color: var(--warn); }
-.ggw-acct-quota-main.bad { color: var(--danger); }
+.ggw-acct-quota-main.warn { color: var(--un-ggw-amber-text); }
+.ggw-acct-quota-main.bad { color: var(--un-ggw-sakura-text); }
 .ggw-acct-quota-sub {
   font: 11px/1.35 var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-dim);
 }
 
-/* Compact inline tags */
+/* Unnori 5-color low-saturation semantic pills with status dots */
 .ggw-tags {
   display: inline-flex;
   align-items: center;
@@ -114,39 +252,75 @@
 .ggw-tag {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  gap: 5px;
+  padding: 2px 8px;
   border-radius: 999px;
-  font: 600 11px/1.3 var(--sans);
-  border: 1px solid var(--line-2);
-  background: var(--sheet);
-  color: var(--ink-soft);
+  font: 600 11px/1.35 var(--sans);
+  border: 1px solid var(--un-ggw-slate-border);
+  background: var(--un-ggw-slate-fill);
+  color: var(--un-ggw-slate-text);
   white-space: nowrap;
 }
-.ggw-tag.primary {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
+.ggw-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--un-ggw-slate-dot);
 }
-.ggw-tag.ok {
-  color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+.ggw-tag.primary,
+.ggw-tag[data-tone="lavender"] {
+  border-color: var(--un-ggw-lavender-border);
+  background: var(--un-ggw-lavender-fill);
+  color: var(--un-ggw-lavender-text);
 }
-.ggw-tag.warn {
-  color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 48%, transparent);
-  background: color-mix(in srgb, var(--warn) 10%, var(--sheet));
+.ggw-tag.primary::before,
+.ggw-tag[data-tone="lavender"]::before {
+  background: var(--un-ggw-lavender-dot);
 }
-.ggw-tag.bad {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
-  background: color-mix(in srgb, var(--danger) 10%, var(--sheet));
+.ggw-tag.ok,
+.ggw-tag[data-tone="mint"] {
+  border-color: var(--un-ggw-mint-border);
+  background: var(--un-ggw-mint-fill);
+  color: var(--un-ggw-mint-text);
 }
-.ggw-tag.plan {
-  color: var(--ink);
-  border-color: var(--line-2);
+.ggw-tag.ok::before,
+.ggw-tag[data-tone="mint"]::before {
+  background: var(--un-ggw-mint-dot);
+}
+.ggw-tag.warn,
+.ggw-tag[data-tone="amber"] {
+  border-color: var(--un-ggw-amber-border);
+  background: var(--un-ggw-amber-fill);
+  color: var(--un-ggw-amber-text);
+}
+.ggw-tag.warn::before,
+.ggw-tag[data-tone="amber"]::before {
+  background: var(--un-ggw-amber-dot);
+}
+.ggw-tag.bad,
+.ggw-tag[data-tone="sakura"] {
+  border-color: var(--un-ggw-sakura-border);
+  background: var(--un-ggw-sakura-fill);
+  color: var(--un-ggw-sakura-text);
+}
+.ggw-tag.bad::before,
+.ggw-tag[data-tone="sakura"]::before {
+  background: var(--un-ggw-sakura-dot);
+}
+.ggw-tag.plan,
+.ggw-tag[data-tone="sky"] {
+  border-color: var(--un-ggw-sky-border);
+  background: var(--un-ggw-sky-fill);
+  color: var(--un-ggw-sky-text);
+}
+.ggw-tag.plan::before,
+.ggw-tag[data-tone="sky"]::before {
+  background: var(--un-ggw-sky-dot);
 }
 
-/* Compact bordered per-account quota cards with horizontal bars (Step 3) */
+/* Compact bordered per-account quota cards with horizontal bars + mini SVG rings (Step 3) */
 .ggw-quota-toolbar {
   display: flex;
   align-items: center;
@@ -167,13 +341,15 @@
   display: grid;
   gap: 8px;
   align-content: start;
-  padding: 10px 12px;
+  padding: 11px 13px;
   border-radius: 10px;
   border: 1px solid var(--line-2);
   background: var(--sheet-2);
+  transition: border-color .16s ease, background-color .16s ease;
 }
 .ggw-quota-card.is-primary {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
+  border-color: color-mix(in srgb, var(--un-ggw-lavender-dot) 62%, var(--line-2));
+  background: color-mix(in srgb, var(--un-ggw-lavender-fill) 14%, var(--sheet-2));
 }
 .ggw-quota-card-head {
   display: flex;
@@ -181,8 +357,8 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
+  padding-bottom: 7px;
+  border-bottom: 1px dashed var(--line-2);
 }
 .ggw-quota-card-title {
   font: 600 12.5px/1.3 var(--mono);
@@ -193,11 +369,11 @@
   white-space: nowrap;
   flex: 1 1 auto;
 }
-.ggw-qbars { display: grid; gap: 7px; }
-.ggw-qbar { display: grid; gap: 3px; }
+.ggw-qbars { display: grid; gap: 8px; }
+.ggw-qbar { display: grid; gap: 4px; }
 .ggw-qbar-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
@@ -207,8 +383,14 @@
   color: var(--ink-soft);
   font-weight: 500;
 }
+.ggw-qbar-val-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .ggw-qbar-val {
   font: 11.5px/1.3 var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-soft);
   white-space: nowrap;
 }
@@ -217,7 +399,7 @@
   font-weight: 600;
 }
 .ggw-qbar-track {
-  height: 6px;
+  height: 7px;
   width: 100%;
   border-radius: 999px;
   background: var(--sheet-3);
@@ -227,53 +409,81 @@
 .ggw-qbar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
-  transition: width .2s ease;
+  background: var(--un-ggw-mint-dot);
+  transition: width .22s ease;
 }
-.ggw-qbar-fill.warn { background: var(--warn); }
-.ggw-qbar-fill.bad { background: var(--danger); }
+.ggw-qbar-fill.warn { background: var(--un-ggw-amber-dot); }
+.ggw-qbar-fill.bad { background: var(--un-ggw-sakura-dot); }
+
+.ggw-ring-svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: block;
+}
+.ggw-ring-track {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 2.3;
+}
+.ggw-ring-arc {
+  fill: none;
+  stroke: var(--un-ggw-mint-dot);
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset .22s ease;
+}
+.ggw-ring-arc.warn { stroke: var(--un-ggw-amber-dot); }
+.ggw-ring-arc.bad { stroke: var(--un-ggw-sakura-dot); }
+
 .ggw-qbar-foot {
   font-size: 11px;
   line-height: 1.35;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-dim);
 }
 .ggw-quota-card-foot {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  border-top: 1px dashed var(--line-2);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-dim);
 }
 .ggw-quota-err {
   font-size: 12px;
   line-height: 1.4;
-  color: var(--danger);
+  color: var(--un-ggw-sakura-text);
   word-break: break-word;
 }
 .ggw-tier-notice {
   margin: 4px 0 6px;
-  padding: 8px 10px;
+  padding: 8px 11px;
   border-radius: 8px;
   border: 1px solid var(--line-2);
   background: var(--sheet-2);
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .ggw-tier-notice.warn {
-  border-color: color-mix(in srgb, var(--warn) 50%, var(--line-2));
-  background: color-mix(in srgb, var(--warn) 10%, var(--sheet-2));
+  border-color: var(--un-ggw-amber-border);
+  background: color-mix(in srgb, var(--un-ggw-amber-fill) 32%, var(--sheet-2));
+  color: var(--ink);
 }
 .ggw-tier-notice.ok {
-  border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2));
-  background: color-mix(in srgb, var(--ok) 7%, var(--sheet-2));
+  border-color: var(--un-ggw-mint-border);
+  background: color-mix(in srgb, var(--un-ggw-mint-fill) 28%, var(--sheet-2));
+  color: var(--ink);
 }
 .ggw-tier-inline {
   font-size: 11.5px;
   line-height: 1.45;
-  color: var(--warn);
+  font-variant-numeric: tabular-nums;
+  color: var(--un-ggw-amber-text);
 }
 .ggw-manual-route {
   display: flex;
@@ -282,10 +492,10 @@
   justify-content: space-between;
   gap: 8px 12px;
   margin: 4px 0 6px;
-  padding: 8px 10px;
+  padding: 8px 11px;
   border-radius: 8px;
-  border: 1px dashed var(--line-2);
-  background: var(--sheet-2);
+  border: 1px dashed var(--un-ggw-lavender-border);
+  background: color-mix(in srgb, var(--un-ggw-lavender-fill) 22%, var(--sheet-2));
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink-soft);
@@ -297,8 +507,45 @@
   flex: 1 1 220px;
 }
 
+.ggw-billing-card {
+  display: grid;
+  gap: 10px;
+  margin: 6px 0 10px;
+}
+.ggw-billing-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+}
+.ggw-pricing-group {
+  margin: 12px 0;
+}
+.ggw-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 12px 18px;
+}
+
+@container (max-width: 520px) {
+  .ggw-quota-cards,
+  .ggw-two-col,
+  .ggw-pricing-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ggw-panel *,
+  .ggw-panel *::before,
+  .ggw-panel *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 /* The model-settings panel owns multimodal toggles too. Hide the host's duplicate
-   switch only after our toggles render inside this connection's flow. */
+ * "Accept images" checkbox once our unified switches render in this gateway flow. */
 .connection-flow:has(.ggw-input-switches > .connection-toggle)
   > .connection-step > .connection-section > .foldbody > .connection-toggle {
   display: none;

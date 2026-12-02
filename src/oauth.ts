@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
 import { join } from 'node:path';
 import { proxyFetch } from './http.ts';
 import { maskEmail } from './redact.ts';
@@ -160,7 +160,7 @@ interface PendingSession {
   authUrl: string;
   targetAccountId?: string;
   forceAccountSelect: boolean;
-  server: Server;
+  servers: Server[];
   timer: ReturnType<typeof setTimeout>;
   done: Promise<void>;
   resolveDone: () => void;
@@ -589,7 +589,7 @@ export class DesktopOAuth {
   private closePending(session: PendingSession | undefined): void {
     if (!session || this.pending !== session) return;
     clearTimeout(session.timer);
-    session.server.close();
+    for (const server of session.servers) server.close();
     this.pending = undefined;
   }
 
@@ -653,7 +653,7 @@ export class DesktopOAuth {
     void doneResolvers.promise.catch(() => {});
 
     let session!: PendingSession;
-    const server = createServer((request, response) => {
+    const onRequest: RequestListener = (request, response) => {
       response.setHeader('Cache-Control', 'no-store');
       response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
       response.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -673,13 +673,16 @@ export class DesktopOAuth {
       session.consumed = true;
       response.end('OAuth callback received. Return to the desktop application for the login result.');
       void this.finishAuthorization(session, url.searchParams.get('code'), url.searchParams.has('error'), signal);
-    });
+    };
+
+    const primaryHost = callbackHost === '[::1]' ? '::1' : '127.0.0.1';
+    const server = createServer(onRequest);
+    const servers: Server[] = [server];
 
     try {
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
-        if (callbackHost === '127.0.0.1') server.listen(0, '127.0.0.1', resolve);
-        else server.listen(0, () => resolve());
+        server.listen(0, primaryHost, () => resolve());
       });
     } catch (error) {
       server.close();
@@ -690,6 +693,22 @@ export class DesktopOAuth {
     if (!address || typeof address === 'string') {
       server.close();
       throw new Error('Unable to bind OAuth loopback callback');
+    }
+
+    // For localhost, optionally bind an IPv6 loopback companion on the same port so ::1 works without wildcard exposure.
+    if (callbackHost === 'localhost') {
+      const ipv6Server = createServer(onRequest);
+      const boundIpv6 = await new Promise<boolean>((resolve) => {
+        ipv6Server.once('error', () => {
+          ipv6Server.close();
+          resolve(false);
+        });
+        ipv6Server.listen(address.port, '::1', () => resolve(true));
+      });
+      if (boundIpv6) {
+        ipv6Server.unref();
+        servers.push(ipv6Server);
+      }
     }
     const redirectUri = `http://${callbackHost}:${address.port}${callbackPath}`;
     const url = httpUrl(this.config.authEndpoint);
@@ -721,7 +740,7 @@ export class DesktopOAuth {
     session = {
       epoch, state, verifier, redirectUri, expectedPath, authUrl: url.href,
       targetAccountId, forceAccountSelect,
-      server, timer, done: doneResolvers.promise, resolveDone: doneResolvers.resolve, rejectDone: doneResolvers.reject, consumed: false,
+      servers, timer, done: doneResolvers.promise, resolveDone: doneResolvers.resolve, rejectDone: doneResolvers.reject, consumed: false,
     };
     this.pending = session;
     return { url: session.authUrl, redirectUri: session.redirectUri };

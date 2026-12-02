@@ -441,6 +441,9 @@ export const GEMINI_GATEWAY = {
         }
         return catalog.refresh();
       },
+      stop: async () => {
+        oauth.auth.cancelLogin();
+      },
       listModels: async () => {
         const cur = current();
         const curCfg = configuration(cur);
