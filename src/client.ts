@@ -5,7 +5,16 @@ import { requestJson } from 'cortico/providers/transport/response-http.ts';
 import { canonicalMime } from './catalog.ts';
 import { gatewayFrames } from './frames.ts';
 import { createHttp2Connector, createProxyFetchFor, type Http2Connector } from './http.ts';
-import { isOfficialGeminiBaseUrl } from './options.ts';
+import {
+  isOfficialGeminiBaseUrl,
+  resolveEffectiveHistoryMedia,
+  type EffectiveHistoryMediaMode,
+  type HistoryMediaMode,
+} from './options.ts';
+import {
+  OFFICIAL_INLINE_HISTORY_SOFT_LIMIT_BYTES,
+  pruneHistoricalInlineMedia,
+} from './media-history.ts';
 import { GatewayError, inspectHttpError, isRobinTermsError, SerialQueue, sleepAbortable } from './queue.ts';
 import {
   isRobinGrpcRoute,
@@ -73,6 +82,7 @@ export interface GatewayClientOptions {
   authHeader?: string;
   authPrefix?: string;
   temporaryChat?: boolean;
+  historyMedia?: HistoryMediaMode;
   uploadAttachment?: UploadAttachment;
   deleteConversation?: (conversationId: string) => Promise<void>;
   encodeRequest?: (request: GeminiRequest, upload: UploadAttachment | undefined, temporaryChat: boolean) => Promise<unknown>;
@@ -147,7 +157,7 @@ class RobinDowngradeError extends GatewayError {
   readonly detail: string;
 
   constructor(detail: string) {
-    super(503, 'generation', { detail: `Robin routing differed from requested model (${detail})` });
+    super(409, 'generation', { detail: `Robin routing differed from requested model (${detail})` });
     this.detail = detail;
   }
 }
@@ -171,6 +181,10 @@ export class GatewayClient {
 
   get gatewayProtocol(): GatewayProtocol {
     return this.protocol;
+  }
+
+  get effectiveHistoryMedia(): EffectiveHistoryMediaMode {
+    return resolveEffectiveHistoryMedia(this.protocol, this.base, this.options.historyMedia);
   }
 
   private async headers(force: boolean, accountId?: string): Promise<Headers> {
@@ -772,6 +786,8 @@ export class GatewayClient {
 
       let transientFailovers = 0;
       let timeoutFailovers = 0;
+      let transportFailovers = 0;
+      let downgradeFailovers = 0;
       let singleAccountTransientRetries = 0;
 
       for (let accountIndex = 0; accountIndex < accountCandidates.length; accountIndex++) {
@@ -877,7 +893,14 @@ export class GatewayClient {
               return;
             }
 
-            body ??= requestJson(await encode(input, this.upload(headers, signal), this.options.temporaryChat ?? true));
+            if (body === undefined) {
+              const upload = this.upload(headers, signal);
+              const preparedInput = pruneHistoricalInlineMedia(input, {
+                mode: this.effectiveHistoryMedia,
+                maxInlineBytes: upload ? undefined : OFFICIAL_INLINE_HISTORY_SOFT_LIMIT_BYTES,
+              });
+              body = requestJson(await encode(preparedInput, upload, this.options.temporaryChat ?? true));
+            }
             signal.throwIfAborted();
             headers.set('Content-Type', headers.get('Content-Type') ?? 'application/json');
             headers.set(
@@ -942,27 +965,41 @@ export class GatewayClient {
             }
             if (!signal.aborted && !observed && error instanceof RobinDowngradeError) {
               if (accountId) this.options.auth?.onAccountDowngrade?.(accountId, error.detail);
+              const maxDowngradeFailovers = strict ? 1 : 2;
+              const canFailoverDowngrade = allowDowngradeFailover && downgradeFailovers < maxDowngradeFailovers;
               this.options.onRobinTransientError?.({
                 accountId,
                 detail: error.message,
-                action: allowDowngradeFailover ? 'failover' : 'fail',
+                action: canFailoverDowngrade ? 'failover' : 'fail',
               });
-              if (allowDowngradeFailover) {
+              if (canFailoverDowngrade) {
+                downgradeFailovers += 1;
                 failoverToNext = true;
                 break;
               }
               throw error;
             }
             if (!signal.aborted && !observed && error instanceof RobinTransientError) {
+              // Deterministic 422 safety/policy refusals are prompt-level rejections:
+              // never failover to backup accounts or burn extra quota re-submitting the same prompt.
+              if (error.status === 422) {
+                this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'fail' });
+                throw error;
+              }
               const backup = nextBackupIndex();
-              if (backup !== -1 && transientFailovers < 4) {
+              const isTimeoutTransient = error.status === 504;
+              const canFailoverTransient = backup !== -1 && (
+                isTimeoutTransient ? timeoutFailovers < 1 : transientFailovers < 2
+              );
+              if (canFailoverTransient) {
                 accountIndex = backup - 1;
-                transientFailovers += 1;
+                if (isTimeoutTransient) timeoutFailovers += 1;
+                else transientFailovers += 1;
                 this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'failover' });
                 failoverToNext = true;
                 break;
               }
-              if (accountIndex === 0 && singleAccountTransientRetries < 1) {
+              if (!isTimeoutTransient && accountIndex === 0 && singleAccountTransientRetries < 1) {
                 singleAccountTransientRetries += 1;
                 this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'retry' });
                 await sleepAbortable(this.options.robinTransientRetryDelayMs ?? 500, signal);
@@ -985,9 +1022,10 @@ export class GatewayClient {
                 || isPreOutput502
               );
             if (accountId && isFailoverStatus && !signal.aborted) {
-              // Cap pre-output 504 failovers to at most one healthy backup per request;
+              // Cap pre-output 504 and 502 failovers to at most one healthy backup per request;
               // recheck live cooldowns after the failed attempt.
               if (isPreOutput504 && timeoutFailovers > 0) throw error;
+              if (isPreOutput502 && transportFailovers > 0) throw error;
               const transportOnly = acceptRoutedOutput
                 && (isPreOutput502 || isPreOutput504)
                 && !isTermsError
@@ -1001,11 +1039,12 @@ export class GatewayClient {
                 || hasHealthyBackup;
               if (!observed && backup !== -1 && eligible) {
                 if (isPreOutput504) timeoutFailovers += 1;
+                if (isPreOutput502) transportFailovers += 1;
                 accountIndex = backup - 1;
                 failoverToNext = true;
                 break;
               }
-              if (isPreOutput504) throw error;
+              if (isPreOutput504 || isPreOutput502) throw error;
             }
             throw error;
           } finally {

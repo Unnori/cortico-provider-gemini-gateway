@@ -214,6 +214,7 @@ export const GEMINI_GATEWAY = {
       ...options,
       get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
       get strictModelRouting() { return configuration(current()).strictModelRouting; },
+      get historyMedia() { return configuration(current()).historyMedia; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
       connectHttp2: (origin, h2Opts) => createHttp2Connector(configuration(current()).proxyUrl)(origin, h2Opts),
@@ -266,13 +267,13 @@ export const GEMINI_GATEWAY = {
           if (curCfg.protocol === 'robin') {
             oauth.markAccountTermsAccepted(accountId);
           }
-          if (oauth.auth.listAccounts().length > 1) {
-            oauth.markAccountCooldown(accountId, ROBIN_DOWNGRADE_COOLDOWN_MS, `路由与所选不符：${detail}`);
-          }
+          const cooldownMs = oauth.auth.listAccounts().length > 1
+            ? oauth.recordAccountDowngradeCooldown(accountId, detail)
+            : ROBIN_DOWNGRADE_COOLDOWN_MS;
           host.log.warn('Robin routing differed from requested model; trying another account', {
             accountId,
             detail,
-            cooldownSec: Math.round(ROBIN_DOWNGRADE_COOLDOWN_MS / 1000),
+            cooldownSec: Math.round(cooldownMs / 1000),
           });
           const now = Date.now();
           if (curCfg.protocol === 'robin' && now - (downgradeRefreshAt.get(accountId) ?? 0) > 60_000) {

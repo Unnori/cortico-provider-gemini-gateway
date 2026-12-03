@@ -382,7 +382,7 @@ function isSyntheticEventFrameTurn(turn: GeminiRequest['contents'][number]): boo
 }
 
 function hasAbortedRoundToolMarker(turn: GeminiRequest['contents'][number] | undefined): boolean {
-  if (!turn || turn.role !== 'user') return false;
+  if (!turn || (turn.role ?? 'user') !== 'user') return false;
   for (const part of turn.parts) {
     const response = record(part.functionResponse?.response);
     const output = typeof response?.output === 'string' ? response.output : '';
@@ -392,11 +392,16 @@ function hasAbortedRoundToolMarker(turn: GeminiRequest['contents'][number] | und
   return false;
 }
 
+function hasPlainUserText(turn: GeminiRequest['contents'][number]): boolean {
+  return (turn.role ?? 'user') === 'user'
+    && turn.parts.some(part => typeof part.text === 'string' && part.text.trim().length > 0);
+}
+
 function isIntermediateToolTurn(
   turn: GeminiRequest['contents'][number],
   nextTurn: GeminiRequest['contents'][number] | undefined,
 ): boolean {
-  if (turn.role !== 'model' || !nextTurn || nextTurn.role !== 'user') return false;
+  if (turn.role !== 'model' || !nextTurn || (nextTurn.role ?? 'user') !== 'user') return false;
   let hasFunctionCall = false;
   for (const part of turn.parts) {
     if (part.thought) continue;
@@ -409,6 +414,10 @@ function isIntermediateToolTurn(
     return false;
   }
   if (!hasFunctionCall) return false;
+  // `toGeminiInput` merges consecutive `tool` and `user` messages into one `role: 'user'`
+  // turn, while pure `tool` responses never emit plain `text` parts. Presence of non-empty
+  // user text indicates a new user turn after the previous round ended.
+  if (hasPlainUserText(nextTurn)) return false;
   return nextTurn.parts.some(part => Boolean(part.functionResponse));
 }
 
@@ -418,12 +427,17 @@ function isIntermediateToolTurn(
  */
 export function findLatestMediaBatchStart(contents: GeminiRequest['contents']): number {
   let start = contents.length;
+  let sawPlainUserTurn = false;
   for (let i = contents.length - 1; i >= 0; i--) {
     const turn = contents[i];
+    if ((turn.role ?? 'user') === 'user') {
+      if (hasPlainUserText(turn)) sawPlainUserTurn = true;
+      start = i;
+      continue;
+    }
     if (
-      turn.role === 'user'
-      || isSyntheticEventFrameTurn(turn)
-      || isIntermediateToolTurn(turn, contents[i + 1])
+      isSyntheticEventFrameTurn(turn)
+      || (!sawPlainUserTurn && isIntermediateToolTurn(turn, contents[i + 1]))
       || (turn.role === 'model' && hasAbortedRoundToolMarker(contents[i + 1]))
     ) {
       start = i;

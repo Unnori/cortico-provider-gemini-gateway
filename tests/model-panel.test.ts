@@ -793,4 +793,61 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     await new Promise(resolve => setTimeout(resolve, 15));
     expect(bar.hidden).toBe(true);
   });
+
+  it('renders historical media policy controls for Official API / Web2API and read-only note for Robin', async () => {
+    let settings = makeSettings({
+      model: 'gemini-2.5-pro',
+      protocol: 'gemini',
+      isOfficialGemini: true,
+      historyMedia: 'auto',
+      effectiveHistoryMedia: 'all',
+      mirrorSubscriptionSpend: null,
+      estimateRobinTokens: null,
+    });
+    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
+      if (method === 'history-media-save') {
+        const mode = String(((args?.[0] ?? {}) as Record<string, unknown>).mode ?? 'auto') as 'auto' | 'latest' | 'all';
+        settings = makeSettings({
+          ...settings,
+          historyMedia: mode,
+          effectiveHistoryMedia: mode === 'auto' ? 'all' : mode,
+        });
+      }
+      return settings;
+    });
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true, initialHostModel: 'gemini-2.5-pro' });
+    cleanups.push(fx.dispose);
+
+    const box = fx.root.querySelector('.ggw-history-media')!;
+    expect(box.hidden).toBe(false);
+    expect(box.querySelector('.ggw-tag')!.textContent).toContain('保留历史');
+    expect(box.querySelector('button[data-history-media="auto"]')!.getAttribute('aria-checked')).toBe('true');
+
+    const latestBtn = box.querySelector('button[data-history-media="latest"]')!;
+    latestBtn.dispatchEvent(new Event('click'));
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    expect(invoke).toHaveBeenCalledWith('history-media-save', [{ name: 'gemini-main', mode: 'latest' }]);
+    expect(box.querySelector('.ggw-tag')!.textContent).toContain('仅发本轮');
+    expect(box.querySelector('button[data-history-media="latest"]')!.getAttribute('aria-checked')).toBe('true');
+
+    // Robin shows quiet read-only note without segmented buttons
+    settings = makeSettings({ protocol: 'robin', historyMedia: 'auto', effectiveHistoryMedia: 'latest' });
+    fx.intervals[0]();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    expect(box.hidden).toBe(false);
+    expect(box.classList.contains('is-note')).toBe(true);
+    expect(box.querySelectorAll('button')).toHaveLength(0);
+
+    // Hides completely when all media inputs are disabled
+    settings = makeSettings({
+      protocol: 'gemini',
+      attachmentsEnabled: false,
+      inputs: settings.inputs.map(item => ({ ...item, enabled: false })),
+    });
+    fx.intervals[0]();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    expect(box.hidden).toBe(true);
+  });
 });

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.15 · 历史附件裁剪、配额降级冷却与重试止损优化
+
+🛡️ 聚焦多模态与多号池场景的配额止损与稳定性提升，减少大上下文下的无效重传、重复重试与高频降级探测：
+- **官方 Gemini API / Web2API / 自定义 RPC 历史附件裁剪与 WebUI 设置（`options.historyMedia`）**：
+  - 新增 `options.historyMedia`（`'auto' | 'latest' | 'all'`）并在 WebUI 第 3 步「模型输入与计价」面板新增分段开关与实时生效标签；`auto` 策略下 Web2API 与自定义 RPC 默认 `latest`（跳过历史轮 `readBlob` 读盘与 `uploadEndpoint` 重传，替换为固定占位符），官方 Gemini API 默认 `all` 以保留跨轮识图与热缓存前缀，并在未配置自定义上传端点时自动启用 18 MiB 内联体积软上限兜底（超限时从最旧历史轮确定性降级，保护当前轮附件与 `thoughtSignature`）。
+- **修复合并用户轮时的旧附件漏截断**：
+  - `findLatestMediaBatchStart()` 与 `isIntermediateToolTurn()` 识别 `toGeminiInput()` 合并已完成 `tool` 回执与新 `user` 文本的场景，防止旧轮媒体跨越轮次边界漏带进新对话，同时兼容 Gemini REST 省略 `role` 默认视为 `user` 的输入格式。
+- **收紧 Robin 内外层重试叠加与 `422` 安全拒绝止损**：
+  - 下调单次请求内层切换上限（`504` 最多切换 1 个健康备用号且单号不再内层重跑，`503`/`502` 最多切换 2 个备用号，`RobinDowngradeError` 改为不可重试 `409`）；`CustomGeminiProvider.respond()` 在已消耗多次生成尝试或单次尝试已超时/出字时将外层 `GenerationError` 降级为不可重试 `424`（完整保留各次尝试真实状态），避免与宿主外层重试叠乘放大。
+  - 识别到 `422` 上游安全/政策模板拒答时继续拦截以防污染对话历史，但不再向备用账号 `failover` 或重复提交同一请求。
+- **配额降级冷却对齐 5h 重置时间、避让已耗尽账号与 `end_turn` 同轮提示**：
+  - 连续降级冷却升级为 `5m -> 15m -> 30m` 退避（2 秒去重，正常成功后清零）；配额类降级（`downgradeReason` `2 / 3 / 6`）在已知 5 小时/周余量 `<= 5%` 时自动对齐至 `resetsAt`（封顶 `60m`，后台 `queryQuota()` 刷新确认耗尽时即时延长冷却），且 `failover` / `round-robin` 路由自动避开已知未重置的已耗尽账号。
+  - 当请求工具列表声明了 `end_turn` 时，在 Robin `<tool_protocol>` 末尾补充温和提示，允许无需等待回执即可结束本轮时同轮附带 `end_turn`，减少单独为收尾重发整套上下文的空转轮次。
+
 ## 0.2.14 · 安全加固、Robin 分层收流与 Unnori 视觉升级
 
 🔒 加固本地 OAuth 与传输安全，收束 Robin 权限核对、影子观测与分层收流改进（[#8](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/8)、[#9](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/9)、[#10](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/10)，关闭 [#7](https://github.com/Unnori/cortico-provider-gemini-gateway/issues/7)），并升级图标、WebUI 样式与双语文档：

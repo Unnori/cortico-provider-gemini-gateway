@@ -67,7 +67,7 @@
 | **自定义 RPC** | 自写网关与定制路由 / 鉴权格式 | API Key 或自定义 OAuth / Secret 映射 | ⚠️ | ⚠️ |
 
 - **四种账号调度 + 双窗口额度环**：支持主备故障转移（`failover`）、轮询（`round-robin`）、周额度余量优先（`least-used`）与 5 小时窗口余量优先（`least-used-5h`），并在 WebUI 实时渲染 5h 与周额度双进度环，支持「剩余额度 / 已用用量」一键互切。
-- **原生多模态与长对话瘦身**：覆盖图片（含 GIF/HEIC）、音频（MP3/WAV/OGG/M4A/FLAC）、视频（MP4/WebM/MOV）与 PDF/文本；同批次工具续轮自动复用 10 分钟 SHA-256 上传缓存，已完结的旧轮媒体自动降级为轻量占位，并剥离旧思考链与 Schema 冗余样板。
+- **原生多模态与历史附件瘦身**：覆盖图片（含 GIF/HEIC）、音频（MP3/WAV/OGG/M4A/FLAC）、视频（MP4/WebM/MOV）与 PDF/文本；同批次工具续轮自动复用 10 分钟 SHA-256 上传缓存，新增 `options.historyMedia` 与 WebUI 分段开关（Web2API / RPC 默认仅发本轮且跳过历史读盘，官方 API 默认保留历史并附带 18 MB 内联防爆兜底），同时剥离旧思考链与 Schema 冗余样板。
 - **官方接口自动对齐**：切到官方 Gemini API 时不附带非官方 `temporary_chat` 字段，自动区分 Gemini 2.5 `thinkingBudget` 与 Gemini 3/4 `thinkingLevel`，并在多轮工具调用间缓存透传 `thoughtSignature`。
 
 > <img src="https://img.sqnori.com/stickers/Nori_idea.webp" width="58" align="left" alt="Nori 亮起小灯泡" />
@@ -82,7 +82,7 @@
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.14`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
+   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.15`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
 3. 安装完成后重启 Coopanion，在 **模型供应商 → 新建** 中选中本扩展。
 4. 在 WebUI 连接配置页 **第一步** 点选目标模式，再按面板引导完成第二步鉴权与 **「测试连接」**：
    - **Robin 模式**：粘入你自己准备好的桌面 OAuth 客户端 JSON，点击 **「保存 OAuth 配置」** 后点击 **「打开浏览器认证」**。
@@ -153,6 +153,7 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 | `proxyUrl` | 跟随系统代理 | 独立 HTTP/混合代理端口或完整 URL（如 `7890`） |
 | `temporaryChat` | Robin/反代 `true`，官方 `false` | 会话模式是否标记无痕；配置 `deleteEndpoint` 后将在结束或中断后尝试删除 |
 | `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | 自动随协议启用 | 控制是否发送附件及按媒体类型细分开关 |
+| `historyMedia` | `'auto'` | 历史附件发送策略：`'auto'`（官方 API 保留历史含 18 MB 兜底，Web2API / RPC / Robin 仅发本轮）、`'latest'` 或 `'all'` |
 | `strictModelRouting` | `false` | 按单账号授权目录选号，并在收到完成确认且核对模型归属后再交付可见内容 |
 | `acceptRoutedOutput` | `false` | 换模或归属不明时保留有效正文与闭合工具调用，配合分层空闲收流避免长悬停 |
 | `robinIdleShadow` | `false` | 只读记录各窗口候选收尾时机与晚到帧分类统计 |

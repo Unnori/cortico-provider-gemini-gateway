@@ -67,7 +67,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 | **Custom RPC** | Self-written gateways & custom endpoint layouts | API Key, custom OAuth, or env `secretHeaders` | ⚠️ | ⚠️ |
 
 - **Four Pool Routing Strategies + Dual Quota Rings**: Route across accounts by `failover`, `round-robin`, `least-used` (weekly remaining first), or `least-used-5h` (5-hour window remaining first), rendered as circular SVG gauges with one-click Remaining / Used switching.
-- **Native Multimodal & Long-Turn Context Trimming**: Supports images (including GIF/HEIC), audio (MP3/WAV/OGG/M4A/FLAC), video (MP4/WebM/MOV), and PDF/text; intermediate tool turns reuse the 10-minute SHA-256 upload cache while completed turns replace older media with lightweight placeholders, strip prior thinking chains, and remove schema boilerplate.
+- **Native Multimodal & Historical Media Trimming**: Supports images (including GIF/HEIC), audio (MP3/WAV/OGG/M4A/FLAC), video (MP4/WebM/MOV), and PDF/text; intermediate tool turns reuse the 10-minute SHA-256 upload cache, while `options.historyMedia` and its WebUI selector trim completed turns' media cleanly (Web2API / RPC default to `latest` skipping historical disk reads, Official API defaults to `all` with an 18 MB inline payload safeguard).
 - **Official `v1beta` Fidelity**: Automatically omits non-standard `temporary_chat` on Google's official endpoint, adapts between Gemini 2.5 `thinkingBudget` and Gemini 3/4 `thinkingLevel`, and preserves `thoughtSignature` across multi-turn tool calls.
 
 > <img src="https://img.sqnori.com/stickers/Nori_idea.webp" width="58" align="left" alt="Nori lightbulb idea" />
@@ -82,7 +82,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
    ```text
    cortico-provider-gemini-gateway
    ```
-   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.14`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
+   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.15`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
 4. Select your protocol mode in Step 1 of the WebUI panel, complete Step 2 credentials, and click **Test connection**:
    - **Robin mode**: Paste your own desktop OAuth client JSON, click **Save OAuth config**, then click **Open browser auth**.
@@ -153,6 +153,7 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 | `proxyUrl` | Follows system proxy | Dedicated HTTP/mixed proxy port or URL (e.g. `7890`) |
 | `temporaryChat` | `true` (Robin/RPC), `false` (Official) | Ephemeral session flag; triggers `deleteEndpoint` cleanup when configured |
 | `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Global and per-media multimodal upload toggles |
+| `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
 | `acceptRoutedOutput` | `false` | Accept rerouted/unattributed streams with closed-tool commits and tiered idle timers |
 | `robinIdleShadow` | `false` | Passive monotonic-clock logging of candidate idle cutoffs and late upstream frames |

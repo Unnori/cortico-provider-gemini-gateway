@@ -113,6 +113,8 @@ var modelSettingsPanel = {
     switches.style.cssText = "display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0";
     switches.setAttribute("role", "group");
     switches.setAttribute("aria-label", en ? "Accepted input types" : zhHant ? "\u63A5\u53D7\u7684\u8F38\u5165\u985E\u578B" : "\u63A5\u53D7\u7684\u8F93\u5165\u7C7B\u578B");
+    const historyMediaBox = ui.h("div", "ggw-history-media");
+    historyMediaBox.hidden = true;
     const formatDetails = ui.h("details", "ggw-details");
     formatDetails.append(
       ui.h("summary", null, en ? "Declared formats" : zhHant ? "\u6AA2\u8996\u6A21\u578B\u8072\u660E\u7684\u683C\u5F0F" : "\u67E5\u770B\u6A21\u578B\u58F0\u660E\u7684\u683C\u5F0F"),
@@ -147,7 +149,7 @@ var modelSettingsPanel = {
       raw,
       applyBtn
     );
-    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, formatDetails, info, mirror, fields, actions, advanced);
+    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, historyMediaBox, formatDetails, info, mirror, fields, actions, advanced);
     let state;
     let fingerprint = "";
     let pricingFingerprint = "";
@@ -401,6 +403,66 @@ var modelSettingsPanel = {
           toggle.addEventListener("change", () => void saveSwitch("input-save", toggle, { kind: setting.kind }), { signal: ctx.signal });
           switches.append(wrapper);
         }
+        historyMediaBox.replaceChildren();
+        const anyMediaEnabled = next.attachmentsEnabled && next.inputs.some((item) => item.enabled);
+        if (!anyMediaEnabled) {
+          historyMediaBox.hidden = true;
+        } else if (next.protocol === "robin") {
+          historyMediaBox.hidden = false;
+          historyMediaBox.className = "ggw-history-media is-note";
+          historyMediaBox.append(ui.h("p", "tdesc", en ? "Historical media: Robin protocol always sends only the current turn's attachments and omits earlier turns." : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u5354\u8B70\u56FA\u5B9A\u50C5\u767C\u9001\u76EE\u524D\u8F2A\u6B21\u7684\u9644\u4EF6\uFF0C\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u820A\u9644\u4EF6\u81EA\u52D5\u7701\u7565\u3002" : "\u5386\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u534F\u8BAE\u56FA\u5B9A\u4EC5\u53D1\u9001\u5F53\u524D\u8F6E\u6B21\u7684\u9644\u4EF6\uFF0C\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u65E7\u9644\u4EF6\u81EA\u52A8\u7701\u7565\u3002"));
+        } else {
+          historyMediaBox.hidden = false;
+          historyMediaBox.className = "ggw-history-media";
+          const configuredMode = next.historyMedia ?? "auto";
+          const effectiveMode = next.effectiveHistoryMedia ?? (next.isOfficialGemini ? "all" : "latest");
+          const head = ui.h("div", "ggw-history-media-head");
+          const titleEl = ui.h("span", "ggw-history-media-title", en ? "Historical media" : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u50B3\u9001\u7B56\u7565" : "\u5386\u53F2\u9644\u4EF6\u53D1\u9001\u7B56\u7565");
+          const effectiveTag = ui.h(
+            "span",
+            effectiveMode === "latest" ? "ggw-tag ok" : "ggw-tag plan",
+            effectiveMode === "latest" ? en ? "Active: Latest turn only" : zhHant ? "\u76EE\u524D\u751F\u6548\uFF1A\u50C5\u767C\u672C\u8F2A" : "\u5F53\u524D\u751F\u6548\uFF1A\u4EC5\u53D1\u672C\u8F6E" : en ? "Active: Keep history" : zhHant ? "\u76EE\u524D\u751F\u6548\uFF1A\u4FDD\u7559\u6B77\u53F2" : "\u5F53\u524D\u751F\u6548\uFF1A\u4FDD\u7559\u5386\u53F2"
+          );
+          head.append(titleEl, effectiveTag);
+          const seg = ui.h("div", "ggw-seg");
+          seg.setAttribute("role", "radiogroup");
+          seg.setAttribute("aria-label", en ? "Historical media policy" : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u50B3\u9001\u7B56\u7565" : "\u5386\u53F2\u9644\u4EF6\u53D1\u9001\u7B56\u7565");
+          const choices = [
+            { mode: "auto", label: en ? "Auto" : zhHant ? "\u81EA\u52D5" : "\u81EA\u52A8" },
+            { mode: "latest", label: en ? "Latest turn only" : zhHant ? "\u50C5\u767C\u672C\u8F2A" : "\u4EC5\u53D1\u672C\u8F6E" },
+            { mode: "all", label: en ? "Keep history" : zhHant ? "\u4FDD\u7559\u6B77\u53F2" : "\u4FDD\u7559\u5386\u53F2" }
+          ];
+          for (const choice of choices) {
+            const active = configuredMode === choice.mode;
+            const btn = ui.button(choice.label, {
+              size: "sm",
+              onClick: () => {
+                if (choice.mode !== configuredMode) void saveHistoryMedia(choice.mode);
+              }
+            });
+            btn.classList.add("ggw-seg-btn");
+            if (active) btn.classList.add("is-active");
+            btn.setAttribute("role", "radio");
+            btn.setAttribute("aria-checked", active ? "true" : "false");
+            btn.setAttribute("data-history-media", choice.mode);
+            seg.append(btn);
+          }
+          let descText;
+          if (configuredMode === "auto") {
+            if (next.isOfficialGemini) {
+              descText = en ? 'Auto (Official Gemini API keeps history): preserves cross-turn visual recall and warm prompt cache prefixes with an 18 MB inline payload safeguard; choose "Latest turn only" to cut bandwidth and cold-cache cost.' : zhHant ? "\u81EA\u52D5\uFF08\u5B98\u65B9 Gemini API \u9810\u8A2D\u4FDD\u7559\u6B77\u53F2\uFF09\uFF1A\u4FDD\u7559\u8DE8\u8F2A\u539F\u5716\u8FFD\u554F\u8207\u71B1\u5FEB\u53D6\u524D\u7DB4\uFF0C\u4E26\u9644\u5E36 18 MB \u5167\u806F\u9AD4\u7A4D\u515C\u5E95\u9632 413\uFF1B\u9AD8\u983B\u622A\u5716\u7701\u6D41\u53EF\u5207\u300C\u50C5\u767C\u672C\u8F2A\u300D\u3002" : "\u81EA\u52A8\uFF08\u5B98\u65B9 Gemini API \u9ED8\u8BA4\u4FDD\u7559\u5386\u53F2\uFF09\uFF1A\u4FDD\u7559\u8DE8\u8F6E\u539F\u56FE\u8FFD\u95EE\u4E0E\u70ED\u7F13\u5B58\u524D\u7F00\uFF0C\u5E76\u9644\u5E26 18 MB \u5185\u8054\u4F53\u79EF\u515C\u5E95\u9632 413\uFF1B\u9AD8\u9891\u622A\u56FE\u7701\u6D41\u53EF\u5207\u300C\u4EC5\u53D1\u672C\u8F6E\u300D\u3002";
+            } else {
+              descText = en ? `Auto (Web2API / RPC sends latest turn only): replaces completed turns' media with placeholders and skips re-reading/re-uploading old files; choose "Keep history" for cross-turn image comparison.` : zhHant ? "\u81EA\u52D5\uFF08Web2API\uFF0FRPC \u9810\u8A2D\u50C5\u767C\u672C\u8F2A\uFF09\uFF1A\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u820A\u9644\u4EF6\u66FF\u63DB\u70BA\u4F54\u4F4D\u7B26\u4E14\u8DF3\u904E\u91CD\u50B3\uFF0C\u964D\u4F4E\u983B\u5BEC\u8207\u53CD\u4EE3\u6D88\u8017\uFF1B\u9700\u8DE8\u8F2A\u5C0D\u6BD4\u539F\u5716\u6642\u53EF\u5207\u300C\u4FDD\u7559\u6B77\u53F2\u300D\u3002" : "\u81EA\u52A8\uFF08Web2API\uFF0FRPC \u9ED8\u8BA4\u4EC5\u53D1\u672C\u8F6E\uFF09\uFF1A\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u65E7\u9644\u4EF6\u66FF\u6362\u4E3A\u5360\u4F4D\u7B26\u4E14\u8DF3\u8FC7\u91CD\u4F20\uFF0C\u964D\u4F4E\u5E26\u5BBD\u4E0E\u53CD\u4EE3\u6D88\u8017\uFF1B\u9700\u8DE8\u8F6E\u5BF9\u6BD4\u539F\u56FE\u65F6\u53EF\u5207\u300C\u4FDD\u7559\u5386\u53F2\u300D\u3002";
+            }
+          } else if (configuredMode === "latest") {
+            descText = en ? "Latest turn only: omits earlier completed turns' media with fixed placeholders and skips disk reads, keeping prompt prefixes stable after the next turn while cutting bandwidth and cold-cache cost." : zhHant ? "\u50C5\u767C\u672C\u8F2A\uFF1A\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u9644\u4EF6\u66FF\u63DB\u70BA\u56FA\u5B9A\u4F54\u4F4D\u7B26\u4E26\u8DF3\u904E\u8B80\u76E4\uFF0C\u5F8C\u7E8C\u8F2A\u6B21\u5FEB\u53D6\u524D\u7DB4\u4FDD\u6301\u7A69\u5B9A\uFF0C\u5927\u5E45\u964D\u4F4E\u6D41\u91CF\u8207\u5FEB\u53D6\u904E\u671F\u91CD\u7B97\u6210\u672C\u3002" : "\u4EC5\u53D1\u672C\u8F6E\uFF1A\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u9644\u4EF6\u66FF\u6362\u4E3A\u56FA\u5B9A\u5360\u4F4D\u7B26\u5E76\u8DF3\u8FC7\u8BFB\u76D8\uFF0C\u540E\u7EED\u8F6E\u6B21\u7F13\u5B58\u524D\u7F00\u4FDD\u6301\u7A33\u5B9A\uFF0C\u5927\u5E45\u964D\u4F4E\u6D41\u91CF\u4E0E\u7F13\u5B58\u8FC7\u671F\u91CD\u7B97\u6210\u672C\u3002";
+          } else {
+            descText = en ? "Keep history: sends historical inline media for cross-turn inspection, with an automatic 18 MB inline safeguard (oldest turns downgraded first) when no upload endpoint is configured." : zhHant ? "\u4FDD\u7559\u6B77\u53F2\uFF1A\u96A8\u6703\u8A71\u4FDD\u7559\u6B77\u53F2\u9644\u4EF6\u4EE5\u652F\u63F4\u8DE8\u8F2A\u8B58\u5716\uFF1B\u672A\u8A2D\u5B9A\u81EA\u8A02\u4E0A\u50B3\u7AEF\u9EDE\u6642\u81EA\u52D5\u555F\u7528 18 MB \u5167\u806F\u9AD4\u7A4D\u515C\u5E95\uFF08\u8D85\u9650\u6642\u512A\u5148\u964D\u7D1A\u6700\u820A\u6B77\u53F2\u8F2A\uFF09\u3002" : "\u4FDD\u7559\u5386\u53F2\uFF1A\u968F\u4F1A\u8BDD\u4FDD\u7559\u5386\u53F2\u9644\u4EF6\u4EE5\u652F\u6301\u8DE8\u8F6E\u8BC6\u56FE\uFF1B\u672A\u914D\u7F6E\u81EA\u5B9A\u4E49\u4E0A\u4F20\u7AEF\u70B9\u65F6\u81EA\u52A8\u542F\u7528 18 MB \u5185\u8054\u4F53\u79EF\u515C\u5E95\uFF08\u8D85\u9650\u65F6\u4F18\u5148\u964D\u7EA7\u6700\u65E7\u5386\u53F2\u8F6E\uFF09\u3002";
+          }
+          const desc = ui.h("p", "tdesc", descText);
+          desc.style.margin = "0";
+          historyMediaBox.append(head, seg, desc);
+        }
         mirror.replaceChildren();
         if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean") {
           const robinBillingBox = ui.h("div", "ggw-account-card ggw-billing-card");
@@ -582,6 +644,25 @@ var modelSettingsPanel = {
       } finally {
         if (state) renderManualRoute(state);
       }
+    }
+    async function saveHistoryMedia(mode) {
+      if (!state || ctx.signal.aborted) return;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke("history-media-save", [{ name, mode }]);
+        if (ctx.signal.aborted) return;
+        state = next;
+        if (seq === mutationSeq) {
+          fingerprint = "";
+          paint(next, { skipPricingFields: jsonDirty || rateDirty });
+          status.textContent = en ? "Connection draft updated (click Save below)" : zhHant ? "\u5DF2\u66F4\u65B0\u7AEF\u9EDE\u8349\u7A3F\uFF08\u8ACB\u9EDE\u64CA\u9801\u9762\u5E95\u90E8\u300C\u5132\u5B58\u300D\u751F\u6548\uFF09" : "\u5DF2\u66F4\u65B0\u7AEF\u70B9\u8349\u7A3F\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
+          status.classList.remove("bad");
+        }
+      }, () => {
+        if (state) {
+          fingerprint = "";
+          paint(state, { skipPricingFields: jsonDirty || rateDirty });
+        }
+      });
     }
     async function saveSwitch(method, toggle, args = {}) {
       if (!state || ctx.signal.aborted) {

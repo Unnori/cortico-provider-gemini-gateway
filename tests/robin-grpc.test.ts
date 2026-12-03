@@ -2077,7 +2077,7 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     }
   });
 
-  it('intercepts HTTP 200 Robin safety/policy refusals (including 2-frame replacement), fails over across accounts, and throws 422 without polluting history', async () => {
+  it('intercepts HTTP 200 Robin safety/policy refusals (including 2-frame replacement), throws 422 without failing over backup accounts or polluting history', async () => {
     // 1. Unit classification checks (positives and negatives).
     expect(classifyRobinCannedRejection("I'm just a language model and can't help with that.")).toBe('safety-refusal');
     expect(classifyRobinCannedRejection(
@@ -2134,11 +2134,9 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
 
         if (mode === 'multi-3-failover-ok') {
           if (attemptNo === 1) {
-            send("I'm just a language model and can't help with that.");
-            send('It appears this one would go against my [guidelines](https://gemini.google/policy-guidelines/). Is there something else I can try for you?', true);
+            send('I seem to be encountering an error. Can I try something else for you?', true);
           } else if (attemptNo === 2) {
-            send("I'm just a language model and can't help with that.");
-            send("I'm unable to assist with that particular request, as it may go against my [guidelines](https://gemini.google/policy-guidelines/).", true);
+            send('Sorry, something went wrong. Please try your request again.', true);
           } else {
             send('<tool_call>{"name":"wechat_send","args":{"text":"三号账号正常接力回复！"}}</tool_call>', true);
           }
@@ -2147,9 +2145,9 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
           send('It appears this one would go against my [guidelines](https://gemini.google/policy-guidelines/). Is there something else I can try for you?', true);
         } else if (mode === 'single-retry-ok') {
           if (attemptNo === 1) {
-            send("I'm just a language model and can't help with that.", true);
+            send('I seem to be encountering an error. Can I try something else for you?', true);
           } else {
-            send('<tool_call>{"name":"wechat_send","args":{"text":"单号重试避开外审啦！"}}</tool_call>', true);
+            send('<tool_call>{"name":"wechat_send","args":{"text":"单号重试避开临时错误啦！"}}</tool_call>', true);
           }
         } else if (mode === 'single-persistent') {
           send('That request may go against my [guidelines](https://gemini.google/policy-guidelines/).', true);
@@ -2216,7 +2214,8 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
         { accountId: 'acct_2', action: 'failover' },
       ]);
 
-      // 3. Persistent refusal across 3-account pool emits zero chunks and throws status 422.
+      // 3. Policy refusal in 3-account pool emits zero chunks, throws 422 directly on acct_1,
+      //    and NEVER fails over to backup accounts (protecting acct_2 and acct_3).
       mode = 'multi-3-persistent';
       callCount = 0;
       seenTokens.length = 0;
@@ -2230,16 +2229,14 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
           emittedOnFail.push(chunk);
         }
       })()).rejects.toMatchObject({ status: 422 });
-      expect(callCount).toBe(3);
-      expect(seenTokens).toEqual(['Bearer tok-acct_1', 'Bearer tok-acct_2', 'Bearer tok-acct_3']);
+      expect(callCount).toBe(1);
+      expect(seenTokens).toEqual(['Bearer tok-acct_1']);
       expect(emittedOnFail).toEqual([]);
       expect(transientEvents.map(e => ({ accountId: e.accountId, action: e.action }))).toEqual([
-        { accountId: 'acct_1', action: 'failover' },
-        { accountId: 'acct_2', action: 'failover' },
-        { accountId: 'acct_3', action: 'fail' },
+        { accountId: 'acct_1', action: 'fail' },
       ]);
 
-      // 4. Single-account refusal retries once cleanly and throws 422 when persistent.
+      // 4. Single-account transient 503 retries once cleanly; safety 422 fails fast without re-submitting.
       const singleEvents: { action: string }[] = [];
       const singleClient = new GatewayClient({
         baseUrl,
@@ -2257,7 +2254,7 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
         contents: [{ role: 'user', parts: [{ text: 'retry' }] }],
       }));
       expect(singleRecovered.flatMap(c => c.candidates?.[0]?.content?.parts ?? [])).toEqual([
-        { functionCall: { name: 'wechat_send', args: { text: '单号重试避开外审啦！' } } },
+        { functionCall: { name: 'wechat_send', args: { text: '单号重试避开临时错误啦！' } } },
       ]);
       expect(callCount).toBe(2);
       expect(singleEvents).toEqual([{ action: 'retry' }]);
@@ -2269,8 +2266,8 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
         model: 'gemini-4-neon',
         contents: [{ role: 'user', parts: [{ text: 'still blocked' }] }],
       }))).rejects.toMatchObject({ status: 422 });
-      expect(callCount).toBe(2);
-      expect(singleEvents).toEqual([{ action: 'retry' }, { action: 'fail' }]);
+      expect(callCount).toBe(1);
+      expect(singleEvents).toEqual([{ action: 'fail' }]);
 
       // 5. Frame-1 refusal replaced by Frame-2 normal text drops Frame 1 completely.
       mode = 'frame2-recovered-text';

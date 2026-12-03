@@ -22,7 +22,10 @@ import { nativeChatInput, requestSpec, requestTools } from 'cortico/providers/tr
 import { chatMeters } from 'cortico/providers/transport/response-meters.ts';
 import { canonicalMime, geminiModelId } from './catalog.ts';
 import { GatewayClient, type GatewayAttempt } from './client.ts';
+import { omittedMediaPlaceholder, pruneHistoricalInlineMedia } from './media-history.ts';
+import type { EffectiveHistoryMediaMode } from './options.ts';
 import { GatewayError } from './queue.ts';
+import { findLatestMediaBatchStart } from './robin-stream-helpers.ts';
 import type { GeminiPart, GeminiRequest } from './shim.ts';
 import { record } from './state.ts';
 
@@ -80,11 +83,18 @@ export function toGeminiInput(
   request: Request, options: GenerateOptions, host: Pick<ProviderHost, 'readBlob' | 'keepThinking'>,
   accepts: (mime: string) => boolean,
   thoughtSignatures?: ReadonlyMap<string, string>,
+  historyMedia: EffectiveHistoryMediaMode = 'all',
 ): GeminiRequest {
   const spec = requestSpec(request, options);
   const system: GeminiPart[] = [];
   const contents: GeminiRequest['contents'] = [];
   const names = new Map<string, string>();
+  const deferredBlobs: {
+    turn: GeminiRequest['contents'][number];
+    part: GeminiPart;
+    handle: string;
+    mimeType: string;
+  }[] = [];
   for (const message of nativeChatInput(request, options)) {
     if (message.role === 'system') {
       if (message.content) system.push({ text: message.content });
@@ -122,17 +132,58 @@ export function toGeminiInput(
       if (!accepts(media.mimeType)) throw new Error(`Gemini gateway model does not accept ${media.mimeType}`);
       parts.push({ inlineData: media });
     }
+    const pendingForMessage: { part: GeminiPart; handle: string; mimeType: string }[] = [];
     for (const ref of message.blobs ?? []) {
       const mimeType = canonicalMime(ref.mime);
       if (!accepts(mimeType)) continue;
-      const data = host.readBlob(ref.handle);
-      if (data) parts.push({ inlineData: { mimeType, data: data.toString('base64') } });
+      if (historyMedia === 'latest') {
+        const part: GeminiPart = { inlineData: { mimeType, data: '' } };
+        parts.push(part);
+        pendingForMessage.push({ part, handle: ref.handle, mimeType });
+      } else {
+        const data = host.readBlob(ref.handle);
+        if (data) parts.push({ inlineData: { mimeType, data: data.toString('base64') } });
+      }
     }
     if (!parts.length) continue;
     const role = message.role === 'assistant' ? 'model' : 'user';
     const last = contents.at(-1);
-    if (role === 'user' && last?.role === role) last.parts.push(...parts);
-    else contents.push({ role, parts });
+    let targetTurn: GeminiRequest['contents'][number];
+    if (role === 'user' && last?.role === role) {
+      last.parts.push(...parts);
+      targetTurn = last;
+    } else {
+      targetTurn = { role, parts };
+      contents.push(targetTurn);
+    }
+    for (const entry of pendingForMessage) {
+      deferredBlobs.push({ turn: targetTurn, ...entry });
+    }
+  }
+  if (historyMedia === 'latest' && deferredBlobs.length > 0) {
+    const cutoff = findLatestMediaBatchStart(contents);
+    const turnIndices = new Map(contents.map((turn, index) => [turn, index]));
+    const droppedParts = new Set<GeminiPart>();
+    for (const entry of deferredBlobs) {
+      const turnIndex = turnIndices.get(entry.turn) ?? 0;
+      if (turnIndex < cutoff) {
+        delete entry.part.inlineData;
+        entry.part.text = omittedMediaPlaceholder(entry.mimeType);
+      } else {
+        const data = host.readBlob(entry.handle);
+        if (data) {
+          entry.part.inlineData = { mimeType: entry.mimeType, data: data.toString('base64') };
+        } else {
+          droppedParts.add(entry.part);
+        }
+      }
+    }
+    if (droppedParts.size > 0) {
+      for (let i = contents.length - 1; i >= 0; i--) {
+        contents[i].parts = contents[i].parts.filter(part => !droppedParts.has(part));
+        if (!contents[i].parts.length) contents.splice(i, 1);
+      }
+    }
   }
   const tools = requestTools(request);
   const generationConfig: NonNullable<GeminiRequest['generationConfig']> = {};
@@ -145,13 +196,14 @@ export function toGeminiInput(
   if (request.top_p != null) generationConfig.topP = request.top_p;
   if (request.text?.format && request.text.format.type !== 'text') generationConfig.responseMimeType = 'application/json';
   if (request.text?.format?.type === 'json_schema') generationConfig.responseJsonSchema = request.text.format.schema;
-  return {
+  const result: GeminiRequest = {
     model: geminiModelId(spec.model), contents, ...(system.length && { systemInstruction: { parts: system } }),
     ...(tools?.length && { tools: [{ functionDeclarations: tools.map(tool => ({
       name: tool.name, description: tool.description, parametersJsonSchema: tool.parameters,
     })) }] }),
     toolConfig: toolConfig(request.tool_choice), generationConfig,
   };
+  return historyMedia === 'latest' ? pruneHistoricalInlineMedia(result, { mode: 'latest' }) : result;
 }
 
 function count(value: unknown, fallback = 0): number {
@@ -416,7 +468,14 @@ export class CustomGeminiProvider extends BaseProvider {
       };
     });
     try {
-      const input = toGeminiInput(request, options, this.host, this.prepare(model), this.thoughtSignatures);
+      const input = toGeminiInput(
+        request,
+        options,
+        this.host,
+        this.prepare(model),
+        this.thoughtSignatures,
+        this.client.effectiveHistoryMedia,
+      );
       if (!/^gemini-[\w.:-]+$/.test(input.model)) throw new Error('Configure a Gemini model ID for this gateway');
       const usedCallIds = new Set<string>();
       for (const turn of input.contents) {
@@ -459,15 +518,35 @@ export class CustomGeminiProvider extends BaseProvider {
       return { response, origin, attempts: attemptsFor(response) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const status = error instanceof GatewayError
+      let status = error instanceof GatewayError
         ? error.status
         : /Complete desktop OAuth login/i.test(message)
           ? 401
           : /Configure a Gemini model ID|does not accept|Unsupported Gemini|Invalid Gemini|function output has no preceding/i.test(message)
             ? 400
             : 0;
+      const snapshot = assembly.snapshot();
+      // Prevent inner × outer retry amplification on Robin:
+      // Cortico Core automatically resubmits `GenerationError` when `status === 0 || 429 || >= 500`.
+      // Once GatewayClient already spent multiple Robin attempts, or a single Robin attempt already
+      // timed out / generated wire text without a partial output to resume, demote the outer
+      // GenerationError status to non-retryable 424 while keeping every attempt's real status in `attempts`.
+      if (this.client.gatewayProtocol === 'robin' && status >= 500 && !options.signal?.aborted) {
+        const generationAttempts = attempts.filter(attempt => attempt.status !== 401);
+        const alreadyRetriedInternally = generationAttempts.length > 1;
+        const singleAttemptAlreadySpent = generationAttempts.length === 1 && !snapshot && (
+          status === 504
+          || generationAttempts[0].robinRouting?.firstWireTextMs !== undefined
+          || generationAttempts[0].robinRouting?.streamEnd === 'idle'
+          || generationAttempts[0].robinRouting?.streamEnd === 'deadline'
+          || generationAttempts[0].robinRouting?.streamEnd === 'upstream_deadline'
+        );
+        if (alreadyRetriedInternally || singleAttemptAlreadySpent) {
+          status = 424;
+        }
+      }
       const body = error instanceof GatewayError ? error.body : '';
-      throw new GenerationError(message, attemptsFor(null), assembly.snapshot(), origin, status, body, { cause: error });
+      throw new GenerationError(message, attemptsFor(null), snapshot, origin, status, body, { cause: error });
     }
   }
 }

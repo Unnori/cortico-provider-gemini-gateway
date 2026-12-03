@@ -1,4 +1,5 @@
 import type { WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
+import type { HistoryMediaMode } from '../options.ts';
 import type { InputKind, ModelSettings } from './model-settings.ts';
 import { subscribePanelSync } from './panel-sync.ts';
 
@@ -66,6 +67,9 @@ export const modelSettingsPanel: WebUiPanel = {
     switches.setAttribute('role', 'group');
     switches.setAttribute('aria-label', en ? 'Accepted input types' : zhHant ? '接受的輸入類型' : '接受的输入类型');
 
+    const historyMediaBox = ui.h('div', 'ggw-history-media');
+    historyMediaBox.hidden = true;
+
     const formatDetails = ui.h('details', 'ggw-details');
     formatDetails.append(
       ui.h('summary', null, en ? 'Declared formats' : zhHant ? '檢視模型聲明的格式' : '查看模型声明的格式'),
@@ -124,7 +128,7 @@ export const modelSettingsPanel: WebUiPanel = {
       applyBtn,
     );
 
-    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, formatDetails, info, mirror, fields, actions, advanced);
+    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, historyMediaBox, formatDetails, info, mirror, fields, actions, advanced);
 
     let state: ModelSettings | undefined;
     let fingerprint = '';
@@ -483,6 +487,95 @@ export const modelSettingsPanel: WebUiPanel = {
         switches.append(wrapper);
       }
 
+      historyMediaBox.replaceChildren();
+      const anyMediaEnabled = next.attachmentsEnabled && next.inputs.some(item => item.enabled);
+      if (!anyMediaEnabled) {
+        historyMediaBox.hidden = true;
+      } else if (next.protocol === 'robin') {
+        historyMediaBox.hidden = false;
+        historyMediaBox.className = 'ggw-history-media is-note';
+        historyMediaBox.append(ui.h('p', 'tdesc', en
+          ? 'Historical media: Robin protocol always sends only the current turn\'s attachments and omits earlier turns.'
+          : zhHant
+            ? '歷史附件策略：Robin 協議固定僅發送目前輪次的附件，已完成輪次的舊附件自動省略。'
+            : '历史附件策略：Robin 协议固定仅发送当前轮次的附件，已完成轮次的旧附件自动省略。'));
+      } else {
+        historyMediaBox.hidden = false;
+        historyMediaBox.className = 'ggw-history-media';
+        const configuredMode: HistoryMediaMode = next.historyMedia ?? 'auto';
+        const effectiveMode = next.effectiveHistoryMedia ?? (next.isOfficialGemini ? 'all' : 'latest');
+        const head = ui.h('div', 'ggw-history-media-head');
+        const titleEl = ui.h('span', 'ggw-history-media-title', en
+          ? 'Historical media'
+          : zhHant
+            ? '歷史附件傳送策略'
+            : '历史附件发送策略');
+        const effectiveTag = ui.h(
+          'span',
+          effectiveMode === 'latest' ? 'ggw-tag ok' : 'ggw-tag plan',
+          effectiveMode === 'latest'
+            ? (en ? 'Active: Latest turn only' : zhHant ? '目前生效：僅發本輪' : '当前生效：仅发本轮')
+            : (en ? 'Active: Keep history' : zhHant ? '目前生效：保留歷史' : '当前生效：保留历史'),
+        );
+        head.append(titleEl, effectiveTag);
+
+        const seg = ui.h('div', 'ggw-seg');
+        seg.setAttribute('role', 'radiogroup');
+        seg.setAttribute('aria-label', en ? 'Historical media policy' : zhHant ? '歷史附件傳送策略' : '历史附件发送策略');
+        const choices: Array<{ mode: HistoryMediaMode; label: string }> = [
+          { mode: 'auto', label: en ? 'Auto' : zhHant ? '自動' : '自动' },
+          { mode: 'latest', label: en ? 'Latest turn only' : zhHant ? '僅發本輪' : '仅发本轮' },
+          { mode: 'all', label: en ? 'Keep history' : zhHant ? '保留歷史' : '保留历史' },
+        ];
+        for (const choice of choices) {
+          const active = configuredMode === choice.mode;
+          const btn = ui.button(choice.label, {
+            size: 'sm',
+            onClick: () => {
+              if (choice.mode !== configuredMode) void saveHistoryMedia(choice.mode);
+            },
+          });
+          btn.classList.add('ggw-seg-btn');
+          if (active) btn.classList.add('is-active');
+          btn.setAttribute('role', 'radio');
+          btn.setAttribute('aria-checked', active ? 'true' : 'false');
+          btn.setAttribute('data-history-media', choice.mode);
+          seg.append(btn);
+        }
+
+        let descText: string;
+        if (configuredMode === 'auto') {
+          if (next.isOfficialGemini) {
+            descText = en
+              ? 'Auto (Official Gemini API keeps history): preserves cross-turn visual recall and warm prompt cache prefixes with an 18 MB inline payload safeguard; choose "Latest turn only" to cut bandwidth and cold-cache cost.'
+              : zhHant
+                ? '自動（官方 Gemini API 預設保留歷史）：保留跨輪原圖追問與熱快取前綴，並附帶 18 MB 內聯體積兜底防 413；高頻截圖省流可切「僅發本輪」。'
+                : '自动（官方 Gemini API 默认保留历史）：保留跨轮原图追问与热缓存前缀，并附带 18 MB 内联体积兜底防 413；高频截图省流可切「仅发本轮」。';
+          } else {
+            descText = en
+              ? 'Auto (Web2API / RPC sends latest turn only): replaces completed turns\' media with placeholders and skips re-reading/re-uploading old files; choose "Keep history" for cross-turn image comparison.'
+              : zhHant
+                ? '自動（Web2API／RPC 預設僅發本輪）：已完成輪次的舊附件替換為佔位符且跳過重傳，降低頻寬與反代消耗；需跨輪對比原圖時可切「保留歷史」。'
+                : '自动（Web2API／RPC 默认仅发本轮）：已完成轮次的旧附件替换为占位符且跳过重传，降低带宽与反代消耗；需跨轮对比原图时可切「保留历史」。';
+          }
+        } else if (configuredMode === 'latest') {
+          descText = en
+            ? 'Latest turn only: omits earlier completed turns\' media with fixed placeholders and skips disk reads, keeping prompt prefixes stable after the next turn while cutting bandwidth and cold-cache cost.'
+            : zhHant
+              ? '僅發本輪：已完成輪次的附件替換為固定佔位符並跳過讀盤，後續輪次快取前綴保持穩定，大幅降低流量與快取過期重算成本。'
+              : '仅发本轮：已完成轮次的附件替换为固定占位符并跳过读盘，后续轮次缓存前缀保持稳定，大幅降低流量与缓存过期重算成本。';
+        } else {
+          descText = en
+            ? 'Keep history: sends historical inline media for cross-turn inspection, with an automatic 18 MB inline safeguard (oldest turns downgraded first) when no upload endpoint is configured.'
+            : zhHant
+              ? '保留歷史：隨會話保留歷史附件以支援跨輪識圖；未設定自訂上傳端點時自動啟用 18 MB 內聯體積兜底（超限時優先降級最舊歷史輪）。'
+              : '保留历史：随会话保留历史附件以支持跨轮识图；未配置自定义上传端点时自动启用 18 MB 内联体积兜底（超限时优先降级最旧历史轮）。';
+        }
+        const desc = ui.h('p', 'tdesc', descText);
+        desc.style.margin = '0';
+        historyMediaBox.append(head, seg, desc);
+      }
+
       mirror.replaceChildren();
       if (typeof next.mirrorSubscriptionSpend === 'boolean' || typeof next.estimateRobinTokens === 'boolean') {
         const robinBillingBox = ui.h('div', 'ggw-account-card ggw-billing-card');
@@ -685,6 +778,26 @@ export const modelSettingsPanel: WebUiPanel = {
       } finally {
         if (state) renderManualRoute(state);
       }
+    }
+
+    async function saveHistoryMedia(mode: HistoryMediaMode) {
+      if (!state || ctx.signal.aborted) return;
+      await runMutation(async (seq) => {
+        const next = await ctx.invoke<ModelSettings>('history-media-save', [{ name, mode }]);
+        if (ctx.signal.aborted) return;
+        state = next;
+        if (seq === mutationSeq) {
+          fingerprint = '';
+          paint(next, { skipPricingFields: jsonDirty || rateDirty });
+          status.textContent = en ? 'Connection draft updated (click Save below)' : zhHant ? '已更新端點草稿（請點擊頁面底部「儲存」生效）' : '已更新端点草稿（请点击页面底部「保存」生效）';
+          status.classList.remove('bad');
+        }
+      }, () => {
+        if (state) {
+          fingerprint = '';
+          paint(state, { skipPricingFields: jsonDirty || rateDirty });
+        }
+      });
     }
 
     async function saveSwitch(

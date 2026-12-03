@@ -133,6 +133,9 @@ interface AccountRuntimeState {
   quota?: QuotaSnapshot;
   cooldownUntil?: number;
   cooldownReason?: string;
+  consecutiveDowngrades?: number;
+  lastDowngradeAt?: number;
+  lastDowngradeIsQuota?: boolean;
   authInvalid?: { reason: string; tokenExpiresAt?: number; since: number };
   lastError?: string;
   quotaError?: string;
@@ -149,7 +152,17 @@ const ROBIN_STATUS_TTL_MS = 5 * 60_000;
 const ROBIN_SELECTION_STATUS_TIMEOUT_MS = 3_000;
 const ROBIN_SELECTION_RECHECK_MS = 30_000;
 const ROBIN_QUOTA_DOWNGRADE_REASONS = new Set([2, 3, 6]);
+const ROBIN_QUOTA_DOWNGRADE_DETAIL_RE = /\bdowngradeReason=(?:2|3|6)\b|\bcode\s+(?:2|3|6)\b/i;
 export const ROBIN_DOWNGRADE_COOLDOWN_MS = 5 * 60_000;
+const ROBIN_DOWNGRADE_BACKOFF_STEPS_MS = [
+  ROBIN_DOWNGRADE_COOLDOWN_MS,
+  15 * 60_000,
+  30 * 60_000,
+] as const;
+const ROBIN_QUOTA_RESET_COOLDOWN_CAP_MS = 60 * 60_000;
+const ROBIN_QUOTA_EXHAUSTED_FALLBACK_COOLDOWN_MS = 30 * 60_000;
+const ROBIN_FIVE_HOUR_EXHAUSTED_THRESHOLD = 5;
+const ROBIN_DOWNGRADE_DEDUPE_MS = 2_000;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -429,6 +442,72 @@ export class GatewayControl {
     rt.lastError = reason;
   }
 
+  private isQuotaWindowExhausted(
+    window: { remainingPercent: number; resetsAt?: string } | undefined,
+    now: number,
+  ): boolean {
+    if (!window || window.remainingPercent > ROBIN_FIVE_HOUR_EXHAUSTED_THRESHOLD) return false;
+    if (window.resetsAt) {
+      const resetAtMs = Date.parse(window.resetsAt);
+      if (Number.isFinite(resetAtMs) && resetAtMs <= now) return false;
+    }
+    return true;
+  }
+
+  private isAccountQuotaExhausted(accountId: string, now = Date.now()): boolean {
+    const rt = this.accountRuntime.get(accountId);
+    if (!rt?.quota) return false;
+    const fiveHour = rt.quota.windows.find(w => w.id === 'fiveHour');
+    const weekly = rt.quota.windows.find(w => w.id === 'weekly');
+    return this.isQuotaWindowExhausted(fiveHour, now) || this.isQuotaWindowExhausted(weekly, now);
+  }
+
+  private computeQuotaResetCooldownMs(rt: AccountRuntimeState, now: number): number | undefined {
+    const fiveHour = rt.quota?.windows.find(w => w.id === 'fiveHour');
+    const weekly = rt.quota?.windows.find(w => w.id === 'weekly');
+    const exhaustedWindow = this.isQuotaWindowExhausted(fiveHour, now)
+      ? fiveHour
+      : this.isQuotaWindowExhausted(weekly, now)
+        ? weekly
+        : undefined;
+    if (!exhaustedWindow) return undefined;
+    const resetMs = exhaustedWindow.resetsAt ? Date.parse(exhaustedWindow.resetsAt) - now : NaN;
+    if (Number.isFinite(resetMs) && resetMs > ROBIN_DOWNGRADE_COOLDOWN_MS) {
+      return Math.min(resetMs + 15_000, ROBIN_QUOTA_RESET_COOLDOWN_CAP_MS);
+    }
+    return ROBIN_QUOTA_EXHAUSTED_FALLBACK_COOLDOWN_MS;
+  }
+
+  /**
+   * Applies escalating cooldown on repeated Robin routing downgrades (5m -> 15m -> 30m),
+   * and aligns quota downgrades (reason 2/3/6) to the cached 5h/weekly reset window (up to 60m)
+   * when remaining quota is already exhausted (<= 5%).
+   */
+  recordAccountDowngradeCooldown(accountId: string, detail: string, isQuotaDowngrade?: boolean): number {
+    const rt = this.ensureRuntime(accountId);
+    const now = Date.now();
+    const quotaDowngrade = isQuotaDowngrade ?? ROBIN_QUOTA_DOWNGRADE_DETAIL_RE.test(detail);
+    const isDuplicateSignal = rt.lastDowngradeAt !== undefined && now - rt.lastDowngradeAt < ROBIN_DOWNGRADE_DEDUPE_MS;
+    if (!isDuplicateSignal) {
+      rt.consecutiveDowngrades = (rt.consecutiveDowngrades ?? 0) + 1;
+      rt.lastDowngradeAt = now;
+    }
+    rt.lastDowngradeIsQuota = Boolean(rt.lastDowngradeIsQuota || quotaDowngrade);
+    const stepIndex = Math.min(
+      Math.max(0, (rt.consecutiveDowngrades ?? 1) - 1),
+      ROBIN_DOWNGRADE_BACKOFF_STEPS_MS.length - 1,
+    );
+    let durationMs = ROBIN_DOWNGRADE_BACKOFF_STEPS_MS[stepIndex];
+    if (rt.lastDowngradeIsQuota) {
+      const quotaResetMs = this.computeQuotaResetCooldownMs(rt, now);
+      if (quotaResetMs !== undefined) durationMs = Math.max(durationMs, quotaResetMs);
+    }
+    if (this.auth.listAccounts().length > 1) {
+      this.markAccountCooldown(accountId, durationMs, `路由与所选不符：${detail}`);
+    }
+    return durationMs;
+  }
+
   markAccountTermsRequired(accountId: string): void {
     this.auth.setAccountTermsStatus(accountId, 'required');
   }
@@ -446,6 +525,9 @@ export class GatewayControl {
     rt.authInvalid = undefined;
     rt.cooldownUntil = undefined;
     rt.cooldownReason = undefined;
+    rt.consecutiveDowngrades = 0;
+    rt.lastDowngradeAt = undefined;
+    rt.lastDowngradeIsQuota = undefined;
     rt.lastError = undefined;
     rt.lastUsedAt = Date.now();
   }
@@ -608,6 +690,16 @@ export class GatewayControl {
         if (weekA !== weekB) return weekB - weekA;
         return 0;
       });
+    }
+
+    // Avoid routing to accounts whose cached 5h/weekly quota is already exhausted (<= 5% and not yet reset)
+    // when non-exhausted healthy backups exist (applies to failover & round-robin as well as least-used).
+    if (orderedHealthy.length > 1) {
+      const nonExhausted = orderedHealthy.filter(a => !this.isAccountQuotaExhausted(a.id, now));
+      if (nonExhausted.length > 0 && nonExhausted.length < orderedHealthy.length) {
+        const exhausted = orderedHealthy.filter(a => this.isAccountQuotaExhausted(a.id, now));
+        orderedHealthy = [...nonExhausted, ...exhausted];
+      }
     }
 
     // Prioritize entitled accounts for tier-restricted models:
@@ -785,18 +877,16 @@ export class GatewayControl {
       if (oldest !== undefined) this.observedRouting.delete(oldest);
     }
     const thinkingClampOnly = isRobinThinkingClampOnly(observation);
+    const isQuotaDowngrade = observation.downgradeReason !== undefined
+      && ROBIN_QUOTA_DOWNGRADE_REASONS.has(observation.downgradeReason);
     const mismatchDetail = thinkingClampOnly
       ? null
       : (detectRobinRoutingMismatch(observation)
-        ?? (observation.downgradeReason !== undefined && ROBIN_QUOTA_DOWNGRADE_REASONS.has(observation.downgradeReason)
+        ?? (isQuotaDowngrade
           ? `code ${observation.downgradeReason}`
           : null));
     if (applyCooldown && accountId && mismatchDetail && this.auth.listAccounts().length > 1) {
-      this.markAccountCooldown(
-        accountId,
-        ROBIN_DOWNGRADE_COOLDOWN_MS,
-        `路由与所选不符 (${mismatchDetail})`,
-      );
+      this.recordAccountDowngradeCooldown(accountId, mismatchDetail, isQuotaDowngrade);
     }
   }
 
@@ -1003,6 +1093,16 @@ export class GatewayControl {
             userTier: snap.userTier,
             expiresAt: Date.now() + ROBIN_STATUS_TTL_MS,
           };
+        }
+        // If this account is currently cooling down from a quota downgrade and the refreshed
+        // snapshot confirms 5h/weekly exhaustion (<= 5%), align cooldown to resetsAt (up to 60m)
+        // immediately so we stop re-probing an exhausted account every 5 minutes.
+        if (orderedAccounts.length > 1 && rt.lastDowngradeIsQuota && this.activeCooldown(rt)) {
+          const now = Date.now();
+          const quotaResetMs = this.computeQuotaResetCooldownMs(rt, now);
+          if (quotaResetMs !== undefined) {
+            rt.cooldownUntil = Math.max(rt.cooldownUntil ?? 0, now + quotaResetMs);
+          }
         }
         const cd = this.activeCooldown(rt);
         return {

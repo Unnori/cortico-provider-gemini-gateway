@@ -624,12 +624,12 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
           accessTokenFor: async id => `tok-${id}`,
         },
       });
-      const res = await consume(client.stream({
+      await expect(consume(client.stream({
         model: 'gemini-4-neon',
         contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-      }));
-      expect(seenTokens).toEqual(['Bearer tok-acct_1', 'Bearer tok-acct_2', 'Bearer tok-acct_3']);
-      expect(res.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe('三号账号正常回复！');
+      }))).rejects.toMatchObject({ status: 422 });
+      // Streaming partial chunks held cleanly; 422 safety refusal stops on acct_1 without burning acct_2/acct_3.
+      expect(seenTokens).toEqual(['Bearer tok-acct_1']);
 
       mode = 'quoted-intact';
       attempt = 0;

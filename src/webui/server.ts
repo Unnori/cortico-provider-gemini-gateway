@@ -57,7 +57,7 @@ function preservedConnectionOptions(
 ): Record<string, unknown> {
   if (!rawOptions) return {};
   const preserved: Record<string, unknown> = {};
-  for (const key of ['oauthProfile', 'accountRouting', 'proxyUrl'] as const) {
+  for (const key of ['oauthProfile', 'accountRouting', 'proxyUrl', 'historyMedia'] as const) {
     if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
   }
   if (!opts?.clearCredentials) {
@@ -394,6 +394,24 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             throw new Error(en ? 'Invalid Robin token estimation setting' : '无效的 Robin 本地 Token 估算设置');
           }
           const next: LLMProviderEntry = { ...entry, options: { ...entry.options, estimateRobinTokens: enabled } };
+          configuration(next);
+          host.save(name, next);
+          return settingsFor(next);
+        }
+        if (method === 'history-media-save') {
+          const mode = raw.mode;
+          if (mode !== 'auto' && mode !== 'latest' && mode !== 'all') {
+            throw new Error(en ? 'Invalid historical media setting' : '无效的历史附件策略设置');
+          }
+          if (configuration(entry).protocol === 'robin') {
+            throw new Error(en
+              ? 'Robin protocol always sends only the current turn attachments'
+              : 'Robin 协议固定仅发送当前轮附件，无需修改历史附件策略');
+          }
+          const options: Record<string, unknown> = { ...entry.options };
+          if (mode === 'auto') delete options.historyMedia;
+          else options.historyMedia = mode;
+          const next: LLMProviderEntry = { ...entry, options };
           configuration(next);
           host.save(name, next);
           return settingsFor(next);

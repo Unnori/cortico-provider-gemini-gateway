@@ -1,7 +1,13 @@
 import type { LLMProviderEntry } from 'cortico/core/types.ts';
 import type { PriceDefinition } from 'cortico/providers/pricebook.ts';
 import { acceptsMime, canonicalMime, type ModelMetadata } from '../catalog.ts';
-import { configuration } from '../options.ts';
+import {
+  configuration,
+  isOfficialGeminiBaseUrl,
+  resolveEffectiveHistoryMedia,
+  type EffectiveHistoryMediaMode,
+  type HistoryMediaMode,
+} from '../options.ts';
 import { automaticPriceForModel, priceBasisForEntry } from '../pricing.ts';
 import { ROBIN_NATIVE_ATTACHMENT_MIMES } from '../robin-grpc.ts';
 import type { RobinRouteSummary } from '../robin-models.ts';
@@ -36,6 +42,9 @@ export interface ModelSettings extends ModelInputs {
   automatic: boolean;
   mirrorSubscriptionSpend: boolean | null;
   estimateRobinTokens: boolean | null;
+  historyMedia?: HistoryMediaMode;
+  effectiveHistoryMedia?: EffectiveHistoryMediaMode;
+  isOfficialGemini?: boolean;
   robinRoute?: RobinRouteSummary;
   definitions: PriceDefinition[];
   overrides: PriceDefinition[];
@@ -128,12 +137,18 @@ export function modelSettings(
   const { accepts: _accepts, ...inputs } = inputCapabilities(entry, meta);
   const mirrorSubscriptionSpend = cfg.protocol === 'robin' ? cfg.mirrorSubscriptionSpend === true : null;
   const estimateRobinTokens = cfg.protocol === 'robin' ? cfg.estimateRobinTokens !== false : null;
+  const historyMedia: HistoryMediaMode = cfg.historyMedia ?? 'auto';
+  const effectiveHistoryMedia = resolveEffectiveHistoryMedia(cfg.protocol, entry.baseUrl, cfg.historyMedia);
+  const isOfficialGemini = cfg.protocol === 'gemini' && isOfficialGeminiBaseUrl(entry.baseUrl);
   return {
     ...inputs,
     configuredContextWindow: entry.spec?.contextWindow ?? null,
     automatic: !matching.length,
     mirrorSubscriptionSpend,
     estimateRobinTokens,
+    historyMedia,
+    effectiveHistoryMedia,
+    isOfficialGemini,
     ...(robinRoute ? { robinRoute } : {}),
     definitions: [...byBasis.values()],
     overrides,

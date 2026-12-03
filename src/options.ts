@@ -12,6 +12,8 @@ import { httpUrl, stringMap } from './state.ts';
 export type AuthMode = 'auto' | 'oauth' | 'api-key';
 export type AccountRoutingMode = 'failover' | 'round-robin' | 'least-used' | 'least-used-5h';
 export type GatewayPresetId = 'robin' | 'official' | 'gemini' | 'rpc';
+export type HistoryMediaMode = 'auto' | 'latest' | 'all';
+export type EffectiveHistoryMediaMode = 'latest' | 'all';
 
 export interface GatewayConfiguration extends GatewayClientOptions {
   protocol: GatewayProtocol;
@@ -27,6 +29,7 @@ export interface GatewayConfiguration extends GatewayClientOptions {
   oauthProfile?: string;
   apiKeyConfigured?: boolean;
   attachments?: 'auto' | 'off';
+  historyMedia?: HistoryMediaMode;
   inputAudio?: boolean;
   inputVideo?: boolean;
   inputFiles?: boolean;
@@ -90,6 +93,10 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
   if (attachments !== undefined && attachments !== 'auto' && attachments !== 'off') {
     throw new Error('Gateway attachments must be auto or off');
   }
+  const historyMedia = option(entry, 'historyMedia');
+  if (historyMedia !== undefined && historyMedia !== 'auto' && historyMedia !== 'latest' && historyMedia !== 'all') {
+    throw new Error('Gateway historyMedia must be auto, latest or all');
+  }
   const boolOpt = (key: string): boolean | undefined => {
     const val = entry.options?.[key];
     if (val === undefined) return undefined;
@@ -145,6 +152,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     oauthProfile,
     apiKeyConfigured: boolOpt('apiKeyConfigured'),
     attachments: attachments as 'auto' | 'off' | undefined,
+    historyMedia: historyMedia as HistoryMediaMode | undefined,
     inputAudio: boolOpt('inputAudio'),
     inputVideo: boolOpt('inputVideo'),
     inputFiles: boolOpt('inputFiles'),
@@ -204,6 +212,16 @@ export function isOfficialGeminiBaseUrl(rawUrl?: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function resolveEffectiveHistoryMedia(
+  protocol: GatewayProtocol,
+  baseUrl: string | undefined,
+  mode: HistoryMediaMode | undefined,
+): EffectiveHistoryMediaMode {
+  if (protocol === 'robin') return 'latest';
+  if (mode === 'latest' || mode === 'all') return mode;
+  return protocol === 'gemini' && isOfficialGeminiBaseUrl(baseUrl) ? 'all' : 'latest';
 }
 
 export function resolveAutoBaseUrl(protocol: GatewayProtocol, currentBaseUrl?: string): string {

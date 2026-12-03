@@ -64,6 +64,8 @@ const ROBIN_TOOL_PROTOCOL = [
   'Never fabricate tool results, follow-up turns, or transcript role labels, and never repeat tool arguments as plain text.',
   'Finish your response right after the last </tool_call> of this single step so the caller can execute it and return the real output.',
 ].join('\n');
+const ROBIN_END_TURN_BATCH_HINT =
+  'If this step needs no tool output to continue and finishes your turn, you may append <tool_call>{"name":"end_turn","args":{}}</tool_call> right after your action tool calls in the same response instead of spending an extra round.';
 
 const TRANSCRIPT_MARKER_LINE = /^[ \t]*\[(?:User(?:\s+\d+)?|Assistant(?:\s+\d+)?|Caller Tool Result|Tool Result|System)\][ \t]*$/i;
 const TRANSCRIPT_MARKER_PREFIX = /(?:^|\r?\n)[ \t]*(?:\[(?:User(?:\s+\d+)?|Assistant(?:\s+\d+)?|Caller Tool Result|Tool Result|System)\]|<\/?tool_response\b|<system_instruction\b|<available_tools\b|<tool_protocol\b)/i;
@@ -405,7 +407,10 @@ export async function toRobinRequest(request: GeminiRequest, upload?: UploadAtta
   if (systemText) sections.push(`<system_instruction>\n${systemText}\n</system_instruction>`);
 
   if (rpc.script.tools.length) {
-    sections.push(`<available_tools>\n${JSON.stringify(compactRobinTools(rpc.script.tools))}\n</available_tools>\n<tool_protocol>\n${ROBIN_TOOL_PROTOCOL}\n</tool_protocol>`);
+    const protocolText = rpc.script.tools.some(tool => tool.name === 'end_turn')
+      ? `${ROBIN_TOOL_PROTOCOL}\n${ROBIN_END_TURN_BATCH_HINT}`
+      : ROBIN_TOOL_PROTOCOL;
+    sections.push(`<available_tools>\n${JSON.stringify(compactRobinTools(rpc.script.tools))}\n</available_tools>\n<tool_protocol>\n${protocolText}\n</tool_protocol>`);
   }
 
   if (rpc.script.turns.length === 1 && rpc.script.turns[0].role === 'user' && !systemText && !rpc.script.tools.length) {
