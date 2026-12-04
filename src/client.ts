@@ -128,6 +128,7 @@ export interface GatewayAttempt {
 
 export interface GatewayStreamOptions {
   signal?: AbortSignal;
+  contextHandles?: ReadonlyMap<GeminiPart, string>;
   onAttempt?: (attempt: GatewayAttempt) => void;
 }
 
@@ -285,7 +286,8 @@ export class GatewayClient {
     headers: Headers,
     signal: AbortSignal,
     accountId?: string,
-  ): Promise<{ request: GeminiRequest; uploader: UploadAttachment | undefined }> {
+    contextHandles?: ReadonlyMap<GeminiPart, string>,
+  ): Promise<{ request: GeminiRequest; uploader: UploadAttachment | undefined; handlesById?: Map<string, string[]> }> {
     const customUploader = this.upload(headers, signal);
     if (customUploader) return { request: input, uploader: customUploader };
 
@@ -369,6 +371,7 @@ export class GatewayClient {
     for (const candidate of candidates) {
       byKey.set(`${candidate.section}:${candidate.turnIndex}:${candidate.partIndex}`, candidate);
     }
+    const handlesById = new Map<string, string[]>();
     const rewriteParts = (section: 'system' | 'turn', turnIndex: number, parts: readonly GeminiPart[]): GeminiPart[] =>
       parts.map((part, partIndex) => {
         if (!part.inlineData) return part;
@@ -384,6 +387,12 @@ export class GatewayClient {
           return { text: `[Attachment omitted: ${reason}]` };
         }
         const cached = this.robinAttachmentCache.get(candidate.cacheKey)!;
+        const handle = contextHandles?.get(part);
+        if (handle) {
+          const handles = handlesById.get(cached.blobId) ?? [];
+          handles.push(handle);
+          handlesById.set(cached.blobId, handles);
+        }
         return { fileData: { fileUri: cached.blobId, mimeType: cached.mimeType } };
       });
 
@@ -400,7 +409,7 @@ export class GatewayClient {
         parts: rewriteParts('turn', turnIndex, turn.parts),
       })),
     };
-    return { request: rewritten, uploader: undefined };
+    return { request: rewritten, uploader: undefined, handlesById };
   }
 
   private estimateRobinUsageMetadata(
@@ -444,11 +453,13 @@ export class GatewayClient {
       completed?: boolean;
       downgraded?: string | null;
       readRouting?: () => RobinAttemptRouting;
+      sentAttachmentHandles?: readonly string[];
     }) => void,
     accountId?: string,
     allowDowngradeFailover = false,
     strict = false,
     acceptRoutedOutput = false,
+    contextHandles?: ReadonlyMap<GeminiPart, string>,
   ): AsyncGenerator<GeminiChunk> {
     const startedAt = performance.now();
     const thinkingCfg = record(input.generationConfig?.thinkingConfig);
@@ -460,7 +471,7 @@ export class GatewayClient {
         && (requestedMode.smartModelSelection || (overrideModeCategory === undefined && !knownRobinModel(input.model)))) {
       throw new GatewayError(400, 'generation', { detail: 'Strict Robin routing requires a known fixed model from the model catalog' });
     }
-    const prepared = await this.prepareRobinGrpcAttachments(input, headers, signal, accountId);
+    const prepared = await this.prepareRobinGrpcAttachments(input, headers, signal, accountId, contextHandles);
     const prompt = await toRobinRequest(prepared.request, prepared.uploader, this.options.temporaryChat ?? true);
     signal.throwIfAborted();
     const attachments: RobinUploadedAttachment[] = (prompt.query.attachments ?? [])
@@ -561,7 +572,12 @@ export class GatewayClient {
       signal,
       ...streamTimeouts,
       connectHttp2: this.h2Connector,
-      onStatus: (httpStatus, requestId) => onMeta({ status: httpStatus, requestId }),
+      onStatus: (httpStatus, requestId) => onMeta({
+        status: httpStatus, requestId,
+        sentAttachmentHandles: prepared.handlesById || !attachments.length
+          ? [...new Set(attachments.flatMap(att => prepared.handlesById?.get(att.blobId) ?? []))]
+          : undefined,
+      }),
       onStreamSummary: summary => { streamSummary = summary; },
       onIdleShadow: this.options.robinIdleShadow ? this.options.onRobinIdleShadow : undefined,
     })) {
@@ -840,6 +856,7 @@ export class GatewayClient {
           let status: number | null = null;
           let requestId: string | null = null;
           let completed = false;
+          let sentAttachmentHandles: readonly string[] | undefined;
           let downgradedDetail: string | null = null;
           let readRouting: (() => RobinAttemptRouting) | undefined;
           try {
@@ -856,7 +873,8 @@ export class GatewayClient {
                 if (meta.completed) completed = true;
                 if (meta.downgraded !== undefined) downgradedDetail = meta.downgraded;
                 if (meta.readRouting) readRouting = meta.readRouting;
-              }, accountId, allowDowngradeFailover, strict, acceptRoutedOutput)) {
+                if (meta.sentAttachmentHandles !== undefined) sentAttachmentHandles = meta.sentAttachmentHandles;
+              }, accountId, allowDowngradeFailover, strict, acceptRoutedOutput, options.contextHandles)) {
                 const holdTool = acceptRoutedOutput && (pending.length > 0
                   || chunk.candidates?.some(candidate => candidate.content?.parts.some(part => part.functionCall)));
                 if (strict || holdTool) pending.push(chunk);
@@ -953,7 +971,12 @@ export class GatewayClient {
             if (accountId) this.options.auth?.onAccountSuccess?.(accountId);
             return;
           } catch (error) {
-            if (error instanceof GatewayError) status = error.status;
+            if (error instanceof GatewayError) {
+              status = error.status;
+              if (sentAttachmentHandles !== undefined && (status === 400 || status === 413)) {
+                error.sentAttachmentHandles = sentAttachmentHandles;
+              }
+            }
             if (error instanceof GatewayError && error.status === 401) {
               this.clearRobinAttachmentCacheFor(accountId);
             }

@@ -1,5 +1,4 @@
-import { canonicalMime } from './catalog.ts';
-import { classifyRobinAttachment, type RobinAttachmentKind } from './robin-grpc.ts';
+import { canonicalMime, classifyRobinAttachment, type RobinAttachmentKind } from './catalog.ts';
 import { record } from './state.ts';
 
 type JsonObject = Record<string, unknown>;

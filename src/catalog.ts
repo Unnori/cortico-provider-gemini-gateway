@@ -65,6 +65,52 @@ const MIME_ALIASES: Record<string, string> = {
   'video/avi': 'video/x-msvideo',
 };
 
+export const ROBIN_ATTACHMENT_EXT: Readonly<Record<string, string>> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  'audio/flac': 'flac',
+  'audio/aac': 'aac',
+  'audio/webm': 'weba',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/mpeg': 'mpeg',
+  'video/x-msvideo': 'avi',
+  'video/x-ms-wmv': 'wmv',
+  'video/x-flv': 'flv',
+  'video/3gpp': '3gp',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'text/csv': 'csv',
+  'application/json': 'json',
+};
+
+export type RobinAttachmentKind = 'image' | 'audio' | 'video' | 'file';
+
+export function classifyRobinAttachment(mimeType: string): { kind: RobinAttachmentKind; ext: string } | undefined {
+  if (!mimeType) return undefined;
+  const norm = canonicalMime(mimeType);
+  const ext = ROBIN_ATTACHMENT_EXT[norm];
+  if (!ext) return undefined;
+  const kind: RobinAttachmentKind = norm.startsWith('image/')
+    ? 'image'
+    : norm.startsWith('audio/')
+      ? 'audio'
+      : norm.startsWith('video/')
+        ? 'video'
+        : 'file';
+  return { kind, ext };
+}
+
 export function canonicalMime(mime: string): string {
   const normalized = mime.split(';', 1)[0].trim().toLowerCase();
   return MIME_ALIASES[normalized] ?? normalized;

@@ -162,6 +162,7 @@ export interface GatewayErrorOptions extends ErrorOptions {
 }
 
 export class GatewayError extends Error {
+  sentAttachmentHandles?: readonly string[];
   readonly status: number;
   readonly body: string;
 

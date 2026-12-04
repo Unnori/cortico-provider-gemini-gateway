@@ -1,3 +1,4 @@
+import { ToolCallStream, unwrapRobinAutoLinks } from './shim.ts';
 import type { DecodedProcessQueryFrame } from './robin-grpc.ts';
 
 const windows = {
@@ -30,22 +31,25 @@ const close = '</tool_call>';
 const routeKeys = ['modelVersion', 'resolvedModeCategory', 'resolvedThinkingLevel',
   'fallback', 'downgradeReason', 'modeVariantId', 'routingVariantId'] as const;
 
-function classifyTail(text: string): Tail | undefined {
+export function classifyRobinTail(text: string): Tail | 'open_tool' | undefined {
   if (!text.trim()) return;
   const start = text.lastIndexOf(open);
   const stop = text.lastIndexOf(close);
-  if (start > stop) return;
+  if (start > stop) return 'open_tool';
   for (let i = 1; i < open.length; i++) {
-    if (text.endsWith(open.slice(0, i))) return;
+    if (text.endsWith(open.slice(0, i))) return 'open_tool';
   }
   if (stop < 0 || text.slice(stop + close.length).trim()) return 'text';
   if (start < 0) return;
+  // Run the delivery parser on this closed snapshot. The last opening marker
+  // can also occur inside a quoted argument, so it is not a reliable boundary.
   try {
-    const tool = JSON.parse(text.slice(start + open.length, stop));
-    if (typeof tool?.name !== 'string' || !tool.name.trim()) return;
-    return tool.name === 'end_turn' ? 'end_turn' : 'tool';
+    const parser = new ToolCallStream();
+    const parts = parser.feed(unwrapRobinAutoLinks(text.trimEnd()));
+    const tool = parts.at(-1)?.functionCall;
+    if (!parser.hasPendingToolMarkup && tool) return tool.name === 'end_turn' ? 'end_turn' : 'tool';
   } catch {
-    return;
+    // Parsing limits/errors belong to delivery. They do not authorize an idle cut.
   }
 }
 
@@ -85,12 +89,13 @@ export class RobinIdleShadow {
     }
   }
 
-  frame(now: number, frame: DecodedProcessQueryFrame): void {
+  frame(now: number, frame: DecodedProcessQueryFrame, tailKind?: ReturnType<typeof classifyRobinTail> | null): void {
     this.advance(now);
     if (frame.text !== undefined && frame.text !== this.body) {
       this.body = frame.text;
       this.since = now;
-      this.kind = classifyTail(this.body);
+      const tail = tailKind === undefined ? classifyRobinTail(this.body) : tailKind;
+      this.kind = tail === 'open_tool' ? undefined : tail ?? undefined;
       this.mark('body');
       const closes = this.body.match(/<\/tool_call>/g)?.length ?? 0;
       if (closes > this.closeCount) this.mark('toolClose');

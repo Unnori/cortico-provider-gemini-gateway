@@ -84,6 +84,7 @@ export function toGeminiInput(
   accepts: (mime: string) => boolean,
   thoughtSignatures?: ReadonlyMap<string, string>,
   historyMedia: EffectiveHistoryMediaMode = 'all',
+  contextHandles?: Map<GeminiPart, string>,
 ): GeminiRequest {
   const spec = requestSpec(request, options);
   const system: GeminiPart[] = [];
@@ -142,7 +143,11 @@ export function toGeminiInput(
         pendingForMessage.push({ part, handle: ref.handle, mimeType });
       } else {
         const data = host.readBlob(ref.handle);
-        if (data) parts.push({ inlineData: { mimeType, data: data.toString('base64') } });
+        if (data) {
+          const part = { inlineData: { mimeType, data: data.toString('base64') } };
+          contextHandles?.set(part, ref.handle);
+          parts.push(part);
+        }
       }
     }
     if (!parts.length) continue;
@@ -172,6 +177,7 @@ export function toGeminiInput(
       } else {
         const data = host.readBlob(entry.handle);
         if (data) {
+          contextHandles?.set(entry.part, entry.handle);
           entry.part.inlineData = { mimeType: entry.mimeType, data: data.toString('base64') };
         } else {
           droppedParts.add(entry.part);
@@ -468,6 +474,7 @@ export class CustomGeminiProvider extends BaseProvider {
       };
     });
     try {
+      const contextHandles = this.client.gatewayProtocol === 'robin' ? new Map<GeminiPart, string>() : undefined;
       const input = toGeminiInput(
         request,
         options,
@@ -475,6 +482,7 @@ export class CustomGeminiProvider extends BaseProvider {
         this.prepare(model),
         this.thoughtSignatures,
         this.client.effectiveHistoryMedia,
+        contextHandles,
       );
       if (!/^gemini-[\w.:-]+$/.test(input.model)) throw new Error('Configure a Gemini model ID for this gateway');
       const usedCallIds = new Set<string>();
@@ -485,7 +493,7 @@ export class CustomGeminiProvider extends BaseProvider {
         }
       }
       const alwaysMintCallId = this.client.gatewayProtocol !== 'gemini';
-      for await (const chunk of this.client.stream(input, { signal: options.signal, onAttempt: attempt => attempts.push(attempt) })) {
+      for await (const chunk of this.client.stream(input, { contextHandles, signal: options.signal, onAttempt: attempt => attempts.push(attempt) })) {
         if (chunk.usageMetadata) nativeUsage = chunk.usageMetadata;
         const metadata: ChunkMeta = { id: chunk.responseId, model: chunk.modelVersion, usage: chunk.usageMetadata && chatUsage(chunk.usageMetadata) };
         const candidate = chunk.candidates?.[0];
@@ -546,7 +554,11 @@ export class CustomGeminiProvider extends BaseProvider {
         }
       }
       const body = error instanceof GatewayError ? error.body : '';
-      throw new GenerationError(message, attemptsFor(null), snapshot, origin, status, body, { cause: error });
+      const failure = new GenerationError(message, attemptsFor(null), snapshot, origin, status, body, { cause: error });
+      if (error instanceof GatewayError && error.sentAttachmentHandles !== undefined) {
+        Object.assign(failure, { sentAttachmentHandles: error.sentAttachmentHandles });
+      }
+      throw failure;
     }
   }
 }

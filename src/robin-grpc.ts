@@ -1,8 +1,9 @@
-import { RobinIdleShadow, type ShadowEnd, type RobinIdleSample } from './robin-idle-shadow.ts';
+import { classifyRobinTail, RobinIdleShadow, type ShadowEnd, type RobinIdleSample } from './robin-idle-shadow.ts';
 import { randomUUID } from 'node:crypto';
 import http2 from 'node:http2';
 import { TextDecoder } from 'node:util';
-import { canonicalMime } from './catalog.ts';
+import { canonicalMime, classifyRobinAttachment, ROBIN_ATTACHMENT_EXT, type RobinAttachmentKind } from './catalog.ts';
+export { classifyRobinAttachment, ROBIN_ATTACHMENT_EXT, type RobinAttachmentKind } from './catalog.ts';
 import { connectHttp2, type Http2Connector } from './http.ts';
 import { GatewayError, isRobinTermsError, sanitizeUpstreamText } from './queue.ts';
 import type { QuotaSnapshot, QuotaWindow } from './quota.ts';
@@ -26,37 +27,7 @@ export const ROBIN_NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set<RobinImageM
   'image/webp',
 ]);
 
-export const ROBIN_ATTACHMENT_EXT: Readonly<Record<string, string>> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'image/heic': 'heic',
-  'image/heif': 'heif',
-  'audio/mpeg': 'mp3',
-  'audio/wav': 'wav',
-  'audio/ogg': 'ogg',
-  'audio/mp4': 'm4a',
-  'audio/flac': 'flac',
-  'audio/aac': 'aac',
-  'audio/webm': 'weba',
-  'video/mp4': 'mp4',
-  'video/webm': 'webm',
-  'video/quicktime': 'mov',
-  'video/mpeg': 'mpeg',
-  'video/x-msvideo': 'avi',
-  'video/x-ms-wmv': 'wmv',
-  'video/x-flv': 'flv',
-  'video/3gpp': '3gp',
-  'application/pdf': 'pdf',
-  'text/plain': 'txt',
-  'text/markdown': 'md',
-  'text/csv': 'csv',
-  'application/json': 'json',
-};
-
 export const ROBIN_NATIVE_ATTACHMENT_MIMES: ReadonlySet<string> = new Set(Object.keys(ROBIN_ATTACHMENT_EXT));
-export type RobinAttachmentKind = 'image' | 'audio' | 'video' | 'file';
 
 const STRICT_MAGIC_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']);
 
@@ -78,21 +49,6 @@ function normalizeRobinMime(mime?: string): string | undefined {
   if (!mime) return undefined;
   const normalized = canonicalMime(mime);
   return normalized || undefined;
-}
-
-export function classifyRobinAttachment(mimeType: string): { kind: RobinAttachmentKind; ext: string } | undefined {
-  const norm = normalizeRobinMime(mimeType);
-  if (!norm) return undefined;
-  const ext = ROBIN_ATTACHMENT_EXT[norm];
-  if (!ext) return undefined;
-  const kind: RobinAttachmentKind = norm.startsWith('image/')
-    ? 'image'
-    : norm.startsWith('audio/')
-      ? 'audio'
-      : norm.startsWith('video/')
-        ? 'video'
-        : 'file';
-  return { kind, ext };
 }
 
 /** Inspects actual magic bytes so mislabeled/corrupted images cannot poison a Robin turn. */
@@ -856,35 +812,6 @@ const ROBIN_PROGRESS_ROUTE_KEYS = [
   'routingVariantId',
 ] as const;
 
-function hasPartialToolOpenPrefix(text: string): boolean {
-  const open = '<tool_call>';
-  for (let len = Math.min(open.length - 1, text.length); len > 0; len--) {
-    if (text.endsWith(open.slice(0, len))) return true;
-  }
-  return false;
-}
-
-function detectToolIdleKind(text: string): 'end_turn' | 'tool' | 'open_tool' | 'none' {
-  const lastOpen = text.lastIndexOf('<tool_call>');
-  const lastClose = text.lastIndexOf('</tool_call>');
-  if (lastOpen >= 0 && lastOpen > lastClose) return 'open_tool';
-  if (hasPartialToolOpenPrefix(text)) return 'open_tool';
-  if (lastClose < 0 || lastOpen < 0) return 'none';
-  const trailing = text.slice(lastClose + '</tool_call>'.length);
-  if (!trailing.trim()) {
-    const inner = text.slice(lastOpen + '<tool_call>'.length, lastClose).trim();
-    try {
-      const parsed = JSON.parse(inner) as { name?: unknown };
-      if (parsed && typeof parsed === 'object' && parsed.name === 'end_turn') {
-        return 'end_turn';
-      }
-    } catch {
-      // Fall through to generic closed tool_call delay.
-    }
-  }
-  return 'tool';
-}
-
 export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGenerator<DecodedProcessQueryFrame> {
   const origin = new URL(options.baseUrl).origin;
   const path = normalizeGrpcPath(options.path ?? ROBIN_GRPC_PROCESS_QUERY);
@@ -929,6 +856,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   let sawCompleted = false;
   let sawVisibleText = false;
   let latestText = '';
+  let tailKind: ReturnType<typeof classifyRobinTail>;
   let latestThought = '';
   const observedRoute = new Map<(typeof ROBIN_PROGRESS_ROUTE_KEYS)[number], string | number>();
   let endedByIdleTimeout = false;
@@ -1048,12 +976,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     if (closed || sawCompleted || !sawVisibleText) return;
     clearTimeout(idleTimer);
     idleTimer = undefined;
-    const toolKind = detectToolIdleKind(latestText);
-    const delay = toolKind === 'end_turn'
+    const delay = tailKind === 'end_turn'
       ? endTurnIdleTimeoutMs
-      : toolKind === 'tool'
+      : tailKind === 'tool'
         ? toolIdleTimeoutMs
-        : toolKind === 'open_tool'
+        : tailKind === 'open_tool'
           ? openToolIdleTimeoutMs
           : textIdleTimeoutMs;
     if (delay <= 0) return;
@@ -1142,7 +1069,6 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       for (const message of reader.push(chunk)) {
         const decoded = decodeProcessQueryFrame(message);
         if (decoded) {
-          shadow?.frame(receivedAt, decoded);
           pushFrame(decoded);
           if (decoded.thought !== undefined && decoded.thought !== latestThought) {
             latestThought = decoded.thought;
@@ -1152,9 +1078,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
             if (decoded.text.length > 0) sawVisibleText = true;
             if (decoded.text !== latestText) {
               latestText = decoded.text;
+              tailKind = classifyRobinTail(latestText);
               madeProgress = true;
             }
           }
+          shadow?.frame(receivedAt, decoded, tailKind ?? null);
           for (const key of ROBIN_PROGRESS_ROUTE_KEYS) {
             const value = decoded[key];
             if (value !== undefined && value !== observedRoute.get(key)) {
