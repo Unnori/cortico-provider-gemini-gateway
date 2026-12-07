@@ -426,8 +426,10 @@ describe('Robin historical attachment boundary and retry stop-loss guards', () =
     const baseUrl = `http://127.0.0.1:${port}`;
 
     try {
+      const realNow = Date.now();
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-12-03T15:30:00.000Z'));
+      const tokenExpiresAt = Math.max(realNow, Date.now()) + 86_400_000;
 
       writeFileSync(join(dir, 'desktop-oauth.json'), JSON.stringify(oauthConfig));
       writeFileSync(join(dir, OAUTH_ACCOUNTS_FILE), JSON.stringify({
@@ -435,8 +437,8 @@ describe('Robin historical attachment boundary and retry stop-loss guards', () =
         profile: profileHash,
         primaryId: 'acct_a',
         accounts: [
-          { id: 'acct_a', accessToken: 'tok-a', refreshToken: 'ra', expiresAt: Date.now() + 86_400_000, email: 'a@example.com', addedAt: '2026-12-01T00:00:00Z' },
-          { id: 'acct_b', accessToken: 'tok-b', refreshToken: 'rb', expiresAt: Date.now() + 86_400_000, email: 'b@example.com', addedAt: '2026-12-01T00:01:00Z' },
+          { id: 'acct_a', accessToken: 'tok-a', refreshToken: 'ra', expiresAt: tokenExpiresAt, email: 'a@example.com', addedAt: '2026-12-01T00:00:00Z' },
+          { id: 'acct_b', accessToken: 'tok-b', refreshToken: 'rb', expiresAt: tokenExpiresAt, email: 'b@example.com', addedAt: '2026-12-01T00:01:00Z' },
         ],
       }));
 

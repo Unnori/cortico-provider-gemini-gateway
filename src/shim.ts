@@ -69,13 +69,14 @@ const ROBIN_END_TURN_BATCH_HINT =
 
 const TRANSCRIPT_MARKER_LINE = /^[ \t]*\[(?:User(?:\s+\d+)?|Assistant(?:\s+\d+)?|Caller Tool Result|Tool Result|System)\][ \t]*$/i;
 const TRANSCRIPT_MARKER_PREFIX = /(?:^|\r?\n)[ \t]*(?:\[(?:User(?:\s+\d+)?|Assistant(?:\s+\d+)?|Caller Tool Result|Tool Result|System)\]|<\/?tool_response\b|<system_instruction\b|<available_tools\b|<tool_protocol\b)/i;
-const PROTOCOL_ECHO_LINE = /^(?:(?:STOP immediately and wait for the caller to return the real tool results\.?|Finish your response right after the last <\/tool_call>[^.\n]*\.?|End your response immediately after the last <\/tool_call>[^.\n]*\.?|Respond now for the latest turn only\.?|Produce only the single next assistant step for the latest turn above\.?|Do NOT repeat tool speech\/arguments in ordinary visible prose\.?|CRITICAL:\s*Native\/internal function-calling channels are DISABLED[^.\n]*\.?)\s*)+$/i;
+const PROTOCOL_ECHO_LINE = /^(?:(?:STOP immediately and wait for the caller to return the real tool results\.?|Finish your response right after the last <\/tool_call>[^.\n]*\.?|End your response immediately after the last <\/tool_call>[^.\n]*\.?|Respond now for the latest turn only\.?|Produce only the single next assistant step for the latest turn above\.?|Keep tool calls in <tool_call>[^.\n]*\.?|Do NOT repeat tool speech\/arguments in ordinary visible prose\.?|CRITICAL:\s*Native\/internal function-calling channels are DISABLED[^.\n]*\.?)\s*)+$/i;
 const PROTOCOL_ECHO_PREFIXES = [
   'stop immediately',
   'finish your response right after',
   'end your response immediately',
   'respond now for the latest turn',
   'produce only the single next assistant step',
+  'keep tool calls in <tool_call>',
   'do not repeat tool speech',
   'critical: native/internal function-calling',
 ];
@@ -381,6 +382,34 @@ function compactRobinTools(tools: ContextScript['tools']): unknown[] {
   });
 }
 
+function formatRobinHistoryBlocks(
+  turns: ContextScript['turns'],
+  attachmentLabels: Map<ScriptPart, { kind: RobinAttachmentKind; name: string }>,
+): string[] {
+  const historyBlocks: string[] = [];
+  for (const turn of turns) {
+    if (turn.role === 'model') {
+      const formatted = turn.parts.map(part => formatRobinPart(part, 'model', attachmentLabels)).filter(Boolean).join('\n');
+      if (formatted) historyBlocks.push(`[Assistant]\n${formatted}`);
+      continue;
+    }
+    // Separate tool results from user turns so the model never confuses tool responses with [User] turns.
+    const toolResults = turn.parts.filter(part => part.type === 'function_response');
+    const userParts = turn.parts.filter(part => part.type !== 'function_response');
+    if (toolResults.length) {
+      const toolOnlyAttachments = userParts.length > 0 && userParts.every(part => part.type === 'attachment');
+      const resultParts = toolOnlyAttachments ? [...toolResults, ...userParts] : toolResults;
+      historyBlocks.push(`[Caller Tool Result]\n${resultParts.map(part => formatRobinPart(part, 'user', attachmentLabels)).filter(Boolean).join('\n')}`);
+      if (toolOnlyAttachments) continue;
+    }
+    if (userParts.length) {
+      const formatted = userParts.map(part => formatRobinPart(part, 'user', attachmentLabels)).filter(Boolean).join('\n');
+      if (formatted) historyBlocks.push(`[User]\n${formatted}`);
+    }
+  }
+  return historyBlocks;
+}
+
 export async function toRobinRequest(request: GeminiRequest, upload?: UploadAttachment, _temporaryChat = true): Promise<{ query: { text: string; attachments?: { id: string; mimeType: string }[] } }> {
   const rpc = await toRpcRequest(request, upload, _temporaryChat);
   const sections: string[] = [];
@@ -418,31 +447,60 @@ export async function toRobinRequest(request: GeminiRequest, upload?: UploadAtta
     return { query: { text, ...(attachments.length ? { attachments } : {}) } };
   }
 
-  const historyBlocks: string[] = [];
-  for (const turn of rpc.script.turns) {
-    if (turn.role === 'model') {
-      const formatted = turn.parts.map(part => formatRobinPart(part, 'model', attachmentLabels)).filter(Boolean).join('\n');
-      if (formatted) historyBlocks.push(`[Assistant]\n${formatted}`);
-      continue;
-    }
-    // Separate tool results from user turns so the model never confuses tool responses with [User] turns.
-    const toolResults = turn.parts.filter(part => part.type === 'function_response');
-    const userParts = turn.parts.filter(part => part.type !== 'function_response');
-    if (toolResults.length) {
-      const toolOnlyAttachments = userParts.length > 0 && userParts.every(part => part.type === 'attachment');
-      const resultParts = toolOnlyAttachments ? [...toolResults, ...userParts] : toolResults;
-      historyBlocks.push(`[Caller Tool Result]\n${resultParts.map(part => formatRobinPart(part, 'user', attachmentLabels)).filter(Boolean).join('\n')}`);
-      if (toolOnlyAttachments) continue;
-    }
-    if (userParts.length) {
-      const formatted = userParts.map(part => formatRobinPart(part, 'user', attachmentLabels)).filter(Boolean).join('\n');
-      if (formatted) historyBlocks.push(`[User]\n${formatted}`);
-    }
-  }
-
+  const historyBlocks = formatRobinHistoryBlocks(rpc.script.turns, attachmentLabels);
   if (historyBlocks.length) {
     sections.push(historyBlocks.join('\n\n'));
     sections.push('Produce only the single next assistant step for the latest turn above.');
+  }
+  return { query: { text: sections.join('\n\n'), ...(attachments.length ? { attachments } : {}) } };
+}
+
+const ROBIN_CONTINUATION_TOOL_ANCHOR =
+  'Produce only the single next assistant step for the latest turn above. Keep tool calls in <tool_call>{"name":"...","args":{}}</tool_call> tags.';
+
+/**
+ * Serializes ONLY the unsent incremental tail for an active Robin `field 4` continuation turn,
+ * omitting `<system_instruction>`, `<available_tools>`, and `<tool_protocol>` already present in
+ * the server-side conversation while preserving tool-result / user / synthetic-event markers.
+ * When tools are declared on the request, appends a compact `<tool_call>` syntax anchor to prevent
+ * format drift across long tool-calling chains.
+ */
+export async function toRobinContinuationRequest(
+  deltaRequest: GeminiRequest,
+  upload?: UploadAttachment,
+  _temporaryChat = true,
+  options?: { hasTools?: boolean },
+): Promise<{ query: { text: string; attachments?: { id: string; mimeType: string }[] } }> {
+  const rpc = await toRpcRequest(
+    { ...deltaRequest, systemInstruction: undefined, tools: undefined },
+    upload,
+    _temporaryChat,
+  );
+  const attachments: { id: string; mimeType: string }[] = [];
+  const attachmentLabels = new Map<ScriptPart, { kind: RobinAttachmentKind; name: string }>();
+  const kindCounts: Record<RobinAttachmentKind, number> = { image: 0, audio: 0, video: 0, file: 0 };
+
+  for (const turn of rpc.script.turns) {
+    for (const part of turn.parts) {
+      if (part.type !== 'attachment') continue;
+      attachments.push({ id: part.id, mimeType: part.mimeType });
+      const info = classifyRobinAttachment(part.mimeType);
+      if (info) {
+        kindCounts[info.kind] += 1;
+        attachmentLabels.set(part, { kind: info.kind, name: `${info.kind}-${kindCounts[info.kind]}.${info.ext}` });
+      }
+    }
+  }
+
+  const historyBlocks = formatRobinHistoryBlocks(rpc.script.turns, attachmentLabels);
+  const sections: string[] = [];
+  if (historyBlocks.length) {
+    sections.push(historyBlocks.join('\n\n'));
+    sections.push(
+      options?.hasTools
+        ? ROBIN_CONTINUATION_TOOL_ANCHOR
+        : 'Produce only the single next assistant step for the latest turn above.',
+    );
   }
   return { query: { text: sections.join('\n\n'), ...(attachments.length ? { attachments } : {}) } };
 }
@@ -1074,6 +1132,7 @@ export class RobinPartFilter {
   private seenToolCall = false;
   private seenVisibleText = false;
   private truncated = false;
+  private droppedContent = false;
   private atLineStart = true;
   private pendingLine = '';
   private pendingWhitespace = '';
@@ -1082,6 +1141,10 @@ export class RobinPartFilter {
 
   get isTruncated(): boolean {
     return this.truncated;
+  }
+
+  get hadDroppedContent(): boolean {
+    return this.truncated || this.droppedContent;
   }
 
   private flushSafeText(raw: string, out: GeminiPart[]): void {
@@ -1122,6 +1185,7 @@ export class RobinPartFilter {
       if (wasStart) {
         const lineOnly = lineWithNl.replace(/\r?\n$/, '');
         if (isTurnBoundaryLine(lineOnly)) {
+          this.droppedContent = true;
           if (this.seenToolCall) {
             this.truncated = true;
             this.pendingLine = '';
@@ -1157,6 +1221,7 @@ export class RobinPartFilter {
     const tail = this.pendingLine;
     this.pendingLine = '';
     if (this.atLineStart && isTurnBoundaryLine(tail)) {
+      this.droppedContent = true;
       if (this.seenToolCall) {
         this.truncated = true;
         this.pendingWhitespace = '';

@@ -296,6 +296,7 @@ function makeSettings(overrides: Partial<ModelSettings> = {}): ModelSettings {
     automatic: true,
     mirrorSubscriptionSpend: false,
     estimateRobinTokens: true,
+    robinStatefulSession: false,
     definitions: [{
       models: ['gemini-robin-fast'],
       currency: 'USD',
@@ -849,5 +850,51 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     fx.intervals[0]();
     await new Promise(resolve => setTimeout(resolve, 15));
     expect(box.hidden).toBe(true);
+  });
+
+  it('renders grouped Robin switches with uniform controls and dispatches robin-session-save cleanly', async () => {
+    let stateful = false;
+    let estimate = true;
+    let mirror = false;
+    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
+      const req = (args?.[0] ?? {}) as { enabled?: boolean };
+      if (method === 'robin-session-save') stateful = Boolean(req.enabled);
+      if (method === 'pricing-estimate') estimate = Boolean(req.enabled);
+      if (method === 'pricing-mirror') mirror = Boolean(req.enabled);
+      return makeSettings({
+        robinStatefulSession: stateful,
+        estimateRobinTokens: estimate,
+        mirrorSubscriptionSpend: mirror,
+      });
+    });
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true });
+    cleanups.push(fx.dispose);
+
+    const list = fx.root.querySelector('.ggw-option-list');
+    expect(list).toBeTruthy();
+    const rows = list!.querySelectorAll('.ggw-option-row');
+    expect(rows).toHaveLength(3);
+
+    const switches = list!.querySelectorAll('input.connection-switch');
+    expect(switches).toHaveLength(3);
+    expect(switches[0].checked).toBe(false);
+    expect(switches[1].checked).toBe(true);
+    expect(switches[2].checked).toBe(false);
+
+    // Zero Unicode emoji in Robin option hints
+    expect(list!.querySelectorAll('.ggw-option-desc').every(el => !el.textContent.includes('⚠'))).toBe(true);
+
+    // Toggle Beta stateful continuation ON -> invokes robin-session-save
+    switches[0].checked = true;
+    switches[0].dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    expect(invoke).toHaveBeenCalledWith('robin-session-save', [{
+      name: 'gemini-main',
+      model: 'gemini-robin-fast',
+      enabled: true,
+    }]);
+    expect(fx.root.querySelectorAll('.ggw-option-list input.connection-switch')[0].checked).toBe(true);
   });
 });

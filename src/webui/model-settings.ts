@@ -42,6 +42,7 @@ export interface ModelSettings extends ModelInputs {
   automatic: boolean;
   mirrorSubscriptionSpend: boolean | null;
   estimateRobinTokens: boolean | null;
+  robinStatefulSession: boolean | null;
   historyMedia?: HistoryMediaMode;
   effectiveHistoryMedia?: EffectiveHistoryMediaMode;
   isOfficialGemini?: boolean;
@@ -137,6 +138,7 @@ export function modelSettings(
   const { accepts: _accepts, ...inputs } = inputCapabilities(entry, meta);
   const mirrorSubscriptionSpend = cfg.protocol === 'robin' ? cfg.mirrorSubscriptionSpend === true : null;
   const estimateRobinTokens = cfg.protocol === 'robin' ? cfg.estimateRobinTokens !== false : null;
+  const robinStatefulSession = cfg.protocol === 'robin' ? cfg.robinStatefulSession === true : null;
   const historyMedia: HistoryMediaMode = cfg.historyMedia ?? 'auto';
   const effectiveHistoryMedia = resolveEffectiveHistoryMedia(cfg.protocol, entry.baseUrl, cfg.historyMedia);
   const isOfficialGemini = cfg.protocol === 'gemini' && isOfficialGeminiBaseUrl(entry.baseUrl);
@@ -146,6 +148,7 @@ export function modelSettings(
     automatic: !matching.length,
     mirrorSubscriptionSpend,
     estimateRobinTokens,
+    robinStatefulSession,
     historyMedia,
     effectiveHistoryMedia,
     isOfficialGemini,

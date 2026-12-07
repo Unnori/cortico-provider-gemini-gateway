@@ -66,7 +66,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 | **Web2API Self-Hosted** | `gemini-web2api-go` or compatible reverse proxies | Reverse-proxy key (preset header options) | ✅ | ⚠️ |
 | **Custom RPC** | Self-written gateways & custom endpoint layouts | API Key, custom OAuth, or env `secretHeaders` | ⚠️ | ⚠️ |
 
-- **Four Pool Routing Strategies + Dual Quota Rings**: Route across accounts by `failover`, `round-robin`, `least-used` (weekly remaining first), or `least-used-5h` (5-hour window remaining first), rendered as circular SVG gauges with one-click Remaining / Used switching.
+- **Four Pool Routing Strategies + Dual-Window Quota Bars**: Route across accounts by `failover`, `round-robin`, `least-used` (weekly remaining first), or `least-used-5h` (5-hour window remaining first), rendered as clean host-themed 5h / weekly progress bars with one-click Remaining / Used switching.
 - **Native Multimodal & Historical Media Trimming**: Supports images (including GIF/HEIC), audio (MP3/WAV/OGG/M4A/FLAC), video (MP4/WebM/MOV), and PDF/text; intermediate tool turns reuse the 10-minute SHA-256 upload cache, while `options.historyMedia` and its WebUI selector trim completed turns' media cleanly (Web2API / RPC default to `latest` skipping historical disk reads, Official API defaults to `all` with an 18 MB inline payload safeguard).
 - **Official `v1beta` Fidelity**: Automatically omits non-standard `temporary_chat` on Google's official endpoint, adapts between Gemini 2.5 `thinkingBudget` and Gemini 3/4 `thinkingLevel`, and preserves `thoughtSignature` across multi-turn tool calls.
 
@@ -82,7 +82,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
    ```text
    cortico-provider-gemini-gateway
    ```
-   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.15`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
+   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.16`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
 4. Select your protocol mode in Step 1 of the WebUI panel, complete Step 2 credentials, and click **Test connection**:
    - **Robin mode**: Paste your own desktop OAuth client JSON, click **Save OAuth config**, then click **Open browser auth**.
@@ -107,6 +107,13 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 - **Strict Model Routing (`strictModelRouting: true`)**: Prefers accounts whose recent catalog explicitly authorizes the target model and holds visible text, thinking, and tool calls until upstream confirms completion with matching attribution; accounts explicitly lacking permission are skipped, returning `400` if no candidate qualifies.
 - **Routed Output Acceptance & Tiered Idle Recovery (`acceptRoutedOutput: true`)**: Streams text and thinking cleanly when attribution shifts, commits complete closed tool calls once at turn end without executing unclosed calls, and marks streams lacking completion frames as `incomplete`. Tiered idle timers prevent indefinite tail hangs (`3s` after closed `end_turn`, `15s` after closed `<tool_call>`, `45s` safety cap for open `<tool_call>`, and `0` disabled by default for plain text).
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
+
+### Stateful Temporary-Session Continuation (Beta) & One-Way Mirror Sync
+
+- **Opt-In with Zero Web History Clutter (`robinStatefulSession: true`)**: Disabled by default and toggleable in Step 3 (**Model settings**). Keeps `temporaryChat: true` active while passing the `field 4` continuation cursor to reuse upstream KV-cache without leaving Gemini web sidebar chats or touching Google's cross-chat cloud memory.
+- **One-Way Mirror Sync (Local-Authoritative Truth)**: Never two-way sync—Cortico's local session log and Git workspace remain the sole source of truth, while the ephemeral Robin conversation acts purely as a disposable in-memory cache handle. Before media trimming, the gateway hashes the system prompt, tools, history prefix, and last delivered assistant turn: strictly append-only turns send only the incremental tail (supporting both multi-step tool loops and cross-turn `external_event_frame` deliveries), whereas handoffs, clears, prefix reloads, model switches, or provider changes transparently cold-rebuild from local truth.
+- **Long Tool-Chain Anti-Drift & Self-Healing Guards**: A first-frame `conversationId` gate holds output until continuity is confirmed and transparently falls back to a full cold start with zero leaked amnesia text if upstream recycled the temp chat; truncated, filtered, or malformed-JSON-repaired turns never advance the cursor; built-in `15m` idle TTL, `25`-turn depth cap, and `4`-cumulative-image cold rotation prevent format drift and visual bloat, paired with a compact `<tool_call>` anchor when tools are declared and full logical `promptTokenCount` estimates so host auto-handoff stays accurate.
+- **Healthy Multi-Account Stickiness**: Within multi-account pools, an active session sticks to its healthy account so warm cache hits persist across turns, automatically releasing stickiness to rotate and cold-rebuild on a healthy backup whenever the account enters cooldown, downgrades, or drops to low quota (`5h <= 10%` or `weekly <= 5%` before reset).
 
 ### Official REST, Web2API & Custom RPC
 
@@ -156,6 +163,7 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 | `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
 | `acceptRoutedOutput` | `false` | Accept rerouted/unattributed streams with closed-tool commits and tiered idle timers |
+| `robinStatefulSession` | `false` (Beta) | Robin only: opt-in ephemeral `field 4` incremental continuation with pre-pruning prefix verification, first-frame `cid` gate, 25-turn/4-image rotation, and healthy-account stickiness |
 | `robinIdleShadow` | `false` | Passive monotonic-clock logging of candidate idle cutoffs and late upstream frames |
 | `robinFirstProgressTimeoutMs` / `robinTextIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinEndTurnIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` | Mode-adaptive | Non-negative millisecond overrides for Robin first-progress and tiered idle tail timers (`0` disables) |
 | `generationEndpoint` / `uploadEndpoint` / `deleteEndpoint` / `quotaEndpoint` | Auto by preset | Custom route templates supporting `{model}` and `{conversationId}` placeholders |
@@ -199,18 +207,15 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 <summary>✨ Unnori's Cortico Extension Suite</summary>
 
 <!-- UNNORI-SUITE-EN:START -->
-| Category | Extension | Marketplace Package | Overview | Links |
-| :--- | :--- | :--- | :--- | :---: |
-| Companion | Message in a Bottle | `cortico-world-bottle` | Seaside bottle-letter & short-note mailbox with your companion | [GitHub](https://github.com/Unnori/cortico-world-bottle-client) / [npm](https://www.npmjs.com/package/cortico-world-bottle) |
-| Game | Dancing Line | `cortico-world-dancingline` | Reversible Steam companion & bilingual bubble overlay | [GitHub](https://github.com/Unnori/cortico-world-dancingline) / [npm](https://www.npmjs.com/package/cortico-world-dancingline) |
-| Game | Steam Companion | `cortico-world-steam` | Steam presence, stats & gaming companion World | [GitHub](https://github.com/Unnori/cortico-world-steam) / [npm](https://www.npmjs.com/package/cortico-world-steam) |
-| Game | PEAK Companion | `cortico-world-peak` | In-game PEAK climbing & rescue companion Mod (WIP) | WIP |
-| Messaging | WeChat ClawBot | `cortico-world-wechat-claw` | WeChat desktop observation & message bridge | [GitHub](https://github.com/Unnori/cortico-world-wechat-claw) / [npm](https://www.npmjs.com/package/cortico-world-wechat-claw) |
-| Messaging | WeCom | `cortico-world-wecom` | Bidirectional WeCom app & service messaging World | [GitHub](https://github.com/Unnori/cortico-world-wecom) / [npm](https://www.npmjs.com/package/cortico-world-wecom) |
-| Tools | Office | `cortico-world-office` | Document & workspace collaboration boundary World | [GitHub](https://github.com/Unnori/cortico-world-office) / [npm](https://www.npmjs.com/package/cortico-world-office) |
-| Tools | OpenCode Quota | `cortico-world-opencode-quota` | Usage & quota status diagnostics panel | [GitHub](https://github.com/Unnori/cortico-world-opencode-quota) / [npm](https://www.npmjs.com/package/cortico-world-opencode-quota) |
-| Provider | **Gemini Gateway** | `cortico-provider-gemini-gateway` | Lightweight multi-mode Gemini API gateway | **[You are here]** |
-| Provider | OpenCode Provider | `cortico-provider-opencode` | OpenCode-compatible model endpoint provider | [GitHub](https://github.com/Unnori/cortico-provider-opencode) / [npm](https://www.npmjs.com/package/cortico-provider-opencode) |
+<p align="center">
+  <a href="https://readme.sqnori.com/suite?lang=en&amp;from=cortico-provider-gemini-gateway">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/suite?current=cortico-provider-gemini-gateway&amp;mode=dark&amp;lang=en" />
+      <img src="https://readme.sqnori.com/svg/suite?current=cortico-provider-gemini-gateway&amp;mode=light&amp;lang=en" alt="Unnori's Cortico Extension Suite (Live Directory)" width="100%" />
+    </picture>
+  </a>
+</p>
+<p align="center"><sub>Live cloud directory — click the card above to open clickable GitHub &amp; npm links at <a href="https://readme.sqnori.com/suite?lang=en&amp;from=cortico-provider-gemini-gateway">readme.sqnori.com/suite</a>.</sub></p>
 <!-- UNNORI-SUITE-EN:END -->
 
 </details>

@@ -102,41 +102,6 @@ function accountDisplayName(id: string, email: string | undefined, zh: boolean, 
   return zh ? `Google 账号 (${suffix})` : `Account (${suffix})`;
 }
 
-/**
- * Builds an inline 15x15 SVG progress ring without external icon deps or dynamic SVG strings.
- */
-function createQuotaRingSvg(percent: number, tone: '' | 'warn' | 'bad'): SVGSVGElement | null {
-  if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null;
-  const ns = 'http://www.w3.org/2000/svg';
-  const clamped = Math.min(Math.max(percent, 0), 100);
-  const r = 5.5;
-  const circumference = 2 * Math.PI * r;
-  const offset = circumference * (1 - clamped / 100);
-
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('class', 'ggw-ring-svg');
-  svg.setAttribute('aria-hidden', 'true');
-
-  const track = document.createElementNS(ns, 'circle');
-  track.setAttribute('cx', '8');
-  track.setAttribute('cy', '8');
-  track.setAttribute('r', String(r));
-  track.setAttribute('class', 'ggw-ring-track');
-
-  const arc = document.createElementNS(ns, 'circle');
-  arc.setAttribute('cx', '8');
-  arc.setAttribute('cy', '8');
-  arc.setAttribute('r', String(r));
-  arc.setAttribute('class', tone ? `ggw-ring-arc ${tone}` : 'ggw-ring-arc');
-  arc.setAttribute('stroke-dasharray', circumference.toFixed(2));
-  arc.setAttribute('stroke-dashoffset', offset.toFixed(2));
-  arc.setAttribute('transform', 'rotate(-90 8 8)');
-
-  svg.append(track, arc);
-  return svg;
-}
-
 const authPanel: WebUiPanel = {
   async mount(ctx) {
     const { ui, root, signal } = ctx;
@@ -151,7 +116,7 @@ const authPanel: WebUiPanel = {
     root.classList.add('ggw-panel');
     const headerRow = ui.rowbar();
     const pill = ui.pill(t('检查中…', 'Checking…'), 'plain');
-    const toggleMaskBtn = ui.button(t('显示账号名', 'Show account names'), {
+    const toggleMaskBtn = ui.button(t('显示邮箱', 'Show emails'), {
       size: 'sm',
       onClick: () => void run(async () => {
         const nextMasked = !(state?.emailsMasked ?? true);
@@ -160,7 +125,7 @@ const authPanel: WebUiPanel = {
       }),
     });
     toggleMaskBtn.hidden = true;
-    const refreshQuotasBtn = ui.button(t('刷新各号额度', 'Refresh quotas'), {
+    const refreshQuotasBtn = ui.button(t('刷新额度', 'Refresh quotas'), {
       size: 'sm',
       onClick: () => void run(async () => {
         state = await invoke<AuthPanelStatus>('refresh-quotas');
@@ -207,10 +172,10 @@ const authPanel: WebUiPanel = {
 
     const routingSelect = ui.select({
       options: [
-        { value: 'failover', label: t('主备故障转移（默认：优先主用号，429 或路由不符时尝试切备用）', 'Failover (default: primary first, switches on 429 or routing mismatch)') },
-        { value: 'round-robin', label: t('轮询均衡（无主从区分，平等轮流使用健康账号）', 'Round-robin (equal peers, rotate healthy accounts)') },
-        { value: 'least-used', label: t('周额度余量优先（优先使用每周剩余额度最多的可用账号）', 'Weekly quota first (highest weekly remaining quota first)') },
-        { value: 'least-used-5h', label: t('5小时窗口余量优先（优先使用 5h 窗口剩余额度最多的可用账号）', '5-hour quota first (highest 5-hour window remaining quota first)') },
+        { value: 'failover', label: t('主备故障转移（优先主用号）', 'Failover (primary first)') },
+        { value: 'round-robin', label: t('轮询均衡（健康账号轮流）', 'Round-robin (rotate healthy)') },
+        { value: 'least-used', label: t('周额度余量优先', 'Highest weekly quota first') },
+        { value: 'least-used-5h', label: t('5 小时窗口余量优先', 'Highest 5-hour quota first') },
       ],
       onChange: value => {
         // Capture selected value BEFORE run() invokes paint() so it is never reset to stale state.
@@ -232,7 +197,7 @@ const authPanel: WebUiPanel = {
         });
       },
     });
-    const routingField = ui.field(t('多账号调度策略', 'Account routing strategy'), routingSelect);
+    const routingField = ui.field(t('多账号调度策略', 'Account routing'), routingSelect);
     routingField.hidden = true;
     const routingHint = ui.h('div', 'ggw-routing-hint');
     routingHint.hidden = true;
@@ -326,7 +291,7 @@ const authPanel: WebUiPanel = {
       }),
     });
     cfgActions.append(saveCfgBtn, copyCfgBtn, resetCfgBtn);
-    cfgDetails.append(cfgHint, cfgTextarea, cfgActions);
+    cfgDetails.append(cfgHint, infoBox, cfgTextarea, cfgActions);
 
     let cfgLoaded = false;
     let autoOpenedCfg = false;
@@ -336,12 +301,12 @@ const authPanel: WebUiPanel = {
       cfgTextarea.value = cfg.text;
       cfgHint.textContent = cfg.custom
         ? t(
-          '当前使用此端点本地保存的 desktop-oauth.json。如需备份或分享给其他用户，可点击「复制当前配置」。',
-          'Using local desktop-oauth.json saved for this endpoint. Click Copy config to export or share.',
+          '当前使用此端点本地保存的 desktop-oauth.json，可按需编辑或复制备份。',
+          'Using local desktop-oauth.json saved for this endpoint.',
         )
         : t(
-          '本扩展不内置 OAuth 客户端凭据。请将完整的 desktop-oauth.json（含 clientId / clientSecret）粘贴到下方并点击「保存 OAuth 配置」；或先在第一步切换至「Web2API Gemini」使用官方 API Key。',
-          'No OAuth credentials are bundled in this package. Paste your desktop-oauth.json (with clientId / clientSecret) below and click Save, or switch Step 1 to Web2API Gemini with an API Key.',
+          '本扩展不内置 OAuth 凭据，请粘贴 desktop-oauth.json 并保存；或切换第一步至「官方 Gemini API」。',
+          'No OAuth credentials are bundled. Paste your desktop-oauth.json and save, or use Official Gemini API.',
         );
       cfgLoaded = true;
     }
@@ -353,7 +318,7 @@ const authPanel: WebUiPanel = {
     }, { signal });
 
     const oauthSection = ui.h('div', 'ggw-section');
-    oauthSection.append(actions, routingField, routingHint, pendingNote, copyRow, manualBox, accountsBox, infoBox, termsHint, cfgDetails);
+    oauthSection.append(actions, routingField, routingHint, pendingNote, copyRow, manualBox, accountsBox, termsHint, cfgDetails);
 
     // API Key configuration section (shown automatically in Web2API Gemini / Custom RPC api-key modes)
     const apiKeySection = ui.h('div', 'ggw-section');
@@ -362,14 +327,14 @@ const authPanel: WebUiPanel = {
     const apiKeyInput = ui.input({
       type: 'password',
       cls: 'mono',
-      placeholder: t('粘贴 API Key（例如 AIzaSy... 或 sk-...）', 'Paste API Key (e.g. AIzaSy... or sk-...)'),
+      placeholder: t('粘贴 API Key（如 AIzaSy... 或 sk-...）', 'Paste API Key (e.g. AIzaSy... or sk-...)'),
     });
     const apiKeyField = ui.field(t('API Key', 'API Key'), apiKeyInput);
 
     const headerPresetSelect = ui.select({
       options: [
-        { value: 'goog', label: t('x-goog-api-key（Gemini / Web2API 原生默认）', 'x-goog-api-key (Gemini / Web2API default)') },
-        { value: 'bearer', label: t('Authorization: Bearer <Key>（通用代理网关）', 'Authorization: Bearer <Key> (Bearer proxy)') },
+        { value: 'goog', label: t('x-goog-api-key（Gemini 默认）', 'x-goog-api-key (Gemini default)') },
+        { value: 'bearer', label: t('Authorization: Bearer（通用代理）', 'Authorization: Bearer (Proxy)') },
         { value: 'custom', label: t('自定义请求头与前缀', 'Custom header & prefix') },
       ],
       onChange: value => {
@@ -383,14 +348,14 @@ const authPanel: WebUiPanel = {
         customCredGrid.hidden = value !== 'custom' && state?.protocol !== 'rpc';
       },
     });
-    const headerPresetField = ui.field(t('密钥请求头格式', 'Credential header format'), headerPresetSelect);
+    const headerPresetField = ui.field(t('密钥请求头格式', 'Credential header'), headerPresetSelect);
 
     const credHeaderInput = ui.input({ cls: 'mono', placeholder: 'x-goog-api-key' });
     const credPrefixInput = ui.input({ cls: 'mono', placeholder: 'Bearer ' });
     const customCredGrid = ui.h('div', 'ggw-two-col');
     customCredGrid.append(
-      ui.field(t('请求头名称 (credentialHeader)', 'Header name (credentialHeader)'), credHeaderInput),
-      ui.field(t('密钥前缀 (credentialPrefix)', 'Key prefix (credentialPrefix)'), credPrefixInput),
+      ui.field(t('请求头名称', 'Header name'), credHeaderInput),
+      ui.field(t('密钥前缀', 'Key prefix'), credPrefixInput),
     );
     customCredGrid.hidden = true;
 
@@ -430,11 +395,11 @@ const authPanel: WebUiPanel = {
     apiKeyActions.append(saveApiKeyBtn, clearApiKeyBtn);
 
     const envDetails = ui.h('details', 'ggw-details');
-    envDetails.append(ui.h('summary', '', t('高级：改用 .env 环境变量名（可选）', 'Advanced: use .env secret variable name (optional)')));
+    envDetails.append(ui.h('summary', '', t('改用 .env 环境变量', 'Use .env secret variable')));
     const secretVarInput = ui.input({ cls: 'mono', placeholder: 'GEMINI_API_KEY' });
     envDetails.append(
-      ui.h('div', 'sh-desc', t('如希望由端点目录 .env 文件提供密钥，可填写变量名；上方直接填入的 API Key 优先。', 'Optionally reference a variable in the endpoint .env file; a directly saved API Key above takes precedence.')),
-      ui.field(t('密钥环境变量名 (secret)', 'Secret env variable (secret)'), secretVarInput),
+      ui.h('div', 'sh-desc', t('可选：由端点目录 .env 文件提供密钥；上方直接保存的 API Key 优先。', 'Optional: read the key from the endpoint .env file; a directly saved key takes precedence.')),
+      ui.field(t('环境变量名', 'Env variable'), secretVarInput),
     );
 
     apiKeySection.append(apiKeyDesc, apiKeyField, headerPresetField, customCredGrid, apiKeyActions, envDetails);
@@ -499,13 +464,11 @@ const authPanel: WebUiPanel = {
         'span',
         'ggw-qbar-lbl',
         isFiveHourPriority
-          ? t('5h 窗口余量（调度依据）', '5h quota left (priority)')
-          : routing === 'least-used'
-            ? t('周额度余量（调度依据）', 'Weekly quota left (priority)')
-            : t('每周额度', 'Weekly quota'),
+          ? t('5 小时额度', '5-hour quota')
+          : t('每周额度', 'Weekly quota'),
       );
       if (primaryRemainingRaw === undefined) {
-        const val = ui.h('span', 'ggw-acct-quota-sub', t('待查询（点「刷新各号额度」获取）', 'Not loaded yet'));
+        const val = ui.h('span', 'ggw-acct-quota-sub', t('未加载，点击上方「刷新额度」', 'Not loaded'));
         head.append(lbl, val);
         box.append(head);
         return box;
@@ -515,13 +478,10 @@ const authPanel: WebUiPanel = {
       const showRemaining = barMode !== 'used';
       const tone = remaining <= 10 ? 'bad' : remaining <= 25 ? 'warn' : '';
       const displayPercent = showRemaining ? remaining : used;
-      const val = ui.h('span', tone ? `ggw-acct-quota-main ${tone}` : 'ggw-acct-quota-main');
-      const ring = createQuotaRingSvg(displayPercent, tone);
-      if (ring) val.append(ring);
-      val.append(
-        isFiveHourPriority
-          ? (showRemaining ? t(`5h 剩余 ${remaining}%`, `5h ${remaining}% left`) : t(`5h 已用 ${used}%`, `5h ${used}% used`))
-          : (showRemaining ? t(`周剩余 ${remaining}%`, `${remaining}% left`) : t(`周已用 ${used}%`, `${used}% used`)),
+      const val = ui.h(
+        'span',
+        tone ? `ggw-acct-quota-main ${tone}` : 'ggw-acct-quota-main',
+        showRemaining ? t(`剩余 ${remaining}%`, `${remaining}% left`) : t(`已用 ${used}%`, `${used}% used`),
       );
       head.append(lbl, val);
 
@@ -538,8 +498,8 @@ const authPanel: WebUiPanel = {
         const secUsed = Math.round((100 - secRemaining) * 10) / 10;
         subParts.push(
           isFiveHourPriority
-            ? (showRemaining ? t(`周剩余 ${secRemaining}%`, `weekly left ${secRemaining}%`) : t(`周已用 ${secUsed}%`, `weekly used ${secUsed}%`))
-            : (showRemaining ? t(`5h 剩余 ${secRemaining}%`, `5h left ${secRemaining}%`) : t(`5h 已用 ${secUsed}%`, `5h used ${secUsed}%`)),
+            ? (showRemaining ? t(`周余 ${secRemaining}%`, `wk ${secRemaining}% left`) : t(`周用 ${secUsed}%`, `wk ${secUsed}% used`))
+            : (showRemaining ? t(`5h 余 ${secRemaining}%`, `5h ${secRemaining}% left`) : t(`5h 用 ${secUsed}%`, `5h ${secUsed}% used`)),
         );
       }
       if (primaryResetAt) {
@@ -558,10 +518,12 @@ const authPanel: WebUiPanel = {
       routing: AccountRoutingMode,
       barMode: QuotaBarMode,
       index: number,
+      totalCount: number,
       isTopPriority: boolean,
     ): HTMLElement {
       const showRemaining = barMode !== 'used';
-      const highlight = routing === 'failover' ? acct.isPrimary : (isQuotaRouting(routing) && isTopPriority);
+      const multi = totalCount > 1;
+      const highlight = multi && (routing === 'failover' ? acct.isPrimary : (isQuotaRouting(routing) && isTopPriority));
       const card = ui.h('div', highlight ? 'ggw-account-card is-primary' : 'ggw-account-card');
 
       const head = ui.h('div', 'ggw-account-head');
@@ -572,74 +534,50 @@ const authPanel: WebUiPanel = {
       ident.append(emailEl);
 
       const leftTags = ui.h('span', 'ggw-tags');
-      if (routing === 'failover') {
-        leftTags.append(
-          acct.isPrimary
-            ? ui.h('span', 'ggw-tag primary', t('主用', 'Primary'))
-            : ui.h('span', 'ggw-tag', t('备用', 'Backup')),
-        );
-      } else if (routing === 'round-robin') {
-        leftTags.append(ui.h('span', 'ggw-tag', t(`轮询 #${index + 1}`, `Pool #${index + 1}`)));
-      } else if (isTopPriority) {
-        leftTags.append(ui.h('span', 'ggw-tag primary', t('当前优先', 'Next up')));
-      } else {
-        leftTags.append(ui.h('span', 'ggw-tag', t(`余量 #${index + 1}`, `Rank #${index + 1}`)));
+      if (multi) {
+        if (routing === 'failover') {
+          leftTags.append(
+            acct.isPrimary
+              ? ui.h('span', 'ggw-tag primary', t('主用', 'Primary'))
+              : ui.h('span', 'ggw-tag', t('备用', 'Backup')),
+          );
+        } else if (routing === 'round-robin') {
+          leftTags.append(ui.h('span', 'ggw-tag', t(`轮询 #${index + 1}`, `Pool #${index + 1}`)));
+        } else if (isTopPriority) {
+          leftTags.append(ui.h('span', 'ggw-tag primary', t('当前优先', 'Next up')));
+        } else {
+          leftTags.append(ui.h('span', 'ggw-tag', t(`#${index + 1}`, `#${index + 1}`)));
+        }
       }
       if (acct.plan) {
         leftTags.append(ui.h('span', 'ggw-tag plan', acct.plan));
       }
-      ident.append(leftTags);
+      if (leftTags.children.length) ident.append(leftTags);
 
       const rightTags = ui.h('span', 'ggw-tags');
-      if (routing === 'least-used' && acct.weeklyRemaining !== undefined) {
-        const weeklyRem = Math.min(Math.max(acct.weeklyRemaining, 0), 100);
-        const weeklyUsed = Math.round((100 - weeklyRem) * 10) / 10;
-        const tone = weeklyRem <= 10 ? 'bad' : weeklyRem <= 25 ? 'warn' : 'primary';
-        rightTags.append(ui.h(
-          'span',
-          `ggw-tag ${tone}`,
-          showRemaining ? t(`周余 ${weeklyRem}%`, `${weeklyRem}% wk`) : t(`周用 ${weeklyUsed}%`, `${weeklyUsed}% used`),
-        ));
-      } else if (routing === 'least-used-5h' && acct.fiveHourRemaining !== undefined) {
-        const fiveRem = Math.min(Math.max(acct.fiveHourRemaining, 0), 100);
-        const fiveUsed = Math.round((100 - fiveRem) * 10) / 10;
-        const tone = fiveRem <= 10 ? 'bad' : fiveRem <= 25 ? 'warn' : 'primary';
-        rightTags.append(ui.h(
-          'span',
-          `ggw-tag ${tone}`,
-          showRemaining ? t(`5h 余 ${fiveRem}%`, `${fiveRem}% 5h`) : t(`5h 用 ${fiveUsed}%`, `${fiveUsed}% 5h used`),
-        ));
-      }
       if (protocol === 'robin') {
         if (acct.termsStatus === 'required') {
-          const tosTag = ui.h('span', 'ggw-tag bad', t('未同意条款', 'Terms required'));
+          const tosTag = ui.h('span', 'ggw-tag bad is-dot', t('未同意条款', 'Terms required'));
           tosTag.title = t('调用时返回未同意服务条款，请点击「同意条款」完成确认', 'Upstream reported Terms of Service not accepted yet; click Accept Terms');
           rightTags.append(tosTag);
         } else if (acct.termsStatus === 'pending') {
-          const tosTag = ui.h('span', 'ggw-tag warn', t('待同意条款', 'Terms pending'));
+          const tosTag = ui.h('span', 'ggw-tag warn is-dot', t('待同意条款', 'Terms pending'));
           tosTag.title = t('新导入账号，建议点击「同意条款」确认服务条款（或首次成功调用后自动标记已同意）', 'Newly added account; click Accept Terms or confirm automatically on first successful call');
-          rightTags.append(tosTag);
-        } else {
-          const tosTag = ui.h('span', 'ggw-tag ok', t('已同意条款', 'Terms accepted'));
-          if (acct.termsVersion !== undefined) {
-            tosTag.title = t(`已确认 Gemini 服务条款 v${acct.termsVersion}`, `Accepted Gemini Terms v${acct.termsVersion}`);
-          }
           rightTags.append(tosTag);
         }
       }
       const cdText = formatCooldownLeft(acct.cooldownUntil, zh);
       if (acct.authInvalid) {
-        const invTag = ui.h('span', 'ggw-tag bad', t('需重新认证', 'Re-auth required'));
+        const invTag = ui.h('span', 'ggw-tag bad is-dot', t('需重新认证', 'Re-auth required'));
         invTag.title = acct.authInvalidReason || t('OAuth 令牌已失效，已自动暂停调度，请重新认证或移除此账号', 'OAuth token expired/revoked; suspended from routing until re-authenticated');
         rightTags.append(invTag);
       } else if (cdText) {
-        const cdTag = ui.h('span', 'ggw-tag warn', cdText);
+        const cdTag = ui.h('span', 'ggw-tag warn is-dot', cdText);
         if (acct.cooldownReason) cdTag.title = acct.cooldownReason;
         rightTags.append(cdTag);
-      } else {
-        rightTags.append(ui.h('span', 'ggw-tag ok', t('就绪', 'Ready')));
       }
-      head.append(ident, rightTags);
+      head.append(ident);
+      if (rightTags.children.length) head.append(rightTags);
 
       const meta = ui.h('div', 'ggw-account-meta');
       meta.append(ui.h('span', '', formatShortExpiry(acct.expiresAt, zh)));
@@ -729,8 +667,8 @@ const authPanel: WebUiPanel = {
       const tierHint = protocol === 'robin' ? robinTierContextHint(acct.plan) : undefined;
       if (tierHint) {
         card.append(ui.h('div', 'ggw-tier-inline', t(
-          `${tierHint.planLabel} 层级官方上下文窗口为 ${tierHint.limitLabel}（${tierHint.recommendedTokens} tokens），请注意在下方模型设置中调整「上下文窗口」。`,
-          `${tierHint.planLabel} tier official context window is ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens); please adjust Context window below.`,
+          `${tierHint.planLabel} 层级上下文上限 ${tierHint.limitLabel}（${tierHint.recommendedTokens} tokens），请按需调整下方窗口设置。`,
+          `${tierHint.planLabel} tier context limit: ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens).`,
         )));
       }
       if (acct.authInvalidReason || acct.cooldownReason || acct.lastError) {
@@ -777,10 +715,10 @@ const authPanel: WebUiPanel = {
         toggleMaskBtn.hidden = true;
         refreshQuotasBtn.hidden = true;
         apiKeyDesc.textContent = isOfficial
-          ? t('直接粘贴你在 Google AI Studio 申请的官方 Gemini API Key（AIzaSy...）并点击保存，默认通过官方 x-goog-api-key 请求头直连 generativelanguage.googleapis.com。密钥以 0600 权限保存在本地，不会写入明文 config.json。', 'Paste your official Google AI Studio Gemini API Key (AIzaSy...) and click Save. Connects directly to generativelanguage.googleapis.com via x-goog-api-key.')
+          ? t('粘贴 Google AI Studio 官方 API Key（AIzaSy...），默认以 x-goog-api-key 直连官方接口；本地 0600 保存，不写入 config.json。', 'Paste your Google AI Studio API Key (AIzaSy...). Connects via x-goog-api-key and saves locally with 0600 permissions.')
           : state.protocol === 'rpc'
-            ? t('输入自建 RPC 网关的 API Key，并按需自定义鉴权请求头与前缀。密钥以 0600 权限保存于本地目录，不写入 config.json。', 'Enter the API Key for your custom RPC gateway and customize the auth header/prefix as needed.')
-            : t('粘贴自建 Web2API / 反代网关的密钥并点击保存。密钥以 0600 权限保存在本地目录，不会写入明文 config.json。', 'Paste your self-hosted Web2API / proxy API Key and click Save. Stored locally with 0600 permissions.');
+            ? t('填入自建 RPC 网关 API Key 并按需配置鉴权头；本地 0600 保存，不写入 config.json。', 'Enter your custom RPC API Key and optional auth header; saved locally with 0600 permissions.')
+            : t('填入自建 Web2API 网关密钥；本地 0600 保存，不写入 config.json。', 'Enter your self-hosted Web2API key; saved locally with 0600 permissions.');
         apiKeyInput.placeholder = state.apiKeyConfigured
           ? t(`已配置（${state.apiKeyHint ?? '***'}），输入新密钥可覆盖`, `Configured (${state.apiKeyHint ?? '***'}); type a new key to replace`)
           : isOfficial
@@ -838,21 +776,21 @@ const authPanel: WebUiPanel = {
       toggleMaskBtn.hidden = count === 0;
       toggleMaskBtn.disabled = working;
       toggleMaskBtn.textContent = masked
-        ? t('显示账号名', 'Show account names')
-        : t('隐藏账号名（脱敏）', 'Mask account names');
+        ? t('显示邮箱', 'Show emails')
+        : t('隐藏邮箱', 'Mask emails');
       toggleMaskBtn.title = masked
-        ? t('当前已开启脱敏（仅显示首尾字），点击显示全部完整账号名', 'Emails are masked by default; click to reveal all full account names')
-        : t('当前显示完整账号名，点击重新隐藏为脱敏格式', 'Showing full account names; click to mask all names again');
+        ? t('当前已脱敏显示，点击显示完整邮箱', 'Emails are masked; click to reveal')
+        : t('当前显示完整邮箱，点击重新脱敏', 'Showing full emails; click to mask');
 
       loginBtn.disabled = working || !state.configured;
       loginBtn.textContent = state.pending
         ? t('重新打开浏览器认证', 'Reopen browser auth')
         : count > 0
-          ? t('添加账号（浏览器登录）', 'Add account (Browser)')
+          ? t('添加账号', 'Add account')
           : t('打开浏览器认证', 'Sign in with Browser');
       const showTerms = state.signedIn && state.protocol === 'robin';
       const anyNeedsTerms = showTerms && state.accounts.some(a => a.termsStatus !== 'accepted');
-      viewTermsBtn.hidden = !showTerms;
+      viewTermsBtn.hidden = !anyNeedsTerms;
       viewTermsBtn.disabled = working;
       termsHint.hidden = !anyNeedsTerms;
       cancelBtn.hidden = !state.pending;
@@ -868,31 +806,32 @@ const authPanel: WebUiPanel = {
       refreshQuotasBtn.hidden = count === 0 || state.protocol !== 'robin';
       refreshQuotasBtn.disabled = working;
 
-      routingField.hidden = !state.authEnabled;
+      const showRouting = state.authEnabled && (count > 1 || routing !== 'failover');
+      routingField.hidden = !showRouting;
       routingSelect.disabled = working;
       if (!working && routingSelect.value !== routing) {
         routingSelect.value = routing;
       }
-      routingHint.hidden = !state.authEnabled || count === 0;
+      routingHint.hidden = !showRouting || count === 0;
       if (routing === 'round-robin') {
         routingHint.textContent = t(
-          '当前为轮询模式：所有账号轮流调用（无主从区分）；若实测路由与所选不符且池内有其他可用账号，会尝试切换重试。',
-          'Round-robin: healthy accounts rotate without primary/backup roles; routing mismatches may fail over when alternatives exist.',
+          '健康账号平等轮流调用；若路由与所选不符且有其他可用号，会尝试切换重试。',
+          'Healthy accounts rotate equally; routing mismatches fail over when alternatives exist.',
         );
       } else if (routing === 'least-used') {
         routingHint.textContent = t(
-          '当前为周额度余量优先模式：按每周剩余额度比例从高到低调度（避开冷却中或 5h 余量耗尽账号）。',
-          'Weekly quota first: routes to the available account with the highest weekly quota remaining.',
+          '按每周剩余额度从高到低调度，自动避开冷却中或 5h 耗尽账号。',
+          'Routes to the highest weekly remaining quota while skipping cooled or 5h-exhausted accounts.',
         );
       } else if (routing === 'least-used-5h') {
         routingHint.textContent = t(
-          '当前为 5 小时窗口余量优先模式：按 5 小时窗口剩余额度比例从高到低调度（避开冷却中或周额度耗尽账号）。',
-          '5-hour quota first: routes to the available account with the highest 5-hour window quota remaining.',
+          '按 5 小时窗口剩余额度从高到低调度，自动避开冷却中或周额耗尽账号。',
+          'Routes to the highest 5-hour remaining quota while skipping cooled or weekly-exhausted accounts.',
         );
       } else {
         routingHint.textContent = t(
-          '当前为主备故障转移模式：优先使用「主用」账号，遇 429 / 路由与所选不符 / 认证异常时尝试切换其他可用账号。',
-          'Failover: uses the primary account first and tries backups on 429, routing mismatch, or auth failures.',
+          '优先主用账号，遇 429、路由不符或认证失效时自动切换备用账号。',
+          'Uses primary first; fails over on 429, routing mismatch, or auth errors.',
         );
       }
 
@@ -961,6 +900,7 @@ const authPanel: WebUiPanel = {
               routing,
               barMode,
               index,
+              displayed.length,
               Boolean(topId && acct.id === topId && !acct.authInvalid && !(acct.cooldownUntil && acct.cooldownUntil > now)),
             )),
           );
@@ -1077,11 +1017,11 @@ const quotaPanel: WebUiPanel = {
     const convHeaderInput = ui.input({ cls: 'mono', placeholder: 'x-conversation-id' });
     const quotaRouteInput = ui.input({ cls: 'mono', placeholder: '/quota' });
 
-    const genRouteField = ui.field(t('生成路由 (generationEndpoint)', 'Generation endpoint'), genRouteInput);
-    const uploadRouteField = ui.field(t('附件上传路由 (uploadEndpoint，可选)', 'Upload endpoint (optional)'), uploadRouteInput);
-    const deleteRouteField = ui.field(t('会话清理路由 (deleteEndpoint，含 {conversationId}，可选)', 'Delete endpoint with {conversationId} (optional)'), deleteRouteInput);
-    const convHeaderField = ui.field(t('会话 ID 响应头 (conversationHeader，可选)', 'Conversation ID header (optional)'), convHeaderInput);
-    const quotaRouteField = ui.field(t('自定义额度查询路由 (quotaEndpoint，可选)', 'Quota endpoint (optional)'), quotaRouteInput);
+    const genRouteField = ui.field(t('生成路由', 'Generation endpoint'), genRouteInput);
+    const uploadRouteField = ui.field(t('附件上传路由', 'Upload endpoint'), uploadRouteInput);
+    const deleteRouteField = ui.field(t('会话清理路由', 'Delete endpoint'), deleteRouteInput);
+    const convHeaderField = ui.field(t('会话 ID 响应头', 'Conversation ID header'), convHeaderInput);
+    const quotaRouteField = ui.field(t('额度查询路由', 'Quota endpoint'), quotaRouteInput);
 
     const routesActions = ui.rowbar();
     const saveRoutesBtn = ui.button(t('保存自定义路由', 'Save custom routes'), {
@@ -1114,16 +1054,16 @@ const quotaPanel: WebUiPanel = {
     accountSelect.classList.add('ggw-quota-select');
     accountSelect.hidden = true;
 
-    const queryBtn = ui.button(t('立即查询额度', 'Query quota'), {
+    const queryBtn = ui.button(t('查询额度', 'Query quota'), {
       size: 'sm',
       variant: 'primary',
       onClick: () => void fetchQuota(true),
     });
-    const toggleBarModeBtn = ui.button(t('显示：剩余额度', 'Bars: Remaining'), {
+    const toggleBarModeBtn = ui.button(t('显示：剩余', 'Bars: Remaining'), {
       size: 'sm',
       onClick: () => void toggleQuotaBarMode(),
     });
-    const toggleMaskBtn = ui.button(t('显示账号名', 'Show account names'), {
+    const toggleMaskBtn = ui.button(t('显示邮箱', 'Show emails'), {
       size: 'sm',
       onClick: () => void toggleQuotaMask(),
     });
@@ -1236,11 +1176,11 @@ const quotaPanel: WebUiPanel = {
       toggleBarModeBtn.disabled = loading;
       const showRemaining = quotaBarMode !== 'used';
       toggleBarModeBtn.textContent = showRemaining
-        ? t('显示：剩余额度', 'Bars: Remaining')
-        : t('显示：已用用量', 'Bars: Used');
+        ? t('显示：剩余', 'Bars: Remaining')
+        : t('显示：已用', 'Bars: Used');
       toggleBarModeBtn.title = showRemaining
-        ? t('当前进度条按剩余额度显示（满格表示余量充足），点击切换为按已用用量显示', 'Showing remaining quota (full bar = plenty left). Click to switch to used quota.')
-        : t('当前进度条按已用用量显示（随消耗递增），点击切回按剩余额度显示', 'Showing used quota (grows with usage). Click to switch back to remaining quota.');
+        ? t('当前按剩余额度显示，点击切换为已用用量', 'Showing remaining quota; click to switch to used')
+        : t('当前按已用用量显示，点击切换为剩余额度', 'Showing used quota; click to switch to remaining');
     }
 
     function updateMaskButton() {
@@ -1248,11 +1188,11 @@ const quotaPanel: WebUiPanel = {
       toggleMaskBtn.hidden = !hasAccounts;
       toggleMaskBtn.disabled = loading;
       toggleMaskBtn.textContent = emailsMasked
-        ? t('显示账号名', 'Show account names')
-        : t('隐藏账号名（脱敏）', 'Mask account names');
+        ? t('显示邮箱', 'Show emails')
+        : t('隐藏邮箱', 'Mask emails');
       toggleMaskBtn.title = emailsMasked
-        ? t('当前已开启脱敏（仅显示首尾字），点击显示全部完整账号名', 'Emails are masked by default; click to reveal all full account names')
-        : t('当前显示完整账号名，点击重新隐藏为脱敏格式', 'Showing full account names; click to mask all names again');
+        ? t('当前已脱敏显示，点击显示完整邮箱', 'Emails are masked; click to reveal')
+        : t('当前显示完整邮箱，点击重新脱敏', 'Showing full emails; click to mask');
     }
 
     function applyLabelsToSnapshot(labels: QuotaAccountLabels) {
@@ -1376,7 +1316,6 @@ const quotaPanel: WebUiPanel = {
       const bar = ui.h('div', 'ggw-qbar');
       const head = ui.h('div', 'ggw-qbar-head');
       const lbl = ui.h('span', 'ggw-qbar-lbl', windowTitle(win.id, win.title));
-      const valWrap = ui.h('span', 'ggw-qbar-val-wrap');
       const val = ui.h('span', 'ggw-qbar-val');
       const showRemaining = quotaBarMode !== 'used';
       const remaining = Math.min(Math.max(win.remainingPercent, 0), 100);
@@ -1392,10 +1331,7 @@ const quotaPanel: WebUiPanel = {
         ? t(` · 已用 ${win.usedPercent}%`, ` · ${win.usedPercent}% used`)
         : t(` · 剩余 ${win.remainingPercent}%`, ` · ${win.remainingPercent}% left`);
       val.append(mainStrong, subText);
-      const ring = createQuotaRingSvg(displayPercent, barTone);
-      if (ring) valWrap.append(ring);
-      valWrap.append(val);
-      head.append(lbl, valWrap);
+      head.append(lbl, val);
 
       const track = ui.h('div', 'ggw-qbar-track');
       const fillTone = barTone ? `ggw-qbar-fill ${barTone}` : 'ggw-qbar-fill';
@@ -1421,9 +1357,11 @@ const quotaPanel: WebUiPanel = {
       masked: boolean,
       routing: AccountRoutingMode,
       isTopPriority: boolean,
+      totalCount: number,
       titleOverride?: string,
     ): HTMLElement {
-      const highlight = !titleOverride && (routing === 'failover' ? acct.isPrimary : (isQuotaRouting(routing) && isTopPriority));
+      const multi = totalCount > 1;
+      const highlight = multi && !titleOverride && (routing === 'failover' ? acct.isPrimary : (isQuotaRouting(routing) && isTopPriority));
       const card = ui.h('div', highlight ? 'ggw-quota-card is-primary' : 'ggw-quota-card');
 
       const head = ui.h('div', 'ggw-quota-card-head');
@@ -1432,7 +1370,7 @@ const quotaPanel: WebUiPanel = {
       title.title = display;
 
       const tags = ui.h('span', 'ggw-tags');
-      if (!titleOverride) {
+      if (multi && !titleOverride) {
         if (routing === 'failover' && acct.isPrimary) {
           tags.append(ui.h('span', 'ggw-tag primary', t('主用', 'Primary')));
         } else if (isQuotaRouting(routing) && isTopPriority) {
@@ -1442,11 +1380,12 @@ const quotaPanel: WebUiPanel = {
       if (acct.plan) tags.append(ui.h('span', 'ggw-tag plan', acct.plan));
       const cdText = formatCooldownLeft(acct.cooldownUntil, zh);
       if (cdText) {
-        const cdTag = ui.h('span', 'ggw-tag warn', cdText);
+        const cdTag = ui.h('span', 'ggw-tag warn is-dot', cdText);
         if (acct.cooldownReason) cdTag.title = acct.cooldownReason;
         tags.append(cdTag);
       }
-      head.append(title, tags);
+      head.append(title);
+      if (tags.children.length) head.append(tags);
       card.append(head);
 
       if (acct.error) {
@@ -1550,7 +1489,7 @@ const quotaPanel: WebUiPanel = {
           : undefined;
 
         for (const acct of orderedCards) {
-          cardsBox.append(renderAccountQuotaCard(acct, emailsMasked, accountRouting, acct.accountId === topId));
+          cardsBox.append(renderAccountQuotaCard(acct, emailsMasked, accountRouting, acct.accountId === topId, orderedCards.length));
         }
       } else {
         // Non-OAuth / custom quotaEndpoint fallback rendered in the same compact card style.
@@ -1566,7 +1505,7 @@ const quotaPanel: WebUiPanel = {
           windows: snap.windows,
           ...(snap.creditsRemaining !== undefined ? { creditsRemaining: snap.creditsRemaining } : {}),
           fetchedAt: snap.fetchedAt,
-        }, false, 'failover', false, t('当前网关端点', 'Gateway endpoint')));
+        }, false, 'failover', false, 1, t('当前网关端点', 'Gateway endpoint')));
       }
 
       footnote.textContent = t(
@@ -1660,7 +1599,7 @@ const gatewayPanel: WebUiPanel = {
 
     root.classList.add('ggw-panel');
     const modeRow = ui.rowbar();
-    const robinBtn = ui.button(t('Robin 桌面端 (自动)', 'Robin Desktop (Auto)'), {
+    const robinBtn = ui.button(t('Robin 桌面端', 'Robin Desktop'), {
       size: 'sm',
       onClick: () => void applyPreset('robin'),
     });
@@ -1668,7 +1607,7 @@ const gatewayPanel: WebUiPanel = {
       size: 'sm',
       onClick: () => void applyPreset('official'),
     });
-    const geminiBtn = ui.button(t('Web2API Gemini (自建反代)', 'Web2API Gemini (Self-hosted)'), {
+    const geminiBtn = ui.button(t('Web2API 反代', 'Web2API Proxy'), {
       size: 'sm',
       onClick: () => void applyPreset('gemini'),
     });
@@ -1678,22 +1617,23 @@ const gatewayPanel: WebUiPanel = {
     });
     modeRow.append(robinBtn, officialBtn, geminiBtn, rpcBtn);
 
-    const summaryBox = ui.h('div', 'ggw-ticket');
-    const riskBanner = ui.h('div', 'ggw-risk-banner');
+    const summaryBox = ui.h('div', 'ggw-summary');
+    const riskBanner = ui.h('details', 'ggw-risk-banner');
+    riskBanner.hidden = true;
 
     const baseUrlInput = ui.input({
       cls: 'mono',
       placeholder: 'http://127.0.0.1:8080',
       onChange: () => void saveOptions(),
     });
-    const baseUrlField = ui.field(t('自建网关地址 (自动匹配路由)', 'Self-hosted gateway URL (auto routes)'), baseUrlInput);
+    const baseUrlField = ui.field(t('自建网关地址', 'Self-hosted gateway URL'), baseUrlInput);
     baseUrlField.hidden = true;
 
     const authModeSelect = ui.select({
       options: [
-        { value: 'auto', label: t('auto（自动识别 OAuth / API 密钥）', 'auto (detect OAuth or API key)') },
-        { value: 'oauth', label: t('oauth（桌面浏览器 OAuth）', 'oauth (Desktop browser OAuth)') },
-        { value: 'api-key', label: t('api-key（仅密钥请求头）', 'api-key (Key header only)') },
+        { value: 'auto', label: t('auto（自动识别）', 'auto (detect)') },
+        { value: 'oauth', label: t('oauth（浏览器 OAuth）', 'oauth (Browser OAuth)') },
+        { value: 'api-key', label: t('api-key（密钥请求头）', 'api-key (Key header)') },
       ],
       onChange: value => void saveOptions({ authMode: value as AuthMode }),
     });
@@ -1707,7 +1647,14 @@ const gatewayPanel: WebUiPanel = {
       placeholder: t('留空跟随系统代理；支持 7890 或 http://127.0.0.1:7890', 'Leave blank for system proxy; e.g. 7890 or http://127.0.0.1:7890'),
       onChange: () => void saveOptions(),
     });
-    const proxyUrlField = ui.field(t('独立代理地址（可选）', 'Dedicated proxy URL (optional)'), proxyUrlInput);
+    const proxyUrlField = ui.field(t('独立代理地址', 'Dedicated proxy URL'), proxyUrlInput);
+
+    const advancedDetails = ui.h('details', 'ggw-details');
+    advancedDetails.append(
+      ui.h('summary', '', t('高级连接选项', 'Advanced connection options')),
+      authModeField,
+      tempCheck.el,
+    );
 
     const testRow = ui.rowbar();
     const testBtn = ui.button(t('测试连接', 'Test connection'), {
@@ -1719,13 +1666,12 @@ const gatewayPanel: WebUiPanel = {
     const message = ui.msgline();
 
     root.append(
-      riskBanner,
       modeRow,
       summaryBox,
+      riskBanner,
       baseUrlField,
-      authModeField,
-      tempCheck.el,
       proxyUrlField,
+      advancedDetails,
       testRow,
       message,
     );
@@ -1736,47 +1682,47 @@ const gatewayPanel: WebUiPanel = {
     let lastSavedProxyUrl = '';
 
     function modeDescription(protocol: GatewayPanelState['protocol'], isOfficialGemini: boolean): string {
-      if (protocol === 'robin') return t('Robin HTTP/2 gRPC（自动切换兼容端点与路由）', 'Robin HTTP/2 gRPC (auto endpoint & routes)');
-      if (isOfficialGemini) return t('官方 Google Gemini REST SSE（使用官方 API Key，无需自建本地服务）', 'Official Google Gemini REST SSE (direct official API Key, no local server)');
-      if (protocol === 'gemini') return t('自建 Web2API Gemini REST SSE（自动拼接流式生成路由）', 'Self-hosted Web2API Gemini REST SSE (auto stream route)');
-      return t('自定义会话剧本 RPC（自动拼接 generate 路由）', 'Custom session RPC (auto generate route)');
+      if (protocol === 'robin') return t('Robin HTTP/2 gRPC', 'Robin HTTP/2 gRPC');
+      if (isOfficialGemini) return t('官方 Gemini v1beta REST SSE', 'Official Gemini v1beta REST SSE');
+      if (protocol === 'gemini') return t('Web2API Gemini REST SSE', 'Web2API Gemini REST SSE');
+      return t('自定义会话 RPC', 'Custom Session RPC');
     }
 
     function updateRiskBanner(state: GatewayPanelState) {
       if (state.isOfficialGemini) {
         riskBanner.hidden = true;
+        riskBanner.open = false;
         riskBanner.replaceChildren();
         return;
       }
-      const badge = ui.h('span', 'ggw-tag');
-      badge.setAttribute('data-tone', 'sakura');
-      badge.textContent = t('非官方接口风险', 'Unofficial API Risk');
-
-      const heading = ui.h(
-        'span',
-        '',
-        t('当前为非 Google 官方 API 方案（存在停用/封禁风险）', 'Non-official Google API mode (suspension / ban risk)'),
+      const wasOpen = riskBanner.open;
+      const summary = ui.h('summary', 'ggw-risk-summary');
+      const lead = ui.h('span', 'ggw-risk-lead');
+      lead.append(
+        ui.h('span', 'ggw-risk-label', t('非官方 API 风险', 'Unofficial API risk')),
+        ui.h('span', '', t('存在限流、停用或封禁风险，请勿绑定主力号', 'Suspension / ban risk; avoid primary accounts')),
       );
-      const titleRow = ui.h('div', 'ggw-risk-title');
-      titleRow.append(badge, heading);
+      const toggleHint = ui.h('span', 'ggw-risk-toggle', t('详情', 'Details'));
+      summary.append(lead, toggleHint);
 
       const bodyText = state.protocol === 'robin'
         ? t(
-          '桌面 OAuth（Robin）属于非 Google 官方开发者 API 方案，自动化调用消费级接口可能触发风控、限流、授权失效，严重时可能导致您的 Google 账号受限、停用甚至永久封禁。多号频繁轮询或手动指定列表外模型会进一步提高风控风险。请勿使用重要主力账号；追求零账号风险请改用「官方 Gemini API」。',
-          'Desktop OAuth (Robin) is a non-official Google developer API mode. Automated consumer requests may trigger throttling, revoked sessions, account suspension, or even permanent Google account bans, especially with multi-account pooling or manual unlisted models. Never use primary accounts; choose "Official Gemini API" for official keys.',
+          '桌面 OAuth（Robin）属于非 Google 官方开发者 API 方案，自动化调用消费级接口可能触发风控、限流、授权失效，严重时可能导致您的 Google 账号受限、停用甚至永久封禁。多号频繁轮询或手动指定列表外模型会进一步提高风控风险。追求零账号风险请改用「官方 Gemini API」。',
+          'Desktop OAuth (Robin) is not an official Google developer API. Automated consumer requests may trigger throttling, revoked sessions, account suspension, or permanent bans, especially with multi-account pooling or unlisted models. Choose "Official Gemini API" for official keys.',
         )
         : state.protocol === 'gemini'
           ? t(
-            'Web2API 自建反代依赖非官方消费级兼容接口，使用过程中存在触发风控导致上游 Google 账号受限、停用或永久封禁的风险。请勿绑定重要主力账号；追求官方合规与稳定请切换为「官方 Gemini API」。',
-            'Self-hosted Web2API proxies rely on non-official consumer compatibility layers and may expose upstream Google accounts to restrictions, suspension, or permanent ban. Avoid primary accounts, or switch to "Official Gemini API".',
+            'Web2API 自建反代依赖非官方消费级兼容接口，存在触发风控导致上游 Google 账号受限、停用或永久封禁的风险。请勿绑定重要主力账号；追求官方合规请切换为「官方 Gemini API」。',
+            'Self-hosted Web2API proxies rely on unofficial consumer layers and may expose upstream Google accounts to restrictions or bans. Avoid primary accounts, or switch to "Official Gemini API".',
           )
           : t(
-            '自定义 RPC 如连接非官方 Gemini 反代服务，同样存在触发风控导致上游账号受限、停用或封禁的风险；请确保自建网关符合合规使用条款，或切换至「官方 Gemini API」。',
-            'Custom RPC carries upstream account suspension or ban risks whenever pointed at unofficial Gemini reverse-proxy backends.',
+            '自定义 RPC 如连接非官方 Gemini 反代服务，同样存在触发风控导致上游账号受限、停用或封禁的风险；请确保自建网关合规，或切换至「官方 Gemini API」。',
+            'Custom RPC carries upstream suspension or ban risks whenever pointed at unofficial Gemini reverse-proxy backends.',
           );
       const bodyRow = ui.h('div', 'ggw-risk-body', bodyText);
       riskBanner.hidden = false;
-      riskBanner.replaceChildren(titleRow, bodyRow);
+      riskBanner.replaceChildren(summary, bodyRow);
+      riskBanner.open = wasOpen;
     }
 
     function fill(state: GatewayPanelState) {
@@ -1792,6 +1738,7 @@ const gatewayPanel: WebUiPanel = {
       authModeField.hidden = state.isOfficialGemini;
       tempCheck.setChecked(state.temporaryChat);
       tempCheck.el.hidden = state.isOfficialGemini;
+      advancedDetails.hidden = state.isOfficialGemini;
       lastSavedProxyUrl = state.proxyUrl ?? '';
       proxyUrlInput.value = lastSavedProxyUrl;
 
@@ -1800,32 +1747,12 @@ const gatewayPanel: WebUiPanel = {
         baseUrlInput.value = state.baseUrl;
       }
 
-      const protoTag = ui.h('span', 'ggw-tag');
-      if (state.protocol === 'robin') {
-        protoTag.textContent = t('知更鸟 Robin gRPC', 'Robin Desktop gRPC');
-        protoTag.setAttribute('data-tone', 'lavender');
-      } else if (state.isOfficialGemini) {
-        protoTag.textContent = t('官方 Gemini v1beta', 'Official Gemini v1beta');
-        protoTag.setAttribute('data-tone', 'sky');
-      } else if (state.protocol === 'gemini') {
-        protoTag.textContent = t('Web2API 反代 SSE', 'Web2API Proxy SSE');
-        protoTag.setAttribute('data-tone', 'mint');
-      } else {
-        protoTag.textContent = t('自定义会话 RPC', 'Custom Session RPC');
-        protoTag.setAttribute('data-tone', 'slate');
-      }
-      const summaryHead = ui.h('div', 'ggw-ticket-head');
-      summaryHead.append(
-        ui.h('span', 'ggw-desc', t('当前连接端点概览', 'Active connection summary')),
-        protoTag,
+      const row = ui.h('div', 'ggw-summary-row');
+      row.append(
+        ui.h('span', 'ggw-summary-url', state.baseUrl),
+        ui.h('span', 'ggw-summary-meta', modeDescription(state.protocol, state.isOfficialGemini)),
       );
-      summaryBox.replaceChildren(
-        summaryHead,
-        ui.kv([
-          { k: t('自动接口地址', 'Active API URL'), v: state.baseUrl },
-          { k: t('传输模式', 'Transport'), v: modeDescription(state.protocol, state.isOfficialGemini) },
-        ]),
-      );
+      summaryBox.replaceChildren(row);
     }
 
     async function load() {

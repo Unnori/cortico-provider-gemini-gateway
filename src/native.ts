@@ -19,12 +19,21 @@ import {
 import { ResponseAccumulator, ResponseProtocolError } from 'cortico/protocol/open-responses/stream.ts';
 import { BaseProvider, type ProviderHost } from 'cortico/providers/base.ts';
 import { nativeChatInput, requestSpec, requestTools } from 'cortico/providers/transport/native-input.ts';
+import type { NativeChatMessage } from 'cortico/providers/transport/native-types.ts';
 import { chatMeters } from 'cortico/providers/transport/response-meters.ts';
 import { canonicalMime, geminiModelId } from './catalog.ts';
-import { GatewayClient, type GatewayAttempt } from './client.ts';
+import { GatewayClient, type GatewayAttempt, type RobinSessionCommitHandle } from './client.ts';
 import { omittedMediaPlaceholder, pruneHistoricalInlineMedia } from './media-history.ts';
 import type { EffectiveHistoryMediaMode } from './options.ts';
 import { GatewayError } from './queue.ts';
+import {
+  estimateCanonicalContextMetrics,
+  hashAssistantResponse,
+  hashCanonicalMessage,
+  hashSystemMessages,
+  hashTools,
+  type RobinSessionDescriptor,
+} from './robin-session-cache.ts';
 import { findLatestMediaBatchStart } from './robin-stream-helpers.ts';
 import type { GeminiPart, GeminiRequest } from './shim.ts';
 import { record } from './state.ts';
@@ -79,11 +88,15 @@ function toolConfig(choice: Request['tool_choice']): GeminiRequest['toolConfig']
   throw new Error('Unsupported Gemini tool choice');
 }
 
-export function toGeminiInput(
-  request: Request, options: GenerateOptions, host: Pick<ProviderHost, 'readBlob' | 'keepThinking'>,
+function buildGeminiRequestFromMessages(
+  rawMessages: readonly NativeChatMessage[],
+  request: Request,
+  options: GenerateOptions,
+  host: Pick<ProviderHost, 'readBlob' | 'keepThinking'>,
   accepts: (mime: string) => boolean,
   thoughtSignatures?: ReadonlyMap<string, string>,
   historyMedia: EffectiveHistoryMediaMode = 'all',
+  deltaSlice?: { dialogMessages: readonly NativeChatMessage[]; startIndex: number },
 ): GeminiRequest {
   const spec = requestSpec(request, options);
   const system: GeminiPart[] = [];
@@ -95,9 +108,26 @@ export function toGeminiInput(
     handle: string;
     mimeType: string;
   }[] = [];
-  for (const message of nativeChatInput(request, options)) {
+
+  let messagesToConvert: readonly NativeChatMessage[];
+  if (deltaSlice) {
+    // Seed tool-call ID -> function name mapping from the already-synced prefix so
+    // `role: 'tool'` results inside the incremental tail resolve their function name.
+    for (let i = 0; i < deltaSlice.startIndex; i++) {
+      const prior = deltaSlice.dialogMessages[i];
+      if (prior?.role !== 'assistant') continue;
+      for (const call of prior.tool_calls ?? []) {
+        names.set(call.id, call.function.name);
+      }
+    }
+    messagesToConvert = deltaSlice.dialogMessages.slice(deltaSlice.startIndex);
+  } else {
+    messagesToConvert = rawMessages;
+  }
+
+  for (const message of messagesToConvert) {
     if (message.role === 'system') {
-      if (message.content) system.push({ text: message.content });
+      if (!deltaSlice && message.content) system.push({ text: message.content });
       continue;
     }
     const parts: GeminiPart[] = [];
@@ -185,7 +215,7 @@ export function toGeminiInput(
       }
     }
   }
-  const tools = requestTools(request);
+  const tools = deltaSlice ? undefined : requestTools(request);
   const generationConfig: NonNullable<GeminiRequest['generationConfig']> = {};
   if (spec.maxTokens !== undefined) generationConfig.maxOutputTokens = spec.maxTokens;
   if (spec.temperature !== undefined) generationConfig.temperature = spec.temperature;
@@ -197,13 +227,30 @@ export function toGeminiInput(
   if (request.text?.format && request.text.format.type !== 'text') generationConfig.responseMimeType = 'application/json';
   if (request.text?.format?.type === 'json_schema') generationConfig.responseJsonSchema = request.text.format.schema;
   const result: GeminiRequest = {
-    model: geminiModelId(spec.model), contents, ...(system.length && { systemInstruction: { parts: system } }),
+    model: geminiModelId(spec.model), contents, ...(!deltaSlice && system.length && { systemInstruction: { parts: system } }),
     ...(tools?.length && { tools: [{ functionDeclarations: tools.map(tool => ({
       name: tool.name, description: tool.description, parametersJsonSchema: tool.parameters,
     })) }] }),
-    toolConfig: toolConfig(request.tool_choice), generationConfig,
+    toolConfig: deltaSlice ? undefined : toolConfig(request.tool_choice), generationConfig,
   };
   return historyMedia === 'latest' ? pruneHistoricalInlineMedia(result, { mode: 'latest' }) : result;
+}
+
+export function toGeminiInput(
+  request: Request, options: GenerateOptions, host: Pick<ProviderHost, 'readBlob' | 'keepThinking'>,
+  accepts: (mime: string) => boolean,
+  thoughtSignatures?: ReadonlyMap<string, string>,
+  historyMedia: EffectiveHistoryMediaMode = 'all',
+): GeminiRequest {
+  return buildGeminiRequestFromMessages(
+    nativeChatInput(request, options),
+    request,
+    options,
+    host,
+    accepts,
+    thoughtSignatures,
+    historyMedia,
+  );
 }
 
 function count(value: unknown, fallback = 0): number {
@@ -467,16 +514,65 @@ export class CustomGeminiProvider extends BaseProvider {
         charges: priceUsage(meters, options.quote?.({ startedAt: attempt.startedAt, requestedServiceTier: null }) ?? []),
       };
     });
+    let sessionCommitHandle: RobinSessionCommitHandle | undefined;
     try {
-      const input = toGeminiInput(
+      const accepts = this.prepare(model);
+      const historyMedia = this.client.effectiveHistoryMedia;
+      const rawMessages = nativeChatInput(request, options);
+      // Memoize blob reads within a single respond() call so building both the full fallback input
+      // and an incremental delta slice never reads the active turn's attachment from disk twice.
+      const blobReadCache = new Map<string, Buffer | null>();
+      const cachedHost: Pick<ProviderHost, 'readBlob' | 'keepThinking'> = {
+        keepThinking: () => this.host.keepThinking(),
+        readBlob: handle => {
+          if (blobReadCache.has(handle)) return blobReadCache.get(handle) ?? null;
+          const loaded = this.host.readBlob(handle);
+          blobReadCache.set(handle, loaded);
+          return loaded;
+        },
+      };
+      const input = buildGeminiRequestFromMessages(
+        rawMessages,
         request,
         options,
-        this.host,
-        this.prepare(model),
+        cachedHost,
+        accepts,
         this.thoughtSignatures,
-        this.client.effectiveHistoryMedia,
+        historyMedia,
       );
       if (!/^gemini-[\w.:-]+$/.test(input.model)) throw new Error('Configure a Gemini model ID for this gateway');
+
+      let sessionDescriptor: RobinSessionDescriptor | undefined;
+      if (this.client.gatewayProtocol === 'robin' && this.client.isRobinStatefulSessionEnabled()) {
+        const dialogMessages = rawMessages.filter(msg => msg.role !== 'system');
+        const reqTools = requestTools(request);
+        const { estTokens, estBytes } = estimateCanonicalContextMetrics(rawMessages, reqTools);
+        const sessionKey = options.sessionId
+          ? `sid:${options.sessionId}`
+          : options.role
+            ? `role:${options.role}`
+            : 'default';
+        sessionDescriptor = {
+          sessionKey,
+          diagnostic: options.diagnostic,
+          systemHash: hashSystemMessages(rawMessages),
+          toolsHash: hashTools(reqTools),
+          dialogHashes: dialogMessages.map(hashCanonicalMessage),
+          buildDeltaRequest: startIndex => buildGeminiRequestFromMessages(
+            rawMessages,
+            request,
+            options,
+            cachedHost,
+            accepts,
+            this.thoughtSignatures,
+            historyMedia,
+            { dialogMessages, startIndex },
+          ),
+          fullContextEstTokens: estTokens,
+          fullContextBytes: estBytes,
+        };
+      }
+
       const usedCallIds = new Set<string>();
       for (const turn of input.contents) {
         for (const part of turn.parts) {
@@ -485,7 +581,14 @@ export class CustomGeminiProvider extends BaseProvider {
         }
       }
       const alwaysMintCallId = this.client.gatewayProtocol !== 'gemini';
-      for await (const chunk of this.client.stream(input, { signal: options.signal, onAttempt: attempt => attempts.push(attempt) })) {
+      for await (const chunk of this.client.stream(input, {
+        signal: options.signal,
+        onAttempt: attempt => attempts.push(attempt),
+        ...(sessionDescriptor ? {
+          session: sessionDescriptor,
+          onSessionCandidate: handle => { sessionCommitHandle = handle; },
+        } : {}),
+      })) {
         if (chunk.usageMetadata) nativeUsage = chunk.usageMetadata;
         const metadata: ChunkMeta = { id: chunk.responseId, model: chunk.modelVersion, usage: chunk.usageMetadata && chatUsage(chunk.usageMetadata) };
         const candidate = chunk.candidates?.[0];
@@ -515,8 +618,14 @@ export class CustomGeminiProvider extends BaseProvider {
       }
       options.signal?.throwIfAborted();
       const response = assembly.finish(emit);
+      if (sessionCommitHandle) {
+        const assistantHash = response.status === 'completed' ? hashAssistantResponse(response) : null;
+        if (assistantHash) sessionCommitHandle.commit(assistantHash);
+        else sessionCommitHandle.invalidate();
+      }
       return { response, origin, attempts: attemptsFor(response) };
     } catch (error) {
+      sessionCommitHandle?.invalidate();
       const message = error instanceof Error ? error.message : String(error);
       let status = error instanceof GatewayError
         ? error.status

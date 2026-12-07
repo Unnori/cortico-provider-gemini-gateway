@@ -90,7 +90,7 @@ var modelSettingsPanel = {
     ctx.root.classList.add("ggw-panel");
     const headerRow = ui.rowbar();
     const label = ui.h("div", "ggw-model-label");
-    const pricingModePill = ui.h("span", "ggw-tag primary", en ? "Auto pricing" : zhHant ? "\u81EA\u52D5\u50F9\u683C" : "\u81EA\u52A8\u4EF7\u683C");
+    const pricingModePill = ui.h("span", "ggw-tag", en ? "Auto" : zhHant ? "\u81EA\u52D5\u8A08\u50F9" : "\u81EA\u52A8\u8BA1\u4EF7");
     const refreshBtn = ui.button(en ? "Refresh formats & prices" : zhHant ? "\u91CD\u65B0\u6574\u7406\u683C\u5F0F\u8207\u50F9\u683C" : "\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C", {
       size: "sm",
       onClick: () => void refreshCatalog()
@@ -110,7 +110,6 @@ var modelSettingsPanel = {
     manualRouteBar.hidden = true;
     manualRouteBar.append(manualRouteText, fillHydrogenBtn);
     const switches = ui.h("div", "ggw-input-switches");
-    switches.style.cssText = "display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0";
     switches.setAttribute("role", "group");
     switches.setAttribute("aria-label", en ? "Accepted input types" : zhHant ? "\u63A5\u53D7\u7684\u8F38\u5165\u985E\u578B" : "\u63A5\u53D7\u7684\u8F93\u5165\u7C7B\u578B");
     const historyMediaBox = ui.h("div", "ggw-history-media");
@@ -121,15 +120,18 @@ var modelSettingsPanel = {
       inputTypes,
       sourceNote
     );
-    const info = ui.h("p", "tdesc", en ? "USD per million tokens. Automatic rates follow this model and mode. Changes are saved with the connection." : zhHant ? "\u55AE\u4F4D\uFF1AUSD / \u767E\u842C token\u3002\u81EA\u52D5\u50F9\u683C\u96A8\u6A21\u578B\u8207\u6A21\u5F0F\u66F4\u65B0\uFF0C\u4FEE\u6539\u96A8\u7AEF\u9EDE\u5132\u5B58\u3002" : "\u5355\u4F4D\uFF1AUSD / \u767E\u4E07 token\u3002\u81EA\u52A8\u4EF7\u683C\u968F\u6A21\u578B\u4E0E\u8FDE\u63A5\u6A21\u5F0F\u66F4\u65B0\uFF0C\u4FEE\u6539\u968F\u7AEF\u70B9\u4FDD\u5B58\u3002");
+    const info = ui.h("p", "tdesc", en ? "USD / 1M tokens. Automatic rates follow this model and mode; changes save with the connection." : zhHant ? "\u55AE\u4F4D\uFF1AUSD / \u767E\u842C token\u3002\u81EA\u52D5\u50F9\u683C\u96A8\u6A21\u578B\u8207\u6A21\u5F0F\u66F4\u65B0\uFF0C\u4FEE\u6539\u96A8\u7AEF\u9EDE\u5132\u5B58\u3002" : "\u5355\u4F4D\uFF1AUSD / \u767E\u4E07 token\u3002\u81EA\u52A8\u4EF7\u683C\u968F\u6A21\u578B\u4E0E\u8FDE\u63A5\u6A21\u5F0F\u66F4\u65B0\uFF0C\u4FEE\u6539\u968F\u7AEF\u70B9\u4FDD\u5B58\u3002");
     const status = ui.msgline();
     const fields = ui.h("div", "ggw-pricing");
     const mirror = ui.h("div");
     const mirrorTitle = en ? "Show Robin estimates under Actual spend" : zhHant ? "\u540C\u6B65\u8A02\u95B1\u6298\u7B97\u984D\u5230\u300C\u5BE6\u969B\u652F\u51FA\u300D" : "\u540C\u6B65\u8BA2\u9605\u6298\u7B97\u989D\u5230\u300C\u5B9E\u9645\u652F\u51FA\u300D";
-    const mirrorHint = en ? "Applies to new calls. The amount is a subscription estimate. Manual Actual spend rates take precedence." : zhHant ? "\u5C0D\u65B0\u547C\u53EB\u751F\u6548\u3002\u91D1\u984D\u70BA\u8A02\u95B1\u4F30\u7B97\uFF0C\u624B\u52D5\u8A2D\u5B9A\u7684\u5BE6\u969B\u652F\u51FA\u8CBB\u7387\u512A\u5148\u3002" : "\u5BF9\u65B0\u8C03\u7528\u751F\u6548\u3002\u91D1\u989D\u4E3A\u8BA2\u9605\u4F30\u7B97\uFF0C\u624B\u52A8\u8BBE\u7F6E\u7684\u5B9E\u9645\u652F\u51FA\u8D39\u7387\u4F18\u5148\u3002";
-    const estimateTitle = en ? "Local Robin token estimate (estimated, not measured)" : zhHant ? "\u555F\u7528\u672C\u5730 Token \u4F30\u7B97\u515C\u5E95\uFF08\u4F30\u6E2C\u503C\uFF0C\u975E\u5BE6\u6E2C\uFF09" : "\u542F\u7528\u672C\u5730 Token \u4F30\u7B97\u515C\u5E95\uFF08\u4F30\u6D4B\u503C\uFF0C\u975E\u5B9E\u6D4B\uFF09";
+    const mirrorHint = en ? "Applies to new calls as a subscription estimate; manual Actual spend rates take precedence." : zhHant ? "\u5C0D\u65B0\u547C\u53EB\u751F\u6548\uFF0C\u91D1\u984D\u70BA\u8A02\u95B1\u4F30\u7B97\uFF1B\u624B\u52D5\u8A2D\u5B9A\u7684\u5BE6\u969B\u652F\u51FA\u8CBB\u7387\u512A\u5148\u3002" : "\u5BF9\u65B0\u8C03\u7528\u751F\u6548\uFF0C\u91D1\u989D\u4E3A\u8BA2\u9605\u4F30\u7B97\uFF1B\u624B\u52A8\u8BBE\u7F6E\u7684\u5B9E\u9645\u652F\u51FA\u8D39\u7387\u4F18\u5148\u3002";
+    const estimateTitle = en ? "Local Robin token estimate" : zhHant ? "\u672C\u6A5F Token \u4F30\u7B97\u515C\u5E95" : "\u672C\u5730 Token \u4F30\u7B97\u515C\u5E95";
     const estimateBadgeText = en ? "Estimated" : zhHant ? "\u4F30\u6E2C\u503C" : "\u4F30\u6D4B\u503C";
-    const estimateHint = en ? "Approximate estimate only, not upstream measurements: Robin protocol does not report token counts or cache hits. Estimates input/output tokens from prompt and visible reply text locally (cache hits are not counted; hidden reasoning tokens are excluded) so cumulative token stats and spend estimates work." : zhHant ? "\u26A0\uFE0F \u6B64\u9805\u70BA\u672C\u6A5F\u8FD1\u4F3C\u4F30\u6E2C\u503C\uFF0C\u4E26\u975E Google \u4E0A\u6E38\u5BE6\u6E2C\u6578\u64DA\uFF1ARobin \u5354\u8B70\u672C\u8EAB\u4E0D\u4E0B\u767C Token \u8207\u5FEB\u53D6\u547D\u4E2D\uFF1B\u958B\u555F\u5F8C\u6309\u5BE6\u969B\u6536\u767C\u6587\u672C\u4F30\u7B97\u8F38\u5165\u8F38\u51FA Token\uFF08\u5FEB\u53D6\u547D\u4E2D\u4E0D\u8A08\u6578\uFF0C\u4E0D\u542B\u96B1\u85CF\u601D\u8003 Token\uFF09\uFF0C\u4EE5\u4F7F\u7D2F\u8A08\u7528\u91CF\u8207\u6298\u7B97\u91D1\u984D\u6B63\u5E38\u7D2F\u8A08\u3002" : "\u26A0\uFE0F \u6B64\u9879\u4E3A\u672C\u673A\u8FD1\u4F3C\u4F30\u6D4B\u503C\uFF0C\u5E76\u975E Google \u4E0A\u6E38\u5B9E\u6D4B\u6570\u636E\uFF1ARobin \u534F\u8BAE\u672C\u8EAB\u4E0D\u4E0B\u53D1 Token \u4E0E\u7F13\u5B58\u547D\u4E2D\uFF1B\u5F00\u542F\u540E\u6309\u5B9E\u9645\u6536\u53D1\u6587\u672C\u4F30\u7B97\u8F93\u5165\u8F93\u51FA Token\uFF08\u7F13\u5B58\u547D\u4E2D\u4E0D\u8BA1\u6570\uFF0C\u4E0D\u542B\u9690\u85CF\u601D\u8003 Token\uFF09\uFF0C\u4EE5\u4F7F\u7D2F\u8BA1\u7528\u91CF\u4E0E\u6298\u7B97\u91D1\u989D\u6B63\u5E38\u7D2F\u8BA1\u3002";
+    const estimateHint = en ? "Local text approximation only (not upstream usage; cache hits and hidden reasoning are excluded) so cumulative stats and spend estimates work." : zhHant ? "\u50C5\u70BA\u672C\u6A5F\u6587\u672C\u8FD1\u4F3C\u4F30\u7B97\uFF08\u975E\u4E0A\u6E38\u5BE6\u6E2C\uFF0C\u4E0D\u542B\u5FEB\u53D6\u547D\u4E2D\u8207\u96B1\u85CF\u601D\u8003\uFF09\uFF0C\u7528\u65BC\u7D2F\u8A08\u7528\u91CF\u8207\u6298\u7B97\u91D1\u984D\u3002" : "\u4EC5\u4E3A\u672C\u5730\u6587\u672C\u8FD1\u4F3C\u4F30\u7B97\uFF08\u975E\u4E0A\u6E38\u5B9E\u6D4B\uFF0C\u4E0D\u542B\u7F13\u5B58\u547D\u4E2D\u4E0E\u9690\u85CF\u601D\u8003\uFF09\uFF0C\u7528\u4E8E\u7D2F\u8BA1\u7528\u91CF\u4E0E\u6298\u7B97\u91D1\u989D\u3002";
+    const statefulTitle = en ? "Stateful temporary-session continuation" : zhHant ? "\u540C\u6703\u8A71\u589E\u91CF\u7E8C\u63A5" : "\u540C\u4F1A\u8BDD\u589E\u91CF\u7EED\u63A5";
+    const statefulBadgeText = "Beta";
+    const statefulHint = en ? "Reuses a temporary Robin session on append-only turns to save quota with zero web history; auto cold-rotates on drift, expiry, failover, or <=10% 5h quota." : zhHant ? "\u524D\u7DB4\u8207\u6B77\u53F2\u56B4\u683C\u53EA\u8FFD\u52A0\u6642\u5FA9\u7528\u7121\u75D5\u6703\u8A71\u4EE5\u547D\u4E2D\u71B1\u5FEB\u53D6\u7701\u984D\uFF0C\u4E0D\u7559\u7DB2\u9801\u7D00\u9304\uFF1B\u6F02\u79FB\u3001\u904E\u671F\u3001\u5207\u865F\u6216 5h \u2264 10% \u6642\u81EA\u52D5\u51B7\u91CD\u5EFA\u3002" : "\u524D\u7F00\u4E0E\u5386\u53F2\u4E25\u683C\u53EA\u8FFD\u52A0\u65F6\u590D\u7528\u65E0\u75D5\u4F1A\u8BDD\u4EE5\u547D\u4E2D\u70ED\u7F13\u5B58\u7701\u989D\uFF0C\u4E0D\u7559\u7F51\u9875\u8BB0\u5F55\uFF1B\u6F02\u79FB\u3001\u8FC7\u671F\u3001\u5207\u53F7\u6216 5h \u2264 10% \u65F6\u81EA\u52A8\u51B7\u91CD\u5EFA\u3002";
     const advanced = ui.h("details", "ggw-details pricing-rules");
     const raw = ui.textarea({ rows: 10, cls: "mono" });
     raw.setAttribute("aria-label", en ? "Full pricing rules" : "\u5B8C\u6574\u8BA1\u4EF7\u89C4\u5219");
@@ -282,11 +284,11 @@ var modelSettingsPanel = {
       const withinLimit = configured !== null && configured <= hint.recommendedTokens;
       tierNotice.className = withinLimit ? "ggw-tier-notice ok" : "ggw-tier-notice warn";
       if (en) {
-        tierNotice.textContent = configured === null ? `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens). Please adjust "Context window" above to stay within this limit.` : withinLimit ? `Active account is ${hint.planLabel} tier (context window ${hint.limitLabel} / ${hint.recommendedTokens} tokens); configured Context window (${configured} tokens) is within this limit.` : `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens), smaller than configured ${configured} tokens. Please adjust "Context window" above to ${hint.recommendedTokens} or less.`;
+        tierNotice.textContent = configured === null ? `${hint.planLabel} tier context limit: ${hint.limitLabel} (${hint.recommendedTokens} tokens). Adjust "Context window" above as needed.` : withinLimit ? `${hint.planLabel} tier limit ${hint.limitLabel} (${hint.recommendedTokens} tokens); configured ${configured} tokens is within range.` : `${hint.planLabel} tier limit ${hint.limitLabel} (${hint.recommendedTokens} tokens) is below configured ${configured} tokens; lower "Context window" to ${hint.recommendedTokens} or less.`;
       } else if (zhHant) {
-        tierNotice.textContent = configured === null ? `\u76EE\u524D\u767B\u5165\u5E33\u865F\u70BA ${hint.planLabel} \u5C64\u7D1A\uFF1A\u8A72\u5C64\u7D1A\u5B98\u65B9\u7372\u5F97\u7684\u4E0A\u4E0B\u6587\u8996\u7A97\u70BA ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8ACB\u6CE8\u610F\u8ABF\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u3002` : withinLimit ? `\u76EE\u524D\u767B\u5165\u5E33\u865F\u70BA ${hint.planLabel} \u5C64\u7D1A\uFF08\u4E0A\u4E0B\u6587\u8996\u7A97\u70BA ${hint.limitLabel} / ${hint.recommendedTokens} tokens\uFF09\uFF0C\u76EE\u524D\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u8A2D\u5B9A\uFF08${configured} tokens\uFF09\u5DF2\u5728\u8A72\u7BC4\u570D\u5167\u3002` : `\u76EE\u524D\u767B\u5165\u5E33\u865F\u70BA ${hint.planLabel} \u5C64\u7D1A\uFF1A\u8A72\u5C64\u7D1A\u5B98\u65B9\u4E0A\u4E0B\u6587\u8996\u7A97\u70BA ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u65BC\u76EE\u524D\u8A2D\u5B9A\u7684 ${configured} tokens\uFF0C\u8ACB\u6CE8\u610F\u5C07\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u8ABF\u964D\u81F3 ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
+        tierNotice.textContent = configured === null ? `${hint.planLabel} \u5C64\u7D1A\u4E0A\u4E0B\u6587\u4E0A\u9650 ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8ACB\u6309\u9700\u8ABF\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u8996\u7A97\u300D\u3002` : withinLimit ? `${hint.planLabel} \u5C64\u7D1A\u4E0A\u9650 ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u76EE\u524D\u8A2D\u5B9A\uFF08${configured} tokens\uFF09\u5728\u7BC4\u570D\u5167\u3002` : `${hint.planLabel} \u5C64\u7D1A\u4E0A\u9650 ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u65BC\u76EE\u524D\u8A2D\u5B9A\uFF08${configured} tokens\uFF09\uFF0C\u8ACB\u8ABF\u964D\u81F3 ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
       } else {
-        tierNotice.textContent = configured === null ? `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF1A\u8BE5\u5C42\u7EA7\u5B98\u65B9\u83B7\u5F97\u7684\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6CE8\u610F\u8C03\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u3002` : withinLimit ? `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF08\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel} / ${hint.recommendedTokens} tokens\uFF09\uFF0C\u5F53\u524D\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u914D\u7F6E\uFF08${configured} tokens\uFF09\u5DF2\u5728\u8BE5\u8303\u56F4\u5185\u3002` : `\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E3A ${hint.planLabel} \u5C42\u7EA7\uFF1A\u8BE5\u5C42\u7EA7\u5B98\u65B9\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u4E8E\u5F53\u524D\u914D\u7F6E\u7684 ${configured} tokens\uFF0C\u8BF7\u6CE8\u610F\u5C06\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u8C03\u6574\u4E3A ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
+        tierNotice.textContent = configured === null ? `${hint.planLabel} \u5C42\u7EA7\u4E0A\u4E0B\u6587\u4E0A\u9650 ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6309\u9700\u8C03\u6574\u4E0A\u65B9\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u3002` : withinLimit ? `${hint.planLabel} \u5C42\u7EA7\u4E0A\u9650 ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5F53\u524D\u914D\u7F6E\uFF08${configured} tokens\uFF09\u5728\u8303\u56F4\u5185\u3002` : `${hint.planLabel} \u5C42\u7EA7\u4E0A\u9650 ${hint.limitLabel}\uFF08${hint.recommendedTokens} tokens\uFF09\uFF0C\u5C0F\u4E8E\u5F53\u524D\u914D\u7F6E\uFF08${configured} tokens\uFF09\uFF0C\u8BF7\u8C03\u964D\u81F3 ${hint.recommendedTokens} \u6216\u4EE5\u4E0B\u3002`;
       }
       tierNotice.hidden = false;
     }
@@ -324,9 +326,9 @@ var modelSettingsPanel = {
       const topKey = JSON.stringify(topState);
       if (topKey !== fingerprint) {
         fingerprint = topKey;
-        label.textContent = `${next.model || "\u2014"} \xB7 ${next.automatic ? en ? "Automatic prices" : zhHant ? "\u81EA\u52D5\u50F9\u683C" : "\u81EA\u52A8\u4EF7\u683C" : en ? "Custom prices" : zhHant ? "\u542B\u81EA\u8A02\u50F9\u683C" : "\u542B\u81EA\u5B9A\u4E49\u4EF7\u683C"}`;
-        pricingModePill.textContent = next.automatic ? en ? "Auto" : zhHant ? "\u81EA\u52D5\u8A08\u50F9" : "\u81EA\u52A8\u8BA1\u4EF7" : en ? "Custom" : zhHant ? "\u81EA\u8A02\u8A08\u50F9" : "\u81EA\u5B9A\u4E49\u8BA1\u4EF7";
-        pricingModePill.className = next.automatic ? "ggw-tag primary" : "ggw-tag warn";
+        label.textContent = next.model || "\u2014";
+        pricingModePill.textContent = next.automatic ? en ? "Auto pricing" : zhHant ? "\u81EA\u52D5\u8A08\u50F9" : "\u81EA\u52A8\u8BA1\u4EF7" : en ? "Custom pricing" : zhHant ? "\u81EA\u8A02\u8A08\u50F9" : "\u81EA\u5B9A\u4E49\u8BA1\u4EF7";
+        pricingModePill.className = next.automatic ? "ggw-tag" : "ggw-tag warn";
         if (next.robinRoute) {
           const r = next.robinRoute;
           const parts = [];
@@ -399,7 +401,6 @@ var modelSettingsPanel = {
           const wrapper = ui.field(inputLabels[setting.kind], toggle);
           wrapper.classList.add("connection-toggle");
           wrapper.title = title;
-          wrapper.style.cssText = "display:flex;align-items:center;gap:10px;margin:0";
           toggle.addEventListener("change", () => void saveSwitch("input-save", toggle, { kind: setting.kind }), { signal: ctx.signal });
           switches.append(wrapper);
         }
@@ -410,7 +411,7 @@ var modelSettingsPanel = {
         } else if (next.protocol === "robin") {
           historyMediaBox.hidden = false;
           historyMediaBox.className = "ggw-history-media is-note";
-          historyMediaBox.append(ui.h("p", "tdesc", en ? "Historical media: Robin protocol always sends only the current turn's attachments and omits earlier turns." : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u5354\u8B70\u56FA\u5B9A\u50C5\u767C\u9001\u76EE\u524D\u8F2A\u6B21\u7684\u9644\u4EF6\uFF0C\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u820A\u9644\u4EF6\u81EA\u52D5\u7701\u7565\u3002" : "\u5386\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u534F\u8BAE\u56FA\u5B9A\u4EC5\u53D1\u9001\u5F53\u524D\u8F6E\u6B21\u7684\u9644\u4EF6\uFF0C\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u65E7\u9644\u4EF6\u81EA\u52A8\u7701\u7565\u3002"));
+          historyMediaBox.append(ui.h("p", "tdesc", en ? "Historical media: Robin sends only the current turn's attachments." : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u56FA\u5B9A\u50C5\u767C\u9001\u76EE\u524D\u8F2A\u6B21\u7684\u9644\u4EF6\u3002" : "\u5386\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u56FA\u5B9A\u4EC5\u53D1\u9001\u5F53\u524D\u8F6E\u6B21\u7684\u9644\u4EF6\u3002"));
         } else {
           historyMediaBox.hidden = false;
           historyMediaBox.className = "ggw-history-media";
@@ -420,8 +421,8 @@ var modelSettingsPanel = {
           const titleEl = ui.h("span", "ggw-history-media-title", en ? "Historical media" : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u50B3\u9001\u7B56\u7565" : "\u5386\u53F2\u9644\u4EF6\u53D1\u9001\u7B56\u7565");
           const effectiveTag = ui.h(
             "span",
-            effectiveMode === "latest" ? "ggw-tag ok" : "ggw-tag plan",
-            effectiveMode === "latest" ? en ? "Active: Latest turn only" : zhHant ? "\u76EE\u524D\u751F\u6548\uFF1A\u50C5\u767C\u672C\u8F2A" : "\u5F53\u524D\u751F\u6548\uFF1A\u4EC5\u53D1\u672C\u8F6E" : en ? "Active: Keep history" : zhHant ? "\u76EE\u524D\u751F\u6548\uFF1A\u4FDD\u7559\u6B77\u53F2" : "\u5F53\u524D\u751F\u6548\uFF1A\u4FDD\u7559\u5386\u53F2"
+            "ggw-tag",
+            effectiveMode === "latest" ? en ? "Latest turn only" : zhHant ? "\u76EE\u524D\uFF1A\u50C5\u767C\u672C\u8F2A" : "\u5F53\u524D\uFF1A\u4EC5\u53D1\u672C\u8F6E" : en ? "Keep history" : zhHant ? "\u76EE\u524D\uFF1A\u4FDD\u7559\u6B77\u53F2" : "\u5F53\u524D\uFF1A\u4FDD\u7559\u5386\u53F2"
           );
           head.append(titleEl, effectiveTag);
           const seg = ui.h("div", "ggw-seg");
@@ -449,61 +450,65 @@ var modelSettingsPanel = {
           }
           let descText;
           if (configuredMode === "auto") {
-            if (next.isOfficialGemini) {
-              descText = en ? 'Auto (Official Gemini API keeps history): preserves cross-turn visual recall and warm prompt cache prefixes with an 18 MB inline payload safeguard; choose "Latest turn only" to cut bandwidth and cold-cache cost.' : zhHant ? "\u81EA\u52D5\uFF08\u5B98\u65B9 Gemini API \u9810\u8A2D\u4FDD\u7559\u6B77\u53F2\uFF09\uFF1A\u4FDD\u7559\u8DE8\u8F2A\u539F\u5716\u8FFD\u554F\u8207\u71B1\u5FEB\u53D6\u524D\u7DB4\uFF0C\u4E26\u9644\u5E36 18 MB \u5167\u806F\u9AD4\u7A4D\u515C\u5E95\u9632 413\uFF1B\u9AD8\u983B\u622A\u5716\u7701\u6D41\u53EF\u5207\u300C\u50C5\u767C\u672C\u8F2A\u300D\u3002" : "\u81EA\u52A8\uFF08\u5B98\u65B9 Gemini API \u9ED8\u8BA4\u4FDD\u7559\u5386\u53F2\uFF09\uFF1A\u4FDD\u7559\u8DE8\u8F6E\u539F\u56FE\u8FFD\u95EE\u4E0E\u70ED\u7F13\u5B58\u524D\u7F00\uFF0C\u5E76\u9644\u5E26 18 MB \u5185\u8054\u4F53\u79EF\u515C\u5E95\u9632 413\uFF1B\u9AD8\u9891\u622A\u56FE\u7701\u6D41\u53EF\u5207\u300C\u4EC5\u53D1\u672C\u8F6E\u300D\u3002";
-            } else {
-              descText = en ? `Auto (Web2API / RPC sends latest turn only): replaces completed turns' media with placeholders and skips re-reading/re-uploading old files; choose "Keep history" for cross-turn image comparison.` : zhHant ? "\u81EA\u52D5\uFF08Web2API\uFF0FRPC \u9810\u8A2D\u50C5\u767C\u672C\u8F2A\uFF09\uFF1A\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u820A\u9644\u4EF6\u66FF\u63DB\u70BA\u4F54\u4F4D\u7B26\u4E14\u8DF3\u904E\u91CD\u50B3\uFF0C\u964D\u4F4E\u983B\u5BEC\u8207\u53CD\u4EE3\u6D88\u8017\uFF1B\u9700\u8DE8\u8F2A\u5C0D\u6BD4\u539F\u5716\u6642\u53EF\u5207\u300C\u4FDD\u7559\u6B77\u53F2\u300D\u3002" : "\u81EA\u52A8\uFF08Web2API\uFF0FRPC \u9ED8\u8BA4\u4EC5\u53D1\u672C\u8F6E\uFF09\uFF1A\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u65E7\u9644\u4EF6\u66FF\u6362\u4E3A\u5360\u4F4D\u7B26\u4E14\u8DF3\u8FC7\u91CD\u4F20\uFF0C\u964D\u4F4E\u5E26\u5BBD\u4E0E\u53CD\u4EE3\u6D88\u8017\uFF1B\u9700\u8DE8\u8F6E\u5BF9\u6BD4\u539F\u56FE\u65F6\u53EF\u5207\u300C\u4FDD\u7559\u5386\u53F2\u300D\u3002";
-            }
+            descText = next.isOfficialGemini ? en ? 'Official Gemini API keeps history by default (18 MB inline safeguard); switch to "Latest turn only" to save bandwidth.' : zhHant ? "\u5B98\u65B9 API \u9810\u8A2D\u4FDD\u7559\u6B77\u53F2\uFF08\u9644 18 MB \u5167\u806F\u515C\u5E95\uFF09\uFF1B\u9AD8\u983B\u622A\u5716\u7701\u6D41\u53EF\u5207\u300C\u50C5\u767C\u672C\u8F2A\u300D\u3002" : "\u5B98\u65B9 API \u9ED8\u8BA4\u4FDD\u7559\u5386\u53F2\uFF08\u9644 18 MB \u5185\u8054\u515C\u5E95\uFF09\uFF1B\u9AD8\u9891\u622A\u56FE\u7701\u6D41\u53EF\u5207\u300C\u4EC5\u53D1\u672C\u8F6E\u300D\u3002" : en ? 'Web2API / RPC sends only the latest turn by default; switch to "Keep history" for cross-turn comparison.' : zhHant ? "Web2API\uFF0FRPC \u9810\u8A2D\u50C5\u767C\u672C\u8F2A\u4EE5\u7701\u6D41\uFF1B\u9700\u8DE8\u8F2A\u5C0D\u6BD4\u539F\u5716\u6642\u53EF\u5207\u300C\u4FDD\u7559\u6B77\u53F2\u300D\u3002" : "Web2API\uFF0FRPC \u9ED8\u8BA4\u4EC5\u53D1\u672C\u8F6E\u4EE5\u7701\u6D41\uFF1B\u9700\u8DE8\u8F6E\u5BF9\u6BD4\u539F\u56FE\u65F6\u53EF\u5207\u300C\u4FDD\u7559\u5386\u53F2\u300D\u3002";
           } else if (configuredMode === "latest") {
-            descText = en ? "Latest turn only: omits earlier completed turns' media with fixed placeholders and skips disk reads, keeping prompt prefixes stable after the next turn while cutting bandwidth and cold-cache cost." : zhHant ? "\u50C5\u767C\u672C\u8F2A\uFF1A\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u9644\u4EF6\u66FF\u63DB\u70BA\u56FA\u5B9A\u4F54\u4F4D\u7B26\u4E26\u8DF3\u904E\u8B80\u76E4\uFF0C\u5F8C\u7E8C\u8F2A\u6B21\u5FEB\u53D6\u524D\u7DB4\u4FDD\u6301\u7A69\u5B9A\uFF0C\u5927\u5E45\u964D\u4F4E\u6D41\u91CF\u8207\u5FEB\u53D6\u904E\u671F\u91CD\u7B97\u6210\u672C\u3002" : "\u4EC5\u53D1\u672C\u8F6E\uFF1A\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u9644\u4EF6\u66FF\u6362\u4E3A\u56FA\u5B9A\u5360\u4F4D\u7B26\u5E76\u8DF3\u8FC7\u8BFB\u76D8\uFF0C\u540E\u7EED\u8F6E\u6B21\u7F13\u5B58\u524D\u7F00\u4FDD\u6301\u7A33\u5B9A\uFF0C\u5927\u5E45\u964D\u4F4E\u6D41\u91CF\u4E0E\u7F13\u5B58\u8FC7\u671F\u91CD\u7B97\u6210\u672C\u3002";
+            descText = en ? "Replaces completed turns' media with placeholders and skips re-reading old files." : zhHant ? "\u5DF2\u5B8C\u6210\u8F2A\u6B21\u7684\u9644\u4EF6\u66FF\u63DB\u70BA\u4F54\u4F4D\u7B26\u4E26\u8DF3\u904E\u8B80\u76E4\uFF0C\u964D\u4F4E\u6D41\u91CF\u8207\u91CD\u7B97\u958B\u92B7\u3002" : "\u5DF2\u5B8C\u6210\u8F6E\u6B21\u7684\u9644\u4EF6\u66FF\u6362\u4E3A\u5360\u4F4D\u7B26\u5E76\u8DF3\u8FC7\u8BFB\u76D8\uFF0C\u964D\u4F4E\u6D41\u91CF\u4E0E\u91CD\u7B97\u5F00\u9500\u3002";
           } else {
-            descText = en ? "Keep history: sends historical inline media for cross-turn inspection, with an automatic 18 MB inline safeguard (oldest turns downgraded first) when no upload endpoint is configured." : zhHant ? "\u4FDD\u7559\u6B77\u53F2\uFF1A\u96A8\u6703\u8A71\u4FDD\u7559\u6B77\u53F2\u9644\u4EF6\u4EE5\u652F\u63F4\u8DE8\u8F2A\u8B58\u5716\uFF1B\u672A\u8A2D\u5B9A\u81EA\u8A02\u4E0A\u50B3\u7AEF\u9EDE\u6642\u81EA\u52D5\u555F\u7528 18 MB \u5167\u806F\u9AD4\u7A4D\u515C\u5E95\uFF08\u8D85\u9650\u6642\u512A\u5148\u964D\u7D1A\u6700\u820A\u6B77\u53F2\u8F2A\uFF09\u3002" : "\u4FDD\u7559\u5386\u53F2\uFF1A\u968F\u4F1A\u8BDD\u4FDD\u7559\u5386\u53F2\u9644\u4EF6\u4EE5\u652F\u6301\u8DE8\u8F6E\u8BC6\u56FE\uFF1B\u672A\u914D\u7F6E\u81EA\u5B9A\u4E49\u4E0A\u4F20\u7AEF\u70B9\u65F6\u81EA\u52A8\u542F\u7528 18 MB \u5185\u8054\u4F53\u79EF\u515C\u5E95\uFF08\u8D85\u9650\u65F6\u4F18\u5148\u964D\u7EA7\u6700\u65E7\u5386\u53F2\u8F6E\uFF09\u3002";
+            descText = en ? "Keeps historical media for cross-turn recall with an automatic 18 MB inline safeguard." : zhHant ? "\u96A8\u6703\u8A71\u4FDD\u7559\u6B77\u53F2\u9644\u4EF6\u4EE5\u652F\u63F4\u8DE8\u8F2A\u8B58\u5716\uFF0C\u672A\u8A2D\u4E0A\u50B3\u7AEF\u9EDE\u6642\u81EA\u52D5\u555F\u7528 18 MB \u5167\u806F\u515C\u5E95\u3002" : "\u968F\u4F1A\u8BDD\u4FDD\u7559\u5386\u53F2\u9644\u4EF6\u4EE5\u652F\u6301\u8DE8\u8F6E\u8BC6\u56FE\uFF0C\u672A\u8BBE\u4E0A\u4F20\u7AEF\u70B9\u65F6\u81EA\u52A8\u542F\u7528 18 MB \u5185\u8054\u515C\u5E95\u3002";
           }
           const desc = ui.h("p", "tdesc", descText);
-          desc.style.margin = "0";
           historyMediaBox.append(head, seg, desc);
         }
         mirror.replaceChildren();
-        if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean") {
-          const robinBillingBox = ui.h("div", "ggw-account-card ggw-billing-card");
-          const controlsRow = ui.h("div", "ggw-billing-controls");
-          if (typeof next.estimateRobinTokens === "boolean") {
-            const check = ui.h("input");
-            check.type = "checkbox";
-            check.checked = next.estimateRobinTokens;
-            check.style.cssText = "width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0;flex:none";
-            check.setAttribute("aria-label", estimateTitle);
-            check.addEventListener("change", () => void saveSwitch("pricing-estimate", check), { signal: ctx.signal });
-            const checkLabel = ui.h("label");
-            checkLabel.style.cssText = "display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ink)";
-            const badge = ui.h("span", "ggw-tag warn", estimateBadgeText);
-            checkLabel.append(check, ui.h("span", null, estimateTitle), badge);
-            controlsRow.append(checkLabel);
-          }
-          if (typeof next.mirrorSubscriptionSpend === "boolean") {
+        if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean" || typeof next.robinStatefulSession === "boolean") {
+          const optionList = ui.h("div", "ggw-option-list");
+          const addOptionRow = (opts2) => {
+            const row = ui.h("div", "ggw-option-row");
+            const main = ui.h("div", "ggw-option-main");
+            const head = ui.h("div", "ggw-option-head");
+            head.append(ui.h("span", "ggw-option-title", opts2.title));
+            if (opts2.badge) {
+              head.append(ui.h("span", opts2.badge.tone ? `ggw-tag ${opts2.badge.tone}` : "ggw-tag", opts2.badge.text));
+            }
+            main.append(head, ui.h("p", "ggw-option-desc", opts2.desc));
             const toggle = ui.h("input", "connection-switch");
             toggle.type = "checkbox";
-            toggle.checked = next.mirrorSubscriptionSpend;
+            toggle.checked = opts2.checked;
             toggle.setAttribute("role", "switch");
-            toggle.setAttribute("aria-label", mirrorTitle);
-            toggle.addEventListener("change", () => void saveSwitch("pricing-mirror", toggle), { signal: ctx.signal });
-            const wrapper = ui.field(mirrorTitle, toggle);
-            wrapper.classList.add("connection-toggle");
-            wrapper.style.cssText = "display:flex;align-items:center;gap:10px;margin:0";
-            controlsRow.append(wrapper);
+            toggle.setAttribute("aria-label", opts2.title);
+            toggle.addEventListener("change", () => void saveSwitch(opts2.method, toggle), { signal: ctx.signal });
+            const ctrl = ui.h("div", "ggw-option-control");
+            ctrl.append(toggle);
+            row.append(main, ctrl);
+            optionList.append(row);
+          };
+          if (typeof next.robinStatefulSession === "boolean") {
+            addOptionRow({
+              title: statefulTitle,
+              desc: statefulHint,
+              badge: { text: statefulBadgeText, tone: "primary" },
+              checked: next.robinStatefulSession,
+              method: "robin-session-save"
+            });
           }
-          robinBillingBox.append(controlsRow);
           if (typeof next.estimateRobinTokens === "boolean") {
-            const estDesc = ui.h("p", "tdesc", estimateHint);
-            estDesc.style.margin = "0";
-            robinBillingBox.append(estDesc);
+            addOptionRow({
+              title: estimateTitle,
+              desc: estimateHint,
+              badge: { text: estimateBadgeText },
+              checked: next.estimateRobinTokens,
+              method: "pricing-estimate"
+            });
           }
           if (typeof next.mirrorSubscriptionSpend === "boolean") {
-            const mirDesc = ui.h("p", "tdesc", mirrorHint);
-            mirDesc.style.margin = "0";
-            robinBillingBox.append(mirDesc);
+            addOptionRow({
+              title: mirrorTitle,
+              desc: mirrorHint,
+              checked: next.mirrorSubscriptionSpend,
+              method: "pricing-mirror"
+            });
           }
-          mirror.append(robinBillingBox);
+          mirror.append(optionList);
         }
       }
       if (!opts?.skipPricingFields) {
@@ -855,33 +860,6 @@ function accountDisplayName(id, email, zh, masked = true) {
   const suffix = id.replace(/^acct_/, "").slice(0, 6);
   return zh ? `Google \u8D26\u53F7 (${suffix})` : `Account (${suffix})`;
 }
-function createQuotaRingSvg(percent, tone) {
-  if (typeof document === "undefined" || typeof document.createElementNS !== "function") return null;
-  const ns = "http://www.w3.org/2000/svg";
-  const clamped = Math.min(Math.max(percent, 0), 100);
-  const r = 5.5;
-  const circumference = 2 * Math.PI * r;
-  const offset = circumference * (1 - clamped / 100);
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("class", "ggw-ring-svg");
-  svg.setAttribute("aria-hidden", "true");
-  const track = document.createElementNS(ns, "circle");
-  track.setAttribute("cx", "8");
-  track.setAttribute("cy", "8");
-  track.setAttribute("r", String(r));
-  track.setAttribute("class", "ggw-ring-track");
-  const arc = document.createElementNS(ns, "circle");
-  arc.setAttribute("cx", "8");
-  arc.setAttribute("cy", "8");
-  arc.setAttribute("r", String(r));
-  arc.setAttribute("class", tone ? `ggw-ring-arc ${tone}` : "ggw-ring-arc");
-  arc.setAttribute("stroke-dasharray", circumference.toFixed(2));
-  arc.setAttribute("stroke-dashoffset", offset.toFixed(2));
-  arc.setAttribute("transform", "rotate(-90 8 8)");
-  svg.append(track, arc);
-  return svg;
-}
 var authPanel = {
   async mount(ctx) {
     const { ui, root, signal } = ctx;
@@ -895,7 +873,7 @@ var authPanel = {
     root.classList.add("ggw-panel");
     const headerRow = ui.rowbar();
     const pill = ui.pill(t("\u68C0\u67E5\u4E2D\u2026", "Checking\u2026"), "plain");
-    const toggleMaskBtn = ui.button(t("\u663E\u793A\u8D26\u53F7\u540D", "Show account names"), {
+    const toggleMaskBtn = ui.button(t("\u663E\u793A\u90AE\u7BB1", "Show emails"), {
       size: "sm",
       onClick: () => void run(async () => {
         const nextMasked = !(state?.emailsMasked ?? true);
@@ -904,7 +882,7 @@ var authPanel = {
       })
     });
     toggleMaskBtn.hidden = true;
-    const refreshQuotasBtn = ui.button(t("\u5237\u65B0\u5404\u53F7\u989D\u5EA6", "Refresh quotas"), {
+    const refreshQuotasBtn = ui.button(t("\u5237\u65B0\u989D\u5EA6", "Refresh quotas"), {
       size: "sm",
       onClick: () => void run(async () => {
         state = await invoke("refresh-quotas");
@@ -948,10 +926,10 @@ var authPanel = {
     actions.append(loginBtn, viewTermsBtn, cancelBtn, clearAllBtn);
     const routingSelect = ui.select({
       options: [
-        { value: "failover", label: t("\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\uFF08\u9ED8\u8BA4\uFF1A\u4F18\u5148\u4E3B\u7528\u53F7\uFF0C429 \u6216\u8DEF\u7531\u4E0D\u7B26\u65F6\u5C1D\u8BD5\u5207\u5907\u7528\uFF09", "Failover (default: primary first, switches on 429 or routing mismatch)") },
-        { value: "round-robin", label: t("\u8F6E\u8BE2\u5747\u8861\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF0C\u5E73\u7B49\u8F6E\u6D41\u4F7F\u7528\u5065\u5EB7\u8D26\u53F7\uFF09", "Round-robin (equal peers, rotate healthy accounts)") },
-        { value: "least-used", label: t("\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148\uFF08\u4F18\u5148\u4F7F\u7528\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u6700\u591A\u7684\u53EF\u7528\u8D26\u53F7\uFF09", "Weekly quota first (highest weekly remaining quota first)") },
-        { value: "least-used-5h", label: t("5\u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148\uFF08\u4F18\u5148\u4F7F\u7528 5h \u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u6700\u591A\u7684\u53EF\u7528\u8D26\u53F7\uFF09", "5-hour quota first (highest 5-hour window remaining quota first)") }
+        { value: "failover", label: t("\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\uFF08\u4F18\u5148\u4E3B\u7528\u53F7\uFF09", "Failover (primary first)") },
+        { value: "round-robin", label: t("\u8F6E\u8BE2\u5747\u8861\uFF08\u5065\u5EB7\u8D26\u53F7\u8F6E\u6D41\uFF09", "Round-robin (rotate healthy)") },
+        { value: "least-used", label: t("\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148", "Highest weekly quota first") },
+        { value: "least-used-5h", label: t("5 \u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148", "Highest 5-hour quota first") }
       ],
       onChange: (value) => {
         const routing = value;
@@ -970,7 +948,7 @@ var authPanel = {
         });
       }
     });
-    const routingField = ui.field(t("\u591A\u8D26\u53F7\u8C03\u5EA6\u7B56\u7565", "Account routing strategy"), routingSelect);
+    const routingField = ui.field(t("\u591A\u8D26\u53F7\u8C03\u5EA6\u7B56\u7565", "Account routing"), routingSelect);
     routingField.hidden = true;
     const routingHint = ui.h("div", "ggw-routing-hint");
     routingHint.hidden = true;
@@ -1057,7 +1035,7 @@ var authPanel = {
       })
     });
     cfgActions.append(saveCfgBtn, copyCfgBtn, resetCfgBtn);
-    cfgDetails.append(cfgHint, cfgTextarea, cfgActions);
+    cfgDetails.append(cfgHint, infoBox, cfgTextarea, cfgActions);
     let cfgLoaded = false;
     let autoOpenedCfg = false;
     async function loadOAuthConfig() {
@@ -1065,11 +1043,11 @@ var authPanel = {
       if (signal.aborted) return;
       cfgTextarea.value = cfg.text;
       cfgHint.textContent = cfg.custom ? t(
-        "\u5F53\u524D\u4F7F\u7528\u6B64\u7AEF\u70B9\u672C\u5730\u4FDD\u5B58\u7684 desktop-oauth.json\u3002\u5982\u9700\u5907\u4EFD\u6216\u5206\u4EAB\u7ED9\u5176\u4ED6\u7528\u6237\uFF0C\u53EF\u70B9\u51FB\u300C\u590D\u5236\u5F53\u524D\u914D\u7F6E\u300D\u3002",
-        "Using local desktop-oauth.json saved for this endpoint. Click Copy config to export or share."
+        "\u5F53\u524D\u4F7F\u7528\u6B64\u7AEF\u70B9\u672C\u5730\u4FDD\u5B58\u7684 desktop-oauth.json\uFF0C\u53EF\u6309\u9700\u7F16\u8F91\u6216\u590D\u5236\u5907\u4EFD\u3002",
+        "Using local desktop-oauth.json saved for this endpoint."
       ) : t(
-        "\u672C\u6269\u5C55\u4E0D\u5185\u7F6E OAuth \u5BA2\u6237\u7AEF\u51ED\u636E\u3002\u8BF7\u5C06\u5B8C\u6574\u7684 desktop-oauth.json\uFF08\u542B clientId / clientSecret\uFF09\u7C98\u8D34\u5230\u4E0B\u65B9\u5E76\u70B9\u51FB\u300C\u4FDD\u5B58 OAuth \u914D\u7F6E\u300D\uFF1B\u6216\u5148\u5728\u7B2C\u4E00\u6B65\u5207\u6362\u81F3\u300CWeb2API Gemini\u300D\u4F7F\u7528\u5B98\u65B9 API Key\u3002",
-        "No OAuth credentials are bundled in this package. Paste your desktop-oauth.json (with clientId / clientSecret) below and click Save, or switch Step 1 to Web2API Gemini with an API Key."
+        "\u672C\u6269\u5C55\u4E0D\u5185\u7F6E OAuth \u51ED\u636E\uFF0C\u8BF7\u7C98\u8D34 desktop-oauth.json \u5E76\u4FDD\u5B58\uFF1B\u6216\u5207\u6362\u7B2C\u4E00\u6B65\u81F3\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        "No OAuth credentials are bundled. Paste your desktop-oauth.json and save, or use Official Gemini API."
       );
       cfgLoaded = true;
     }
@@ -1080,20 +1058,20 @@ var authPanel = {
       });
     }, { signal });
     const oauthSection = ui.h("div", "ggw-section");
-    oauthSection.append(actions, routingField, routingHint, pendingNote, copyRow, manualBox, accountsBox, infoBox, termsHint, cfgDetails);
+    oauthSection.append(actions, routingField, routingHint, pendingNote, copyRow, manualBox, accountsBox, termsHint, cfgDetails);
     const apiKeySection = ui.h("div", "ggw-section");
     apiKeySection.hidden = true;
     const apiKeyDesc = ui.h("div", "sh-desc");
     const apiKeyInput = ui.input({
       type: "password",
       cls: "mono",
-      placeholder: t("\u7C98\u8D34 API Key\uFF08\u4F8B\u5982 AIzaSy... \u6216 sk-...\uFF09", "Paste API Key (e.g. AIzaSy... or sk-...)")
+      placeholder: t("\u7C98\u8D34 API Key\uFF08\u5982 AIzaSy... \u6216 sk-...\uFF09", "Paste API Key (e.g. AIzaSy... or sk-...)")
     });
     const apiKeyField = ui.field(t("API Key", "API Key"), apiKeyInput);
     const headerPresetSelect = ui.select({
       options: [
-        { value: "goog", label: t("x-goog-api-key\uFF08Gemini / Web2API \u539F\u751F\u9ED8\u8BA4\uFF09", "x-goog-api-key (Gemini / Web2API default)") },
-        { value: "bearer", label: t("Authorization: Bearer <Key>\uFF08\u901A\u7528\u4EE3\u7406\u7F51\u5173\uFF09", "Authorization: Bearer <Key> (Bearer proxy)") },
+        { value: "goog", label: t("x-goog-api-key\uFF08Gemini \u9ED8\u8BA4\uFF09", "x-goog-api-key (Gemini default)") },
+        { value: "bearer", label: t("Authorization: Bearer\uFF08\u901A\u7528\u4EE3\u7406\uFF09", "Authorization: Bearer (Proxy)") },
         { value: "custom", label: t("\u81EA\u5B9A\u4E49\u8BF7\u6C42\u5934\u4E0E\u524D\u7F00", "Custom header & prefix") }
       ],
       onChange: (value) => {
@@ -1107,13 +1085,13 @@ var authPanel = {
         customCredGrid.hidden = value !== "custom" && state?.protocol !== "rpc";
       }
     });
-    const headerPresetField = ui.field(t("\u5BC6\u94A5\u8BF7\u6C42\u5934\u683C\u5F0F", "Credential header format"), headerPresetSelect);
+    const headerPresetField = ui.field(t("\u5BC6\u94A5\u8BF7\u6C42\u5934\u683C\u5F0F", "Credential header"), headerPresetSelect);
     const credHeaderInput = ui.input({ cls: "mono", placeholder: "x-goog-api-key" });
     const credPrefixInput = ui.input({ cls: "mono", placeholder: "Bearer " });
     const customCredGrid = ui.h("div", "ggw-two-col");
     customCredGrid.append(
-      ui.field(t("\u8BF7\u6C42\u5934\u540D\u79F0 (credentialHeader)", "Header name (credentialHeader)"), credHeaderInput),
-      ui.field(t("\u5BC6\u94A5\u524D\u7F00 (credentialPrefix)", "Key prefix (credentialPrefix)"), credPrefixInput)
+      ui.field(t("\u8BF7\u6C42\u5934\u540D\u79F0", "Header name"), credHeaderInput),
+      ui.field(t("\u5BC6\u94A5\u524D\u7F00", "Key prefix"), credPrefixInput)
     );
     customCredGrid.hidden = true;
     const apiKeyActions = ui.rowbar();
@@ -1149,11 +1127,11 @@ var authPanel = {
     clearApiKeyBtn.hidden = true;
     apiKeyActions.append(saveApiKeyBtn, clearApiKeyBtn);
     const envDetails = ui.h("details", "ggw-details");
-    envDetails.append(ui.h("summary", "", t("\u9AD8\u7EA7\uFF1A\u6539\u7528 .env \u73AF\u5883\u53D8\u91CF\u540D\uFF08\u53EF\u9009\uFF09", "Advanced: use .env secret variable name (optional)")));
+    envDetails.append(ui.h("summary", "", t("\u6539\u7528 .env \u73AF\u5883\u53D8\u91CF", "Use .env secret variable")));
     const secretVarInput = ui.input({ cls: "mono", placeholder: "GEMINI_API_KEY" });
     envDetails.append(
-      ui.h("div", "sh-desc", t("\u5982\u5E0C\u671B\u7531\u7AEF\u70B9\u76EE\u5F55 .env \u6587\u4EF6\u63D0\u4F9B\u5BC6\u94A5\uFF0C\u53EF\u586B\u5199\u53D8\u91CF\u540D\uFF1B\u4E0A\u65B9\u76F4\u63A5\u586B\u5165\u7684 API Key \u4F18\u5148\u3002", "Optionally reference a variable in the endpoint .env file; a directly saved API Key above takes precedence.")),
-      ui.field(t("\u5BC6\u94A5\u73AF\u5883\u53D8\u91CF\u540D (secret)", "Secret env variable (secret)"), secretVarInput)
+      ui.h("div", "sh-desc", t("\u53EF\u9009\uFF1A\u7531\u7AEF\u70B9\u76EE\u5F55 .env \u6587\u4EF6\u63D0\u4F9B\u5BC6\u94A5\uFF1B\u4E0A\u65B9\u76F4\u63A5\u4FDD\u5B58\u7684 API Key \u4F18\u5148\u3002", "Optional: read the key from the endpoint .env file; a directly saved key takes precedence.")),
+      ui.field(t("\u73AF\u5883\u53D8\u91CF\u540D", "Env variable"), secretVarInput)
     );
     apiKeySection.append(apiKeyDesc, apiKeyField, headerPresetField, customCredGrid, apiKeyActions, envDetails);
     root.append(headerRow, oauthSection, apiKeySection, message);
@@ -1210,10 +1188,10 @@ var authPanel = {
       const lbl = ui.h(
         "span",
         "ggw-qbar-lbl",
-        isFiveHourPriority ? t("5h \u7A97\u53E3\u4F59\u91CF\uFF08\u8C03\u5EA6\u4F9D\u636E\uFF09", "5h quota left (priority)") : routing === "least-used" ? t("\u5468\u989D\u5EA6\u4F59\u91CF\uFF08\u8C03\u5EA6\u4F9D\u636E\uFF09", "Weekly quota left (priority)") : t("\u6BCF\u5468\u989D\u5EA6", "Weekly quota")
+        isFiveHourPriority ? t("5 \u5C0F\u65F6\u989D\u5EA6", "5-hour quota") : t("\u6BCF\u5468\u989D\u5EA6", "Weekly quota")
       );
       if (primaryRemainingRaw === void 0) {
-        const val2 = ui.h("span", "ggw-acct-quota-sub", t("\u5F85\u67E5\u8BE2\uFF08\u70B9\u300C\u5237\u65B0\u5404\u53F7\u989D\u5EA6\u300D\u83B7\u53D6\uFF09", "Not loaded yet"));
+        const val2 = ui.h("span", "ggw-acct-quota-sub", t("\u672A\u52A0\u8F7D\uFF0C\u70B9\u51FB\u4E0A\u65B9\u300C\u5237\u65B0\u989D\u5EA6\u300D", "Not loaded"));
         head.append(lbl, val2);
         box.append(head);
         return box;
@@ -1223,11 +1201,10 @@ var authPanel = {
       const showRemaining = barMode !== "used";
       const tone = remaining <= 10 ? "bad" : remaining <= 25 ? "warn" : "";
       const displayPercent = showRemaining ? remaining : used;
-      const val = ui.h("span", tone ? `ggw-acct-quota-main ${tone}` : "ggw-acct-quota-main");
-      const ring = createQuotaRingSvg(displayPercent, tone);
-      if (ring) val.append(ring);
-      val.append(
-        isFiveHourPriority ? showRemaining ? t(`5h \u5269\u4F59 ${remaining}%`, `5h ${remaining}% left`) : t(`5h \u5DF2\u7528 ${used}%`, `5h ${used}% used`) : showRemaining ? t(`\u5468\u5269\u4F59 ${remaining}%`, `${remaining}% left`) : t(`\u5468\u5DF2\u7528 ${used}%`, `${used}% used`)
+      const val = ui.h(
+        "span",
+        tone ? `ggw-acct-quota-main ${tone}` : "ggw-acct-quota-main",
+        showRemaining ? t(`\u5269\u4F59 ${remaining}%`, `${remaining}% left`) : t(`\u5DF2\u7528 ${used}%`, `${used}% used`)
       );
       head.append(lbl, val);
       const track = ui.h("div", "ggw-qbar-track");
@@ -1241,7 +1218,7 @@ var authPanel = {
         const secRemaining = Math.min(Math.max(secondaryRemainingRaw, 0), 100);
         const secUsed = Math.round((100 - secRemaining) * 10) / 10;
         subParts.push(
-          isFiveHourPriority ? showRemaining ? t(`\u5468\u5269\u4F59 ${secRemaining}%`, `weekly left ${secRemaining}%`) : t(`\u5468\u5DF2\u7528 ${secUsed}%`, `weekly used ${secUsed}%`) : showRemaining ? t(`5h \u5269\u4F59 ${secRemaining}%`, `5h left ${secRemaining}%`) : t(`5h \u5DF2\u7528 ${secUsed}%`, `5h used ${secUsed}%`)
+          isFiveHourPriority ? showRemaining ? t(`\u5468\u4F59 ${secRemaining}%`, `wk ${secRemaining}% left`) : t(`\u5468\u7528 ${secUsed}%`, `wk ${secUsed}% used`) : showRemaining ? t(`5h \u4F59 ${secRemaining}%`, `5h ${secRemaining}% left`) : t(`5h \u7528 ${secUsed}%`, `5h ${secUsed}% used`)
         );
       }
       if (primaryResetAt) {
@@ -1252,9 +1229,10 @@ var authPanel = {
       box.append(head, track, sub);
       return box;
     }
-    function renderAccountCard(acct, protocol, masked, routing, barMode, index, isTopPriority) {
+    function renderAccountCard(acct, protocol, masked, routing, barMode, index, totalCount, isTopPriority) {
       const showRemaining = barMode !== "used";
-      const highlight = routing === "failover" ? acct.isPrimary : isQuotaRouting(routing) && isTopPriority;
+      const multi = totalCount > 1;
+      const highlight = multi && (routing === "failover" ? acct.isPrimary : isQuotaRouting(routing) && isTopPriority);
       const card = ui.h("div", highlight ? "ggw-account-card is-primary" : "ggw-account-card");
       const head = ui.h("div", "ggw-account-head");
       const ident = ui.h("div", "ggw-account-ident");
@@ -1263,71 +1241,47 @@ var authPanel = {
       emailEl.title = display;
       ident.append(emailEl);
       const leftTags = ui.h("span", "ggw-tags");
-      if (routing === "failover") {
-        leftTags.append(
-          acct.isPrimary ? ui.h("span", "ggw-tag primary", t("\u4E3B\u7528", "Primary")) : ui.h("span", "ggw-tag", t("\u5907\u7528", "Backup"))
-        );
-      } else if (routing === "round-robin") {
-        leftTags.append(ui.h("span", "ggw-tag", t(`\u8F6E\u8BE2 #${index + 1}`, `Pool #${index + 1}`)));
-      } else if (isTopPriority) {
-        leftTags.append(ui.h("span", "ggw-tag primary", t("\u5F53\u524D\u4F18\u5148", "Next up")));
-      } else {
-        leftTags.append(ui.h("span", "ggw-tag", t(`\u4F59\u91CF #${index + 1}`, `Rank #${index + 1}`)));
+      if (multi) {
+        if (routing === "failover") {
+          leftTags.append(
+            acct.isPrimary ? ui.h("span", "ggw-tag primary", t("\u4E3B\u7528", "Primary")) : ui.h("span", "ggw-tag", t("\u5907\u7528", "Backup"))
+          );
+        } else if (routing === "round-robin") {
+          leftTags.append(ui.h("span", "ggw-tag", t(`\u8F6E\u8BE2 #${index + 1}`, `Pool #${index + 1}`)));
+        } else if (isTopPriority) {
+          leftTags.append(ui.h("span", "ggw-tag primary", t("\u5F53\u524D\u4F18\u5148", "Next up")));
+        } else {
+          leftTags.append(ui.h("span", "ggw-tag", t(`#${index + 1}`, `#${index + 1}`)));
+        }
       }
       if (acct.plan) {
         leftTags.append(ui.h("span", "ggw-tag plan", acct.plan));
       }
-      ident.append(leftTags);
+      if (leftTags.children.length) ident.append(leftTags);
       const rightTags = ui.h("span", "ggw-tags");
-      if (routing === "least-used" && acct.weeklyRemaining !== void 0) {
-        const weeklyRem = Math.min(Math.max(acct.weeklyRemaining, 0), 100);
-        const weeklyUsed = Math.round((100 - weeklyRem) * 10) / 10;
-        const tone = weeklyRem <= 10 ? "bad" : weeklyRem <= 25 ? "warn" : "primary";
-        rightTags.append(ui.h(
-          "span",
-          `ggw-tag ${tone}`,
-          showRemaining ? t(`\u5468\u4F59 ${weeklyRem}%`, `${weeklyRem}% wk`) : t(`\u5468\u7528 ${weeklyUsed}%`, `${weeklyUsed}% used`)
-        ));
-      } else if (routing === "least-used-5h" && acct.fiveHourRemaining !== void 0) {
-        const fiveRem = Math.min(Math.max(acct.fiveHourRemaining, 0), 100);
-        const fiveUsed = Math.round((100 - fiveRem) * 10) / 10;
-        const tone = fiveRem <= 10 ? "bad" : fiveRem <= 25 ? "warn" : "primary";
-        rightTags.append(ui.h(
-          "span",
-          `ggw-tag ${tone}`,
-          showRemaining ? t(`5h \u4F59 ${fiveRem}%`, `${fiveRem}% 5h`) : t(`5h \u7528 ${fiveUsed}%`, `${fiveUsed}% 5h used`)
-        ));
-      }
       if (protocol === "robin") {
         if (acct.termsStatus === "required") {
-          const tosTag = ui.h("span", "ggw-tag bad", t("\u672A\u540C\u610F\u6761\u6B3E", "Terms required"));
+          const tosTag = ui.h("span", "ggw-tag bad is-dot", t("\u672A\u540C\u610F\u6761\u6B3E", "Terms required"));
           tosTag.title = t("\u8C03\u7528\u65F6\u8FD4\u56DE\u672A\u540C\u610F\u670D\u52A1\u6761\u6B3E\uFF0C\u8BF7\u70B9\u51FB\u300C\u540C\u610F\u6761\u6B3E\u300D\u5B8C\u6210\u786E\u8BA4", "Upstream reported Terms of Service not accepted yet; click Accept Terms");
           rightTags.append(tosTag);
         } else if (acct.termsStatus === "pending") {
-          const tosTag = ui.h("span", "ggw-tag warn", t("\u5F85\u540C\u610F\u6761\u6B3E", "Terms pending"));
+          const tosTag = ui.h("span", "ggw-tag warn is-dot", t("\u5F85\u540C\u610F\u6761\u6B3E", "Terms pending"));
           tosTag.title = t("\u65B0\u5BFC\u5165\u8D26\u53F7\uFF0C\u5EFA\u8BAE\u70B9\u51FB\u300C\u540C\u610F\u6761\u6B3E\u300D\u786E\u8BA4\u670D\u52A1\u6761\u6B3E\uFF08\u6216\u9996\u6B21\u6210\u529F\u8C03\u7528\u540E\u81EA\u52A8\u6807\u8BB0\u5DF2\u540C\u610F\uFF09", "Newly added account; click Accept Terms or confirm automatically on first successful call");
-          rightTags.append(tosTag);
-        } else {
-          const tosTag = ui.h("span", "ggw-tag ok", t("\u5DF2\u540C\u610F\u6761\u6B3E", "Terms accepted"));
-          if (acct.termsVersion !== void 0) {
-            tosTag.title = t(`\u5DF2\u786E\u8BA4 Gemini \u670D\u52A1\u6761\u6B3E v${acct.termsVersion}`, `Accepted Gemini Terms v${acct.termsVersion}`);
-          }
           rightTags.append(tosTag);
         }
       }
       const cdText = formatCooldownLeft(acct.cooldownUntil, zh);
       if (acct.authInvalid) {
-        const invTag = ui.h("span", "ggw-tag bad", t("\u9700\u91CD\u65B0\u8BA4\u8BC1", "Re-auth required"));
+        const invTag = ui.h("span", "ggw-tag bad is-dot", t("\u9700\u91CD\u65B0\u8BA4\u8BC1", "Re-auth required"));
         invTag.title = acct.authInvalidReason || t("OAuth \u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u5DF2\u81EA\u52A8\u6682\u505C\u8C03\u5EA6\uFF0C\u8BF7\u91CD\u65B0\u8BA4\u8BC1\u6216\u79FB\u9664\u6B64\u8D26\u53F7", "OAuth token expired/revoked; suspended from routing until re-authenticated");
         rightTags.append(invTag);
       } else if (cdText) {
-        const cdTag = ui.h("span", "ggw-tag warn", cdText);
+        const cdTag = ui.h("span", "ggw-tag warn is-dot", cdText);
         if (acct.cooldownReason) cdTag.title = acct.cooldownReason;
         rightTags.append(cdTag);
-      } else {
-        rightTags.append(ui.h("span", "ggw-tag ok", t("\u5C31\u7EEA", "Ready")));
       }
-      head.append(ident, rightTags);
+      head.append(ident);
+      if (rightTags.children.length) head.append(rightTags);
       const meta = ui.h("div", "ggw-account-meta");
       meta.append(ui.h("span", "", formatShortExpiry(acct.expiresAt, zh)));
       if (routing === "failover") {
@@ -1412,8 +1366,8 @@ var authPanel = {
       const tierHint = protocol === "robin" ? robinTierContextHint(acct.plan) : void 0;
       if (tierHint) {
         card.append(ui.h("div", "ggw-tier-inline", t(
-          `${tierHint.planLabel} \u5C42\u7EA7\u5B98\u65B9\u4E0A\u4E0B\u6587\u7A97\u53E3\u4E3A ${tierHint.limitLabel}\uFF08${tierHint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6CE8\u610F\u5728\u4E0B\u65B9\u6A21\u578B\u8BBE\u7F6E\u4E2D\u8C03\u6574\u300C\u4E0A\u4E0B\u6587\u7A97\u53E3\u300D\u3002`,
-          `${tierHint.planLabel} tier official context window is ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens); please adjust Context window below.`
+          `${tierHint.planLabel} \u5C42\u7EA7\u4E0A\u4E0B\u6587\u4E0A\u9650 ${tierHint.limitLabel}\uFF08${tierHint.recommendedTokens} tokens\uFF09\uFF0C\u8BF7\u6309\u9700\u8C03\u6574\u4E0B\u65B9\u7A97\u53E3\u8BBE\u7F6E\u3002`,
+          `${tierHint.planLabel} tier context limit: ${tierHint.limitLabel} (${tierHint.recommendedTokens} tokens).`
         )));
       }
       if (acct.authInvalidReason || acct.cooldownReason || acct.lastError) {
@@ -1448,7 +1402,7 @@ var authPanel = {
         }
         toggleMaskBtn.hidden = true;
         refreshQuotasBtn.hidden = true;
-        apiKeyDesc.textContent = isOfficial ? t("\u76F4\u63A5\u7C98\u8D34\u4F60\u5728 Google AI Studio \u7533\u8BF7\u7684\u5B98\u65B9 Gemini API Key\uFF08AIzaSy...\uFF09\u5E76\u70B9\u51FB\u4FDD\u5B58\uFF0C\u9ED8\u8BA4\u901A\u8FC7\u5B98\u65B9 x-goog-api-key \u8BF7\u6C42\u5934\u76F4\u8FDE generativelanguage.googleapis.com\u3002\u5BC6\u94A5\u4EE5 0600 \u6743\u9650\u4FDD\u5B58\u5728\u672C\u5730\uFF0C\u4E0D\u4F1A\u5199\u5165\u660E\u6587 config.json\u3002", "Paste your official Google AI Studio Gemini API Key (AIzaSy...) and click Save. Connects directly to generativelanguage.googleapis.com via x-goog-api-key.") : state.protocol === "rpc" ? t("\u8F93\u5165\u81EA\u5EFA RPC \u7F51\u5173\u7684 API Key\uFF0C\u5E76\u6309\u9700\u81EA\u5B9A\u4E49\u9274\u6743\u8BF7\u6C42\u5934\u4E0E\u524D\u7F00\u3002\u5BC6\u94A5\u4EE5 0600 \u6743\u9650\u4FDD\u5B58\u4E8E\u672C\u5730\u76EE\u5F55\uFF0C\u4E0D\u5199\u5165 config.json\u3002", "Enter the API Key for your custom RPC gateway and customize the auth header/prefix as needed.") : t("\u7C98\u8D34\u81EA\u5EFA Web2API / \u53CD\u4EE3\u7F51\u5173\u7684\u5BC6\u94A5\u5E76\u70B9\u51FB\u4FDD\u5B58\u3002\u5BC6\u94A5\u4EE5 0600 \u6743\u9650\u4FDD\u5B58\u5728\u672C\u5730\u76EE\u5F55\uFF0C\u4E0D\u4F1A\u5199\u5165\u660E\u6587 config.json\u3002", "Paste your self-hosted Web2API / proxy API Key and click Save. Stored locally with 0600 permissions.");
+        apiKeyDesc.textContent = isOfficial ? t("\u7C98\u8D34 Google AI Studio \u5B98\u65B9 API Key\uFF08AIzaSy...\uFF09\uFF0C\u9ED8\u8BA4\u4EE5 x-goog-api-key \u76F4\u8FDE\u5B98\u65B9\u63A5\u53E3\uFF1B\u672C\u5730 0600 \u4FDD\u5B58\uFF0C\u4E0D\u5199\u5165 config.json\u3002", "Paste your Google AI Studio API Key (AIzaSy...). Connects via x-goog-api-key and saves locally with 0600 permissions.") : state.protocol === "rpc" ? t("\u586B\u5165\u81EA\u5EFA RPC \u7F51\u5173 API Key \u5E76\u6309\u9700\u914D\u7F6E\u9274\u6743\u5934\uFF1B\u672C\u5730 0600 \u4FDD\u5B58\uFF0C\u4E0D\u5199\u5165 config.json\u3002", "Enter your custom RPC API Key and optional auth header; saved locally with 0600 permissions.") : t("\u586B\u5165\u81EA\u5EFA Web2API \u7F51\u5173\u5BC6\u94A5\uFF1B\u672C\u5730 0600 \u4FDD\u5B58\uFF0C\u4E0D\u5199\u5165 config.json\u3002", "Enter your self-hosted Web2API key; saved locally with 0600 permissions.");
         apiKeyInput.placeholder = state.apiKeyConfigured ? t(`\u5DF2\u914D\u7F6E\uFF08${state.apiKeyHint ?? "***"}\uFF09\uFF0C\u8F93\u5165\u65B0\u5BC6\u94A5\u53EF\u8986\u76D6`, `Configured (${state.apiKeyHint ?? "***"}); type a new key to replace`) : isOfficial ? t("\u7C98\u8D34\u5B98\u65B9 Gemini API Key\uFF08\u4F8B\u5982 AIzaSy...\uFF09", "Paste official Gemini API Key (e.g. AIzaSy...)") : t("\u7C98\u8D34 API Key\uFF08\u4F8B\u5982 AIzaSy... \u6216 sk-...\uFF09", "Paste API Key (e.g. AIzaSy... or sk-...)");
         saveApiKeyBtn.disabled = working;
         clearApiKeyBtn.disabled = working;
@@ -1495,13 +1449,13 @@ var authPanel = {
       const masked = state.emailsMasked !== false;
       toggleMaskBtn.hidden = count === 0;
       toggleMaskBtn.disabled = working;
-      toggleMaskBtn.textContent = masked ? t("\u663E\u793A\u8D26\u53F7\u540D", "Show account names") : t("\u9690\u85CF\u8D26\u53F7\u540D\uFF08\u8131\u654F\uFF09", "Mask account names");
-      toggleMaskBtn.title = masked ? t("\u5F53\u524D\u5DF2\u5F00\u542F\u8131\u654F\uFF08\u4EC5\u663E\u793A\u9996\u5C3E\u5B57\uFF09\uFF0C\u70B9\u51FB\u663E\u793A\u5168\u90E8\u5B8C\u6574\u8D26\u53F7\u540D", "Emails are masked by default; click to reveal all full account names") : t("\u5F53\u524D\u663E\u793A\u5B8C\u6574\u8D26\u53F7\u540D\uFF0C\u70B9\u51FB\u91CD\u65B0\u9690\u85CF\u4E3A\u8131\u654F\u683C\u5F0F", "Showing full account names; click to mask all names again");
+      toggleMaskBtn.textContent = masked ? t("\u663E\u793A\u90AE\u7BB1", "Show emails") : t("\u9690\u85CF\u90AE\u7BB1", "Mask emails");
+      toggleMaskBtn.title = masked ? t("\u5F53\u524D\u5DF2\u8131\u654F\u663E\u793A\uFF0C\u70B9\u51FB\u663E\u793A\u5B8C\u6574\u90AE\u7BB1", "Emails are masked; click to reveal") : t("\u5F53\u524D\u663E\u793A\u5B8C\u6574\u90AE\u7BB1\uFF0C\u70B9\u51FB\u91CD\u65B0\u8131\u654F", "Showing full emails; click to mask");
       loginBtn.disabled = working || !state.configured;
-      loginBtn.textContent = state.pending ? t("\u91CD\u65B0\u6253\u5F00\u6D4F\u89C8\u5668\u8BA4\u8BC1", "Reopen browser auth") : count > 0 ? t("\u6DFB\u52A0\u8D26\u53F7\uFF08\u6D4F\u89C8\u5668\u767B\u5F55\uFF09", "Add account (Browser)") : t("\u6253\u5F00\u6D4F\u89C8\u5668\u8BA4\u8BC1", "Sign in with Browser");
+      loginBtn.textContent = state.pending ? t("\u91CD\u65B0\u6253\u5F00\u6D4F\u89C8\u5668\u8BA4\u8BC1", "Reopen browser auth") : count > 0 ? t("\u6DFB\u52A0\u8D26\u53F7", "Add account") : t("\u6253\u5F00\u6D4F\u89C8\u5668\u8BA4\u8BC1", "Sign in with Browser");
       const showTerms = state.signedIn && state.protocol === "robin";
       const anyNeedsTerms = showTerms && state.accounts.some((a) => a.termsStatus !== "accepted");
-      viewTermsBtn.hidden = !showTerms;
+      viewTermsBtn.hidden = !anyNeedsTerms;
       viewTermsBtn.disabled = working;
       termsHint.hidden = !anyNeedsTerms;
       cancelBtn.hidden = !state.pending;
@@ -1515,31 +1469,32 @@ var authPanel = {
       const routing = state.accountRouting;
       refreshQuotasBtn.hidden = count === 0 || state.protocol !== "robin";
       refreshQuotasBtn.disabled = working;
-      routingField.hidden = !state.authEnabled;
+      const showRouting = state.authEnabled && (count > 1 || routing !== "failover");
+      routingField.hidden = !showRouting;
       routingSelect.disabled = working;
       if (!working && routingSelect.value !== routing) {
         routingSelect.value = routing;
       }
-      routingHint.hidden = !state.authEnabled || count === 0;
+      routingHint.hidden = !showRouting || count === 0;
       if (routing === "round-robin") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u8F6E\u8BE2\u6A21\u5F0F\uFF1A\u6240\u6709\u8D26\u53F7\u8F6E\u6D41\u8C03\u7528\uFF08\u65E0\u4E3B\u4ECE\u533A\u5206\uFF09\uFF1B\u82E5\u5B9E\u6D4B\u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26\u4E14\u6C60\u5185\u6709\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\uFF0C\u4F1A\u5C1D\u8BD5\u5207\u6362\u91CD\u8BD5\u3002",
-          "Round-robin: healthy accounts rotate without primary/backup roles; routing mismatches may fail over when alternatives exist."
+          "\u5065\u5EB7\u8D26\u53F7\u5E73\u7B49\u8F6E\u6D41\u8C03\u7528\uFF1B\u82E5\u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26\u4E14\u6709\u5176\u4ED6\u53EF\u7528\u53F7\uFF0C\u4F1A\u5C1D\u8BD5\u5207\u6362\u91CD\u8BD5\u3002",
+          "Healthy accounts rotate equally; routing mismatches fail over when alternatives exist."
         );
       } else if (routing === "least-used") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u5468\u989D\u5EA6\u4F59\u91CF\u4F18\u5148\u6A21\u5F0F\uFF1A\u6309\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u6BD4\u4F8B\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF08\u907F\u5F00\u51B7\u5374\u4E2D\u6216 5h \u4F59\u91CF\u8017\u5C3D\u8D26\u53F7\uFF09\u3002",
-          "Weekly quota first: routes to the available account with the highest weekly quota remaining."
+          "\u6309\u6BCF\u5468\u5269\u4F59\u989D\u5EA6\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF0C\u81EA\u52A8\u907F\u5F00\u51B7\u5374\u4E2D\u6216 5h \u8017\u5C3D\u8D26\u53F7\u3002",
+          "Routes to the highest weekly remaining quota while skipping cooled or 5h-exhausted accounts."
         );
       } else if (routing === "least-used-5h") {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A 5 \u5C0F\u65F6\u7A97\u53E3\u4F59\u91CF\u4F18\u5148\u6A21\u5F0F\uFF1A\u6309 5 \u5C0F\u65F6\u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u6BD4\u4F8B\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF08\u907F\u5F00\u51B7\u5374\u4E2D\u6216\u5468\u989D\u5EA6\u8017\u5C3D\u8D26\u53F7\uFF09\u3002",
-          "5-hour quota first: routes to the available account with the highest 5-hour window quota remaining."
+          "\u6309 5 \u5C0F\u65F6\u7A97\u53E3\u5269\u4F59\u989D\u5EA6\u4ECE\u9AD8\u5230\u4F4E\u8C03\u5EA6\uFF0C\u81EA\u52A8\u907F\u5F00\u51B7\u5374\u4E2D\u6216\u5468\u989D\u8017\u5C3D\u8D26\u53F7\u3002",
+          "Routes to the highest 5-hour remaining quota while skipping cooled or weekly-exhausted accounts."
         );
       } else {
         routingHint.textContent = t(
-          "\u5F53\u524D\u4E3A\u4E3B\u5907\u6545\u969C\u8F6C\u79FB\u6A21\u5F0F\uFF1A\u4F18\u5148\u4F7F\u7528\u300C\u4E3B\u7528\u300D\u8D26\u53F7\uFF0C\u9047 429 / \u8DEF\u7531\u4E0E\u6240\u9009\u4E0D\u7B26 / \u8BA4\u8BC1\u5F02\u5E38\u65F6\u5C1D\u8BD5\u5207\u6362\u5176\u4ED6\u53EF\u7528\u8D26\u53F7\u3002",
-          "Failover: uses the primary account first and tries backups on 429, routing mismatch, or auth failures."
+          "\u4F18\u5148\u4E3B\u7528\u8D26\u53F7\uFF0C\u9047 429\u3001\u8DEF\u7531\u4E0D\u7B26\u6216\u8BA4\u8BC1\u5931\u6548\u65F6\u81EA\u52A8\u5207\u6362\u5907\u7528\u8D26\u53F7\u3002",
+          "Uses primary first; fails over on 429, routing mismatch, or auth errors."
         );
       }
       if (state.pending) {
@@ -1596,6 +1551,7 @@ var authPanel = {
               routing,
               barMode,
               index,
+              displayed.length,
               Boolean(topId && acct.id === topId && !acct.authInvalid && !(acct.cooldownUntil && acct.cooldownUntil > now))
             ))
           );
@@ -1701,11 +1657,11 @@ var quotaPanel = {
     const deleteRouteInput = ui.input({ cls: "mono", placeholder: "conversations/{conversationId}" });
     const convHeaderInput = ui.input({ cls: "mono", placeholder: "x-conversation-id" });
     const quotaRouteInput = ui.input({ cls: "mono", placeholder: "/quota" });
-    const genRouteField = ui.field(t("\u751F\u6210\u8DEF\u7531 (generationEndpoint)", "Generation endpoint"), genRouteInput);
-    const uploadRouteField = ui.field(t("\u9644\u4EF6\u4E0A\u4F20\u8DEF\u7531 (uploadEndpoint\uFF0C\u53EF\u9009)", "Upload endpoint (optional)"), uploadRouteInput);
-    const deleteRouteField = ui.field(t("\u4F1A\u8BDD\u6E05\u7406\u8DEF\u7531 (deleteEndpoint\uFF0C\u542B {conversationId}\uFF0C\u53EF\u9009)", "Delete endpoint with {conversationId} (optional)"), deleteRouteInput);
-    const convHeaderField = ui.field(t("\u4F1A\u8BDD ID \u54CD\u5E94\u5934 (conversationHeader\uFF0C\u53EF\u9009)", "Conversation ID header (optional)"), convHeaderInput);
-    const quotaRouteField = ui.field(t("\u81EA\u5B9A\u4E49\u989D\u5EA6\u67E5\u8BE2\u8DEF\u7531 (quotaEndpoint\uFF0C\u53EF\u9009)", "Quota endpoint (optional)"), quotaRouteInput);
+    const genRouteField = ui.field(t("\u751F\u6210\u8DEF\u7531", "Generation endpoint"), genRouteInput);
+    const uploadRouteField = ui.field(t("\u9644\u4EF6\u4E0A\u4F20\u8DEF\u7531", "Upload endpoint"), uploadRouteInput);
+    const deleteRouteField = ui.field(t("\u4F1A\u8BDD\u6E05\u7406\u8DEF\u7531", "Delete endpoint"), deleteRouteInput);
+    const convHeaderField = ui.field(t("\u4F1A\u8BDD ID \u54CD\u5E94\u5934", "Conversation ID header"), convHeaderInput);
+    const quotaRouteField = ui.field(t("\u989D\u5EA6\u67E5\u8BE2\u8DEF\u7531", "Quota endpoint"), quotaRouteInput);
     const routesActions = ui.rowbar();
     const saveRoutesBtn = ui.button(t("\u4FDD\u5B58\u81EA\u5B9A\u4E49\u8DEF\u7531", "Save custom routes"), {
       size: "sm",
@@ -1735,16 +1691,16 @@ var quotaPanel = {
     });
     accountSelect.classList.add("ggw-quota-select");
     accountSelect.hidden = true;
-    const queryBtn = ui.button(t("\u7ACB\u5373\u67E5\u8BE2\u989D\u5EA6", "Query quota"), {
+    const queryBtn = ui.button(t("\u67E5\u8BE2\u989D\u5EA6", "Query quota"), {
       size: "sm",
       variant: "primary",
       onClick: () => void fetchQuota(true)
     });
-    const toggleBarModeBtn = ui.button(t("\u663E\u793A\uFF1A\u5269\u4F59\u989D\u5EA6", "Bars: Remaining"), {
+    const toggleBarModeBtn = ui.button(t("\u663E\u793A\uFF1A\u5269\u4F59", "Bars: Remaining"), {
       size: "sm",
       onClick: () => void toggleQuotaBarMode()
     });
-    const toggleMaskBtn = ui.button(t("\u663E\u793A\u8D26\u53F7\u540D", "Show account names"), {
+    const toggleMaskBtn = ui.button(t("\u663E\u793A\u90AE\u7BB1", "Show emails"), {
       size: "sm",
       onClick: () => void toggleQuotaMask()
     });
@@ -1833,15 +1789,15 @@ var quotaPanel = {
       toggleBarModeBtn.hidden = lastSnapshot?.supported === false;
       toggleBarModeBtn.disabled = loading;
       const showRemaining = quotaBarMode !== "used";
-      toggleBarModeBtn.textContent = showRemaining ? t("\u663E\u793A\uFF1A\u5269\u4F59\u989D\u5EA6", "Bars: Remaining") : t("\u663E\u793A\uFF1A\u5DF2\u7528\u7528\u91CF", "Bars: Used");
-      toggleBarModeBtn.title = showRemaining ? t("\u5F53\u524D\u8FDB\u5EA6\u6761\u6309\u5269\u4F59\u989D\u5EA6\u663E\u793A\uFF08\u6EE1\u683C\u8868\u793A\u4F59\u91CF\u5145\u8DB3\uFF09\uFF0C\u70B9\u51FB\u5207\u6362\u4E3A\u6309\u5DF2\u7528\u7528\u91CF\u663E\u793A", "Showing remaining quota (full bar = plenty left). Click to switch to used quota.") : t("\u5F53\u524D\u8FDB\u5EA6\u6761\u6309\u5DF2\u7528\u7528\u91CF\u663E\u793A\uFF08\u968F\u6D88\u8017\u9012\u589E\uFF09\uFF0C\u70B9\u51FB\u5207\u56DE\u6309\u5269\u4F59\u989D\u5EA6\u663E\u793A", "Showing used quota (grows with usage). Click to switch back to remaining quota.");
+      toggleBarModeBtn.textContent = showRemaining ? t("\u663E\u793A\uFF1A\u5269\u4F59", "Bars: Remaining") : t("\u663E\u793A\uFF1A\u5DF2\u7528", "Bars: Used");
+      toggleBarModeBtn.title = showRemaining ? t("\u5F53\u524D\u6309\u5269\u4F59\u989D\u5EA6\u663E\u793A\uFF0C\u70B9\u51FB\u5207\u6362\u4E3A\u5DF2\u7528\u7528\u91CF", "Showing remaining quota; click to switch to used") : t("\u5F53\u524D\u6309\u5DF2\u7528\u7528\u91CF\u663E\u793A\uFF0C\u70B9\u51FB\u5207\u6362\u4E3A\u5269\u4F59\u989D\u5EA6", "Showing used quota; click to switch to remaining");
     }
     function updateMaskButton() {
       const hasAccounts = Boolean(lastSnapshot?.accountOptions?.length);
       toggleMaskBtn.hidden = !hasAccounts;
       toggleMaskBtn.disabled = loading;
-      toggleMaskBtn.textContent = emailsMasked ? t("\u663E\u793A\u8D26\u53F7\u540D", "Show account names") : t("\u9690\u85CF\u8D26\u53F7\u540D\uFF08\u8131\u654F\uFF09", "Mask account names");
-      toggleMaskBtn.title = emailsMasked ? t("\u5F53\u524D\u5DF2\u5F00\u542F\u8131\u654F\uFF08\u4EC5\u663E\u793A\u9996\u5C3E\u5B57\uFF09\uFF0C\u70B9\u51FB\u663E\u793A\u5168\u90E8\u5B8C\u6574\u8D26\u53F7\u540D", "Emails are masked by default; click to reveal all full account names") : t("\u5F53\u524D\u663E\u793A\u5B8C\u6574\u8D26\u53F7\u540D\uFF0C\u70B9\u51FB\u91CD\u65B0\u9690\u85CF\u4E3A\u8131\u654F\u683C\u5F0F", "Showing full account names; click to mask all names again");
+      toggleMaskBtn.textContent = emailsMasked ? t("\u663E\u793A\u90AE\u7BB1", "Show emails") : t("\u9690\u85CF\u90AE\u7BB1", "Mask emails");
+      toggleMaskBtn.title = emailsMasked ? t("\u5F53\u524D\u5DF2\u8131\u654F\u663E\u793A\uFF0C\u70B9\u51FB\u663E\u793A\u5B8C\u6574\u90AE\u7BB1", "Emails are masked; click to reveal") : t("\u5F53\u524D\u663E\u793A\u5B8C\u6574\u90AE\u7BB1\uFF0C\u70B9\u51FB\u91CD\u65B0\u8131\u654F", "Showing full emails; click to mask");
     }
     function applyLabelsToSnapshot(labels) {
       emailsMasked = labels.emailsMasked;
@@ -1957,7 +1913,6 @@ var quotaPanel = {
       const bar = ui.h("div", "ggw-qbar");
       const head = ui.h("div", "ggw-qbar-head");
       const lbl = ui.h("span", "ggw-qbar-lbl", windowTitle(win.id, win.title));
-      const valWrap = ui.h("span", "ggw-qbar-val-wrap");
       const val = ui.h("span", "ggw-qbar-val");
       const showRemaining = quotaBarMode !== "used";
       const remaining = Math.min(Math.max(win.remainingPercent, 0), 100);
@@ -1971,10 +1926,7 @@ var quotaPanel = {
       );
       const subText = showRemaining ? t(` \xB7 \u5DF2\u7528 ${win.usedPercent}%`, ` \xB7 ${win.usedPercent}% used`) : t(` \xB7 \u5269\u4F59 ${win.remainingPercent}%`, ` \xB7 ${win.remainingPercent}% left`);
       val.append(mainStrong, subText);
-      const ring = createQuotaRingSvg(displayPercent, barTone);
-      if (ring) valWrap.append(ring);
-      valWrap.append(val);
-      head.append(lbl, valWrap);
+      head.append(lbl, val);
       const track = ui.h("div", "ggw-qbar-track");
       const fillTone = barTone ? `ggw-qbar-fill ${barTone}` : "ggw-qbar-fill";
       const fill = ui.h("div", fillTone);
@@ -1992,15 +1944,16 @@ var quotaPanel = {
       }
       return bar;
     }
-    function renderAccountQuotaCard(acct, masked, routing, isTopPriority, titleOverride) {
-      const highlight = !titleOverride && (routing === "failover" ? acct.isPrimary : isQuotaRouting(routing) && isTopPriority);
+    function renderAccountQuotaCard(acct, masked, routing, isTopPriority, totalCount, titleOverride) {
+      const multi = totalCount > 1;
+      const highlight = multi && !titleOverride && (routing === "failover" ? acct.isPrimary : isQuotaRouting(routing) && isTopPriority);
       const card = ui.h("div", highlight ? "ggw-quota-card is-primary" : "ggw-quota-card");
       const head = ui.h("div", "ggw-quota-card-head");
       const display = titleOverride ?? accountDisplayName(acct.accountId, acct.email, zh, masked);
       const title = ui.h("div", "ggw-quota-card-title", display);
       title.title = display;
       const tags = ui.h("span", "ggw-tags");
-      if (!titleOverride) {
+      if (multi && !titleOverride) {
         if (routing === "failover" && acct.isPrimary) {
           tags.append(ui.h("span", "ggw-tag primary", t("\u4E3B\u7528", "Primary")));
         } else if (isQuotaRouting(routing) && isTopPriority) {
@@ -2010,11 +1963,12 @@ var quotaPanel = {
       if (acct.plan) tags.append(ui.h("span", "ggw-tag plan", acct.plan));
       const cdText = formatCooldownLeft(acct.cooldownUntil, zh);
       if (cdText) {
-        const cdTag = ui.h("span", "ggw-tag warn", cdText);
+        const cdTag = ui.h("span", "ggw-tag warn is-dot", cdText);
         if (acct.cooldownReason) cdTag.title = acct.cooldownReason;
         tags.append(cdTag);
       }
-      head.append(title, tags);
+      head.append(title);
+      if (tags.children.length) head.append(tags);
       card.append(head);
       if (acct.error) {
         card.append(ui.h("div", "ggw-quota-err", acct.error));
@@ -2098,7 +2052,7 @@ var quotaPanel = {
         }), accountRouting) : acctCards;
         const topId = isQuotaRouting(accountRouting) ? orderedCards.find((a) => !a.error && !(a.cooldownUntil && a.cooldownUntil > now))?.accountId : void 0;
         for (const acct of orderedCards) {
-          cardsBox.append(renderAccountQuotaCard(acct, emailsMasked, accountRouting, acct.accountId === topId));
+          cardsBox.append(renderAccountQuotaCard(acct, emailsMasked, accountRouting, acct.accountId === topId, orderedCards.length));
         }
       } else {
         planPill.textContent = snap.plan ? t(`\u8BA2\u9605\uFF1A${snap.plan}`, `Plan: ${snap.plan}`) : t("\u5DF2\u67E5\u8BE2", "Loaded");
@@ -2111,7 +2065,7 @@ var quotaPanel = {
           windows: snap.windows,
           ...snap.creditsRemaining !== void 0 ? { creditsRemaining: snap.creditsRemaining } : {},
           fetchedAt: snap.fetchedAt
-        }, false, "failover", false, t("\u5F53\u524D\u7F51\u5173\u7AEF\u70B9", "Gateway endpoint")));
+        }, false, "failover", false, 1, t("\u5F53\u524D\u7F51\u5173\u7AEF\u70B9", "Gateway endpoint")));
       }
       footnote.textContent = t(
         `\u67E5\u8BE2\u4E8E ${new Date(snap.fetchedAt).toLocaleTimeString()}`,
@@ -2197,7 +2151,7 @@ var gatewayPanel = {
     if (!name) return;
     root.classList.add("ggw-panel");
     const modeRow = ui.rowbar();
-    const robinBtn = ui.button(t("Robin \u684C\u9762\u7AEF (\u81EA\u52A8)", "Robin Desktop (Auto)"), {
+    const robinBtn = ui.button(t("Robin \u684C\u9762\u7AEF", "Robin Desktop"), {
       size: "sm",
       onClick: () => void applyPreset("robin")
     });
@@ -2205,7 +2159,7 @@ var gatewayPanel = {
       size: "sm",
       onClick: () => void applyPreset("official")
     });
-    const geminiBtn = ui.button(t("Web2API Gemini (\u81EA\u5EFA\u53CD\u4EE3)", "Web2API Gemini (Self-hosted)"), {
+    const geminiBtn = ui.button(t("Web2API \u53CD\u4EE3", "Web2API Proxy"), {
       size: "sm",
       onClick: () => void applyPreset("gemini")
     });
@@ -2214,20 +2168,21 @@ var gatewayPanel = {
       onClick: () => void applyPreset("rpc")
     });
     modeRow.append(robinBtn, officialBtn, geminiBtn, rpcBtn);
-    const summaryBox = ui.h("div", "ggw-ticket");
-    const riskBanner = ui.h("div", "ggw-risk-banner");
+    const summaryBox = ui.h("div", "ggw-summary");
+    const riskBanner = ui.h("details", "ggw-risk-banner");
+    riskBanner.hidden = true;
     const baseUrlInput = ui.input({
       cls: "mono",
       placeholder: "http://127.0.0.1:8080",
       onChange: () => void saveOptions()
     });
-    const baseUrlField = ui.field(t("\u81EA\u5EFA\u7F51\u5173\u5730\u5740 (\u81EA\u52A8\u5339\u914D\u8DEF\u7531)", "Self-hosted gateway URL (auto routes)"), baseUrlInput);
+    const baseUrlField = ui.field(t("\u81EA\u5EFA\u7F51\u5173\u5730\u5740", "Self-hosted gateway URL"), baseUrlInput);
     baseUrlField.hidden = true;
     const authModeSelect = ui.select({
       options: [
-        { value: "auto", label: t("auto\uFF08\u81EA\u52A8\u8BC6\u522B OAuth / API \u5BC6\u94A5\uFF09", "auto (detect OAuth or API key)") },
-        { value: "oauth", label: t("oauth\uFF08\u684C\u9762\u6D4F\u89C8\u5668 OAuth\uFF09", "oauth (Desktop browser OAuth)") },
-        { value: "api-key", label: t("api-key\uFF08\u4EC5\u5BC6\u94A5\u8BF7\u6C42\u5934\uFF09", "api-key (Key header only)") }
+        { value: "auto", label: t("auto\uFF08\u81EA\u52A8\u8BC6\u522B\uFF09", "auto (detect)") },
+        { value: "oauth", label: t("oauth\uFF08\u6D4F\u89C8\u5668 OAuth\uFF09", "oauth (Browser OAuth)") },
+        { value: "api-key", label: t("api-key\uFF08\u5BC6\u94A5\u8BF7\u6C42\u5934\uFF09", "api-key (Key header)") }
       ],
       onChange: (value) => void saveOptions({ authMode: value })
     });
@@ -2240,7 +2195,13 @@ var gatewayPanel = {
       placeholder: t("\u7559\u7A7A\u8DDF\u968F\u7CFB\u7EDF\u4EE3\u7406\uFF1B\u652F\u6301 7890 \u6216 http://127.0.0.1:7890", "Leave blank for system proxy; e.g. 7890 or http://127.0.0.1:7890"),
       onChange: () => void saveOptions()
     });
-    const proxyUrlField = ui.field(t("\u72EC\u7ACB\u4EE3\u7406\u5730\u5740\uFF08\u53EF\u9009\uFF09", "Dedicated proxy URL (optional)"), proxyUrlInput);
+    const proxyUrlField = ui.field(t("\u72EC\u7ACB\u4EE3\u7406\u5730\u5740", "Dedicated proxy URL"), proxyUrlInput);
+    const advancedDetails = ui.h("details", "ggw-details");
+    advancedDetails.append(
+      ui.h("summary", "", t("\u9AD8\u7EA7\u8FDE\u63A5\u9009\u9879", "Advanced connection options")),
+      authModeField,
+      tempCheck.el
+    );
     const testRow = ui.rowbar();
     const testBtn = ui.button(t("\u6D4B\u8BD5\u8FDE\u63A5", "Test connection"), {
       size: "sm",
@@ -2249,13 +2210,12 @@ var gatewayPanel = {
     testRow.append(testBtn);
     const message = ui.msgline();
     root.append(
-      riskBanner,
       modeRow,
       summaryBox,
+      riskBanner,
       baseUrlField,
-      authModeField,
-      tempCheck.el,
       proxyUrlField,
+      advancedDetails,
       testRow,
       message
     );
@@ -2264,40 +2224,41 @@ var gatewayPanel = {
     let currentOfficial = false;
     let lastSavedProxyUrl = "";
     function modeDescription(protocol, isOfficialGemini) {
-      if (protocol === "robin") return t("Robin HTTP/2 gRPC\uFF08\u81EA\u52A8\u5207\u6362\u517C\u5BB9\u7AEF\u70B9\u4E0E\u8DEF\u7531\uFF09", "Robin HTTP/2 gRPC (auto endpoint & routes)");
-      if (isOfficialGemini) return t("\u5B98\u65B9 Google Gemini REST SSE\uFF08\u4F7F\u7528\u5B98\u65B9 API Key\uFF0C\u65E0\u9700\u81EA\u5EFA\u672C\u5730\u670D\u52A1\uFF09", "Official Google Gemini REST SSE (direct official API Key, no local server)");
-      if (protocol === "gemini") return t("\u81EA\u5EFA Web2API Gemini REST SSE\uFF08\u81EA\u52A8\u62FC\u63A5\u6D41\u5F0F\u751F\u6210\u8DEF\u7531\uFF09", "Self-hosted Web2API Gemini REST SSE (auto stream route)");
-      return t("\u81EA\u5B9A\u4E49\u4F1A\u8BDD\u5267\u672C RPC\uFF08\u81EA\u52A8\u62FC\u63A5 generate \u8DEF\u7531\uFF09", "Custom session RPC (auto generate route)");
+      if (protocol === "robin") return t("Robin HTTP/2 gRPC", "Robin HTTP/2 gRPC");
+      if (isOfficialGemini) return t("\u5B98\u65B9 Gemini v1beta REST SSE", "Official Gemini v1beta REST SSE");
+      if (protocol === "gemini") return t("Web2API Gemini REST SSE", "Web2API Gemini REST SSE");
+      return t("\u81EA\u5B9A\u4E49\u4F1A\u8BDD RPC", "Custom Session RPC");
     }
     function updateRiskBanner(state) {
       if (state.isOfficialGemini) {
         riskBanner.hidden = true;
+        riskBanner.open = false;
         riskBanner.replaceChildren();
         return;
       }
-      const badge = ui.h("span", "ggw-tag");
-      badge.setAttribute("data-tone", "sakura");
-      badge.textContent = t("\u975E\u5B98\u65B9\u63A5\u53E3\u98CE\u9669", "Unofficial API Risk");
-      const heading = ui.h(
-        "span",
-        "",
-        t("\u5F53\u524D\u4E3A\u975E Google \u5B98\u65B9 API \u65B9\u6848\uFF08\u5B58\u5728\u505C\u7528/\u5C01\u7981\u98CE\u9669\uFF09", "Non-official Google API mode (suspension / ban risk)")
+      const wasOpen = riskBanner.open;
+      const summary = ui.h("summary", "ggw-risk-summary");
+      const lead = ui.h("span", "ggw-risk-lead");
+      lead.append(
+        ui.h("span", "ggw-risk-label", t("\u975E\u5B98\u65B9 API \u98CE\u9669", "Unofficial API risk")),
+        ui.h("span", "", t("\u5B58\u5728\u9650\u6D41\u3001\u505C\u7528\u6216\u5C01\u7981\u98CE\u9669\uFF0C\u8BF7\u52FF\u7ED1\u5B9A\u4E3B\u529B\u53F7", "Suspension / ban risk; avoid primary accounts"))
       );
-      const titleRow = ui.h("div", "ggw-risk-title");
-      titleRow.append(badge, heading);
+      const toggleHint = ui.h("span", "ggw-risk-toggle", t("\u8BE6\u60C5", "Details"));
+      summary.append(lead, toggleHint);
       const bodyText = state.protocol === "robin" ? t(
-        "\u684C\u9762 OAuth\uFF08Robin\uFF09\u5C5E\u4E8E\u975E Google \u5B98\u65B9\u5F00\u53D1\u8005 API \u65B9\u6848\uFF0C\u81EA\u52A8\u5316\u8C03\u7528\u6D88\u8D39\u7EA7\u63A5\u53E3\u53EF\u80FD\u89E6\u53D1\u98CE\u63A7\u3001\u9650\u6D41\u3001\u6388\u6743\u5931\u6548\uFF0C\u4E25\u91CD\u65F6\u53EF\u80FD\u5BFC\u81F4\u60A8\u7684 Google \u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u751A\u81F3\u6C38\u4E45\u5C01\u7981\u3002\u591A\u53F7\u9891\u7E41\u8F6E\u8BE2\u6216\u624B\u52A8\u6307\u5B9A\u5217\u8868\u5916\u6A21\u578B\u4F1A\u8FDB\u4E00\u6B65\u63D0\u9AD8\u98CE\u63A7\u98CE\u9669\u3002\u8BF7\u52FF\u4F7F\u7528\u91CD\u8981\u4E3B\u529B\u8D26\u53F7\uFF1B\u8FFD\u6C42\u96F6\u8D26\u53F7\u98CE\u9669\u8BF7\u6539\u7528\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
-        'Desktop OAuth (Robin) is a non-official Google developer API mode. Automated consumer requests may trigger throttling, revoked sessions, account suspension, or even permanent Google account bans, especially with multi-account pooling or manual unlisted models. Never use primary accounts; choose "Official Gemini API" for official keys.'
+        "\u684C\u9762 OAuth\uFF08Robin\uFF09\u5C5E\u4E8E\u975E Google \u5B98\u65B9\u5F00\u53D1\u8005 API \u65B9\u6848\uFF0C\u81EA\u52A8\u5316\u8C03\u7528\u6D88\u8D39\u7EA7\u63A5\u53E3\u53EF\u80FD\u89E6\u53D1\u98CE\u63A7\u3001\u9650\u6D41\u3001\u6388\u6743\u5931\u6548\uFF0C\u4E25\u91CD\u65F6\u53EF\u80FD\u5BFC\u81F4\u60A8\u7684 Google \u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u751A\u81F3\u6C38\u4E45\u5C01\u7981\u3002\u591A\u53F7\u9891\u7E41\u8F6E\u8BE2\u6216\u624B\u52A8\u6307\u5B9A\u5217\u8868\u5916\u6A21\u578B\u4F1A\u8FDB\u4E00\u6B65\u63D0\u9AD8\u98CE\u63A7\u98CE\u9669\u3002\u8FFD\u6C42\u96F6\u8D26\u53F7\u98CE\u9669\u8BF7\u6539\u7528\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        'Desktop OAuth (Robin) is not an official Google developer API. Automated consumer requests may trigger throttling, revoked sessions, account suspension, or permanent bans, especially with multi-account pooling or unlisted models. Choose "Official Gemini API" for official keys.'
       ) : state.protocol === "gemini" ? t(
-        "Web2API \u81EA\u5EFA\u53CD\u4EE3\u4F9D\u8D56\u975E\u5B98\u65B9\u6D88\u8D39\u7EA7\u517C\u5BB9\u63A5\u53E3\uFF0C\u4F7F\u7528\u8FC7\u7A0B\u4E2D\u5B58\u5728\u89E6\u53D1\u98CE\u63A7\u5BFC\u81F4\u4E0A\u6E38 Google \u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u6216\u6C38\u4E45\u5C01\u7981\u7684\u98CE\u9669\u3002\u8BF7\u52FF\u7ED1\u5B9A\u91CD\u8981\u4E3B\u529B\u8D26\u53F7\uFF1B\u8FFD\u6C42\u5B98\u65B9\u5408\u89C4\u4E0E\u7A33\u5B9A\u8BF7\u5207\u6362\u4E3A\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
-        'Self-hosted Web2API proxies rely on non-official consumer compatibility layers and may expose upstream Google accounts to restrictions, suspension, or permanent ban. Avoid primary accounts, or switch to "Official Gemini API".'
+        "Web2API \u81EA\u5EFA\u53CD\u4EE3\u4F9D\u8D56\u975E\u5B98\u65B9\u6D88\u8D39\u7EA7\u517C\u5BB9\u63A5\u53E3\uFF0C\u5B58\u5728\u89E6\u53D1\u98CE\u63A7\u5BFC\u81F4\u4E0A\u6E38 Google \u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u6216\u6C38\u4E45\u5C01\u7981\u7684\u98CE\u9669\u3002\u8BF7\u52FF\u7ED1\u5B9A\u91CD\u8981\u4E3B\u529B\u8D26\u53F7\uFF1B\u8FFD\u6C42\u5B98\u65B9\u5408\u89C4\u8BF7\u5207\u6362\u4E3A\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        'Self-hosted Web2API proxies rely on unofficial consumer layers and may expose upstream Google accounts to restrictions or bans. Avoid primary accounts, or switch to "Official Gemini API".'
       ) : t(
-        "\u81EA\u5B9A\u4E49 RPC \u5982\u8FDE\u63A5\u975E\u5B98\u65B9 Gemini \u53CD\u4EE3\u670D\u52A1\uFF0C\u540C\u6837\u5B58\u5728\u89E6\u53D1\u98CE\u63A7\u5BFC\u81F4\u4E0A\u6E38\u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u6216\u5C01\u7981\u7684\u98CE\u9669\uFF1B\u8BF7\u786E\u4FDD\u81EA\u5EFA\u7F51\u5173\u7B26\u5408\u5408\u89C4\u4F7F\u7528\u6761\u6B3E\uFF0C\u6216\u5207\u6362\u81F3\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
-        "Custom RPC carries upstream account suspension or ban risks whenever pointed at unofficial Gemini reverse-proxy backends."
+        "\u81EA\u5B9A\u4E49 RPC \u5982\u8FDE\u63A5\u975E\u5B98\u65B9 Gemini \u53CD\u4EE3\u670D\u52A1\uFF0C\u540C\u6837\u5B58\u5728\u89E6\u53D1\u98CE\u63A7\u5BFC\u81F4\u4E0A\u6E38\u8D26\u53F7\u53D7\u9650\u3001\u505C\u7528\u6216\u5C01\u7981\u7684\u98CE\u9669\uFF1B\u8BF7\u786E\u4FDD\u81EA\u5EFA\u7F51\u5173\u5408\u89C4\uFF0C\u6216\u5207\u6362\u81F3\u300C\u5B98\u65B9 Gemini API\u300D\u3002",
+        "Custom RPC carries upstream suspension or ban risks whenever pointed at unofficial Gemini reverse-proxy backends."
       );
       const bodyRow = ui.h("div", "ggw-risk-body", bodyText);
       riskBanner.hidden = false;
-      riskBanner.replaceChildren(titleRow, bodyRow);
+      riskBanner.replaceChildren(summary, bodyRow);
+      riskBanner.open = wasOpen;
     }
     function fill(state) {
       updateRiskBanner(state);
@@ -2311,38 +2272,19 @@ var gatewayPanel = {
       authModeField.hidden = state.isOfficialGemini;
       tempCheck.setChecked(state.temporaryChat);
       tempCheck.el.hidden = state.isOfficialGemini;
+      advancedDetails.hidden = state.isOfficialGemini;
       lastSavedProxyUrl = state.proxyUrl ?? "";
       proxyUrlInput.value = lastSavedProxyUrl;
       baseUrlField.hidden = state.protocol === "robin" || state.isOfficialGemini;
       if (!baseUrlField.hidden) {
         baseUrlInput.value = state.baseUrl;
       }
-      const protoTag = ui.h("span", "ggw-tag");
-      if (state.protocol === "robin") {
-        protoTag.textContent = t("\u77E5\u66F4\u9E1F Robin gRPC", "Robin Desktop gRPC");
-        protoTag.setAttribute("data-tone", "lavender");
-      } else if (state.isOfficialGemini) {
-        protoTag.textContent = t("\u5B98\u65B9 Gemini v1beta", "Official Gemini v1beta");
-        protoTag.setAttribute("data-tone", "sky");
-      } else if (state.protocol === "gemini") {
-        protoTag.textContent = t("Web2API \u53CD\u4EE3 SSE", "Web2API Proxy SSE");
-        protoTag.setAttribute("data-tone", "mint");
-      } else {
-        protoTag.textContent = t("\u81EA\u5B9A\u4E49\u4F1A\u8BDD RPC", "Custom Session RPC");
-        protoTag.setAttribute("data-tone", "slate");
-      }
-      const summaryHead = ui.h("div", "ggw-ticket-head");
-      summaryHead.append(
-        ui.h("span", "ggw-desc", t("\u5F53\u524D\u8FDE\u63A5\u7AEF\u70B9\u6982\u89C8", "Active connection summary")),
-        protoTag
+      const row = ui.h("div", "ggw-summary-row");
+      row.append(
+        ui.h("span", "ggw-summary-url", state.baseUrl),
+        ui.h("span", "ggw-summary-meta", modeDescription(state.protocol, state.isOfficialGemini))
       );
-      summaryBox.replaceChildren(
-        summaryHead,
-        ui.kv([
-          { k: t("\u81EA\u52A8\u63A5\u53E3\u5730\u5740", "Active API URL"), v: state.baseUrl },
-          { k: t("\u4F20\u8F93\u6A21\u5F0F", "Transport"), v: modeDescription(state.protocol, state.isOfficialGemini) }
-        ])
-      );
+      summaryBox.replaceChildren(row);
     }
     async function load() {
       const state = await ctx.invoke("state", [{ name }]);

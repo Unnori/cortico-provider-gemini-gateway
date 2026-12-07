@@ -65,7 +65,7 @@ function preservedConnectionOptions(
       if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
     }
   }
-  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow'] as const) {
+  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow', 'robinStatefulSession'] as const) {
     if (typeof rawOptions[key] === 'boolean') preserved[key] = rawOptions[key];
   }
   return preserved;
@@ -394,6 +394,19 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             throw new Error(en ? 'Invalid Robin token estimation setting' : '无效的 Robin 本地 Token 估算设置');
           }
           const next: LLMProviderEntry = { ...entry, options: { ...entry.options, estimateRobinTokens: enabled } };
+          configuration(next);
+          host.save(name, next);
+          return settingsFor(next);
+        }
+        if (method === 'robin-session-save') {
+          const enabled = raw.enabled;
+          if (configuration(entry).protocol !== 'robin' || typeof enabled !== 'boolean') {
+            throw new Error(en ? 'Invalid Robin stateful session setting' : '无效的 Robin 同会话续接设置');
+          }
+          const options: Record<string, unknown> = { ...entry.options };
+          if (enabled) options.robinStatefulSession = true;
+          else delete options.robinStatefulSession;
+          const next: LLMProviderEntry = { ...entry, options };
           configuration(next);
           host.save(name, next);
           return settingsFor(next);

@@ -162,6 +162,7 @@ const ROBIN_DOWNGRADE_BACKOFF_STEPS_MS = [
 const ROBIN_QUOTA_RESET_COOLDOWN_CAP_MS = 60 * 60_000;
 const ROBIN_QUOTA_EXHAUSTED_FALLBACK_COOLDOWN_MS = 30 * 60_000;
 const ROBIN_FIVE_HOUR_EXHAUSTED_THRESHOLD = 5;
+const ROBIN_STICKY_FIVE_HOUR_LOW_THRESHOLD = 10;
 const ROBIN_DOWNGRADE_DEDUPE_MS = 2_000;
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -445,8 +446,9 @@ export class GatewayControl {
   private isQuotaWindowExhausted(
     window: { remainingPercent: number; resetsAt?: string } | undefined,
     now: number,
+    threshold = ROBIN_FIVE_HOUR_EXHAUSTED_THRESHOLD,
   ): boolean {
-    if (!window || window.remainingPercent > ROBIN_FIVE_HOUR_EXHAUSTED_THRESHOLD) return false;
+    if (!window || window.remainingPercent > threshold) return false;
     if (window.resetsAt) {
       const resetAtMs = Date.parse(window.resetsAt);
       if (Number.isFinite(resetAtMs) && resetAtMs <= now) return false;
@@ -460,6 +462,35 @@ export class GatewayControl {
     const fiveHour = rt.quota.windows.find(w => w.id === 'fiveHour');
     const weekly = rt.quota.windows.find(w => w.id === 'weekly');
     return this.isQuotaWindowExhausted(fiveHour, now) || this.isQuotaWindowExhausted(weekly, now);
+  }
+
+  /**
+   * Returns true when `accountId` is healthy enough to retain a sticky stateful Robin session:
+   * not auth-invalid, terms accepted, not cooling down, not recently downgraded on `model`,
+   * entitled for `model`, and above the low-quota threshold (5h > 10% and weekly > 5% when known).
+   */
+  isAccountStickyHealthy(accountId: string, model?: string, now = Date.now()): boolean {
+    const account = this.auth.listAccounts().find(a => a.id === accountId);
+    if (!account || account.termsStatus === 'required') return false;
+    const rt = this.accountRuntime.get(accountId);
+    if (this.activeAuthInvalid(accountId, rt, account.expiresAt)) return false;
+    if (this.activeCooldown(rt, now)) return false;
+    if (model) {
+      if (this.isAccountEntitledForModel(accountId, model) === false) return false;
+      const delivered = this.deliveredRoutes.get(geminiModelId(model).toLowerCase());
+      if (delivered) {
+        const deferred = (delivered.lastAccount === accountId && delivered.lastChanged)
+          || (delivered.changedUntil.get(accountId) ?? 0) > now;
+        if (deferred) return false;
+      }
+    }
+    if (rt?.quota) {
+      const fiveHour = rt.quota.windows.find(w => w.id === 'fiveHour');
+      const weekly = rt.quota.windows.find(w => w.id === 'weekly');
+      if (this.isQuotaWindowExhausted(fiveHour, now, ROBIN_STICKY_FIVE_HOUR_LOW_THRESHOLD)) return false;
+      if (this.isQuotaWindowExhausted(weekly, now, ROBIN_FIVE_HOUR_EXHAUSTED_THRESHOLD)) return false;
+    }
+    return true;
   }
 
   private computeQuotaResetCooldownMs(rt: AccountRuntimeState, now: number): number | undefined {

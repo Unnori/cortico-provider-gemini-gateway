@@ -524,6 +524,12 @@ function buildRequestMetadata(instanceId: string): Buffer {
   ]);
 }
 
+export interface RobinContinuation {
+  conversationId: string;
+  turnResponseId: string;
+  choiceId: string;
+}
+
 export interface BuildProcessQueryOptions {
   userText: string;
   images?: readonly RobinUploadedImage[];
@@ -533,6 +539,7 @@ export interface BuildProcessQueryOptions {
   reasoningEffort?: string;
   overrideModeCategory?: number;
   temporaryChat?: boolean;
+  continuation?: RobinContinuation;
   clientInstanceId?: string;
 }
 
@@ -547,6 +554,7 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
     reasoningEffort,
     overrideModeCategory,
     temporaryChat = true,
+    continuation,
     clientInstanceId = randomUUID(),
   } = options;
   const mode = resolveRobinMode(model, thinking, reasoningEffort, overrideModeCategory);
@@ -559,10 +567,24 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
 
   const clientGenerateFields: Buffer[] = [
     lengthDelimited(1, userQuery), // UserQuery { text, attachments }
+  ];
+  if (
+    continuation?.conversationId
+    && continuation.turnResponseId
+    && continuation.choiceId
+  ) {
+    // ClientGenerateRequest.field 4 binds the incremental turn onto an existing Robin conversation cursor.
+    clientGenerateFields.push(lengthDelimited(4, Buffer.concat([
+      stringField(1, continuation.conversationId),
+      stringField(2, continuation.turnResponseId),
+      stringField(3, continuation.choiceId),
+    ])));
+  }
+  clientGenerateFields.push(
     varintField(5, 1),
     lengthDelimited(13, metadata),
     varintField(15, 1), // Disable built-in workspace/extension tools for clean model turns.
-  ];
+  );
   if (temporaryChat) clientGenerateFields.push(varintField(31, 1));
   clientGenerateFields.push(varintField(55, 0));
   clientGenerateFields.push(varintField(56, mode.smartModelSelection ? 1 : 0));
@@ -588,6 +610,8 @@ export interface DecodedProcessQueryFrame {
   thought?: string;
   responseId?: string;
   conversationId?: string;
+  /** Server-side turn response identifier (`r_...`, field 2 -> sub 2) needed alongside `conversationId` and `responseId` (`rc_...`) for field 4 continuation. */
+  turnResponseId?: string;
   modelVersion?: string;
   fallback?: number;
   downgradeReason?: number;
@@ -620,9 +644,12 @@ export function decodeProcessQueryFrame(bytes: Buffer): DecodedProcessQueryFrame
   }
 
   let conversationId: string | undefined;
+  let turnResponseId: string | undefined;
   const ids = singularField(fields, 2, 2);
   if (ids) {
-    conversationId = decodeStringField(parseProtobuf(ids.payload), 1);
+    const idFields = parseProtobuf(ids.payload);
+    conversationId = decodeStringField(idFields, 1);
+    turnResponseId = decodeStringField(idFields, 2);
   }
 
   const completed = decodeVarintScalar(singularField(fields, 9, 0)) === 1;
@@ -639,6 +666,7 @@ export function decodeProcessQueryFrame(bytes: Buffer): DecodedProcessQueryFrame
     ...(thought !== undefined ? { thought } : {}),
     ...(responseId ? { responseId } : {}),
     ...(conversationId ? { conversationId } : {}),
+    ...(turnResponseId ? { turnResponseId } : {}),
     ...(modelVersion ? { modelVersion } : {}),
     ...(fallback !== undefined ? { fallback } : {}),
     ...(downgradeReason !== undefined ? { downgradeReason } : {}),
@@ -824,6 +852,7 @@ export interface StreamRobinGrpcOptions {
   reasoningEffort?: string;
   overrideModeCategory?: number;
   temporaryChat?: boolean;
+  continuation?: RobinContinuation;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Optional max time to wait before initial progress (or between thought-only progress chunks) before visible text or completion arrives. Defaults to `0` (disabled) because high-reasoning Robin models may think silently without streaming thought text for over 60s on large contexts. */
@@ -905,6 +934,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     reasoningEffort: options.reasoningEffort,
     overrideModeCategory: options.overrideModeCategory,
     temporaryChat: options.temporaryChat,
+    continuation: options.continuation,
   });
 
   options.signal?.throwIfAborted();

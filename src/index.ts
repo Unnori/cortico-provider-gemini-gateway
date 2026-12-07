@@ -215,6 +215,7 @@ export const GEMINI_GATEWAY = {
       get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
       get strictModelRouting() { return configuration(current()).strictModelRouting; },
       get historyMedia() { return configuration(current()).historyMedia; },
+      get robinStatefulSession() { return configuration(current()).robinStatefulSession === true; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
       connectHttp2: (origin, h2Opts) => createHttp2Connector(configuration(current()).proxyUrl)(origin, h2Opts),
@@ -237,6 +238,7 @@ export const GEMINI_GATEWAY = {
           return oauth.pickAccountOrder(cfg.accountRouting, model);
         },
         isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
+        isAccountStickyHealthy: (accountId, model) => oauth.isAccountStickyHealthy(accountId, model),
         accessTokenFor: (accountId, force) => {
           oauth.refreshBundledConfig();
           oauth.setProxyUrl(configuration(current()).proxyUrl);
@@ -251,7 +253,7 @@ export const GEMINI_GATEWAY = {
           }
           if (
             curCfg.protocol === 'robin'
-            && (curCfg.accountRouting === 'least-used' || curCfg.accountRouting === 'least-used-5h')
+            && (curCfg.robinStatefulSession === true || curCfg.accountRouting === 'least-used' || curCfg.accountRouting === 'least-used-5h')
             && oauth.auth.listAccounts().length > 1
           ) {
             const rt = oauth.getAccountRuntime(accountId);

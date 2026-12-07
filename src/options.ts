@@ -35,6 +35,7 @@ export interface GatewayConfiguration extends GatewayClientOptions {
   inputFiles?: boolean;
   mirrorSubscriptionSpend?: boolean;
   estimateRobinTokens?: boolean;
+  robinStatefulSession?: boolean;
 }
 
 export function option(entry: LLMProviderEntry, key: string): string | undefined {
@@ -158,6 +159,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     inputFiles: boolOpt('inputFiles'),
     mirrorSubscriptionSpend: boolOpt('mirrorSubscriptionSpend'),
     estimateRobinTokens: boolOpt('estimateRobinTokens'),
+    robinStatefulSession: boolOpt('robinStatefulSession'),
     robinIdleShadow: boolOpt('robinIdleShadow'),
     ...robinTimeouts,
   };

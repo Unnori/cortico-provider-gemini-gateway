@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.16 · Robin 无痕同会话增量续接（Beta）、抗漂移加固与 WebUI 宿主化精简
+
+⚡ 新增可选的 Robin 无痕临时会话增量续接模式（默认关闭），同时按最新轻融合标准全面去五色、精简 WebUI 视觉层级：
+- **Robin 无痕同会话增量续接（`options.robinStatefulSession`，默认关闭 Beta）**：
+  - 扩展 `RobinService/ProcessQuery` 协议编解码，支持在保持 `temporaryChat: true`（`field 31 = 1`）的同时透传 `field 4`（`cid / r2 / rc`）续接游标并解析响应 `turnResponseId`；新增 `toRobinContinuationRequest()` 仅序列化增量尾部消息与新附件，WebUI 第 3 步提供 Beta 开关并跨步骤保存保留。
+- **单向镜像同步与前序无假漂移校验（`RobinSessionCache`）**：
+  - 纯内存 LRU 状态机（上限 16 条、15 分钟空闲 TTL），以 Cortico 本地上下文为唯一真相源；在 `historyMedia: 'latest'` 裁剪与相邻 `user` 合并前按规范消息与 `blob.handle` 哈希校验系统前缀、工具表与上轮输出，覆盖工具循环、跨回合 `external_event_frame` 与带图场景，按 `sessionId` 隔离 `main`/`fork` 并自动绕过 `diagnostic` 探测。
+- **首帧 `cid` 门禁、长工具链抗漂移与锚点 Token 保真**：
+  - 首帧 `cid` 门禁在确认 `conversationId` 一致前暂缓吐字，服务端过期静默开新号时零泄露中止并同号冷重建；续接首包前非 `422` 异常自动冷重试 1 次；不完整、截断、过滤边界行或触发畸形 JSON 修复（`onToolCallRepair`）的轮次均不推进游标。
+  - 连续续接上限收紧至 `25` 轮，单链路累计图片达 `4` 张自动冷轮转（并增加单请求 `readBlob` 记忆化去重）；有工具声明时在增量尾部附极短 `<tool_call>` 语法锚定；续接轮 `promptTokenCount` 按完整上下文估算回报以保护宿主交接阈值，`cachedContentTokenCount` 诚实保持 `0`。
+- **多账号健康单会话粘性（`isAccountStickyHealthy`）**：
+  - 账号健康时保持单会话粘性以稳定命中热缓存；触发冷却、降级、权限不符或已知低额（`5h <= 10%` / `weekly <= 5%` 且未重置）时自动解绑切至健康备用号并冷重建。
+- **WebUI 去五色重构与视觉克制精简**：
+  - 移除 `style.css` 全部硬编码五色色板与通用标签圆点，改为 100% 跟随宿主主题变量（`--sheet / --line / --accent / --ok / --warn / --danger`），以真实 `--danger` 语义替代原先的樱花粉告警。
+  - Step 1 风险长文收拢为单行可展开提示并收纳低频连接选项；Step 2/3 消除账号卡内嵌虚线盒中盒、去除与进度条重复的迷你圆环、单账号隐藏冗余主用与多号调度器并仅在异常时展示状态标签；Step 4 将 Robin 开关重构为统一对齐分组行并清除提示中的 Emoji。
+
 ## 0.2.15 · 历史附件裁剪、配额降级冷却与重试止损优化
 
 🛡️ 聚焦多模态与多号池场景的配额止损与稳定性提升，减少大上下文下的无效重传、重复重试与高频降级探测：

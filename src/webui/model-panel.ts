@@ -42,7 +42,7 @@ export const modelSettingsPanel: WebUiPanel = {
 
     const headerRow = ui.rowbar();
     const label = ui.h('div', 'ggw-model-label');
-    const pricingModePill = ui.h('span', 'ggw-tag primary', en ? 'Auto pricing' : zhHant ? '自動價格' : '自动价格');
+    const pricingModePill = ui.h('span', 'ggw-tag', en ? 'Auto' : zhHant ? '自動計價' : '自动计价');
     const refreshBtn = ui.button(en ? 'Refresh formats & prices' : zhHant ? '重新整理格式與價格' : '获取声明格式与价格', {
       size: 'sm',
       onClick: () => void refreshCatalog(),
@@ -63,7 +63,6 @@ export const modelSettingsPanel: WebUiPanel = {
     manualRouteBar.hidden = true;
     manualRouteBar.append(manualRouteText, fillHydrogenBtn);
     const switches = ui.h('div', 'ggw-input-switches');
-    switches.style.cssText = 'display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center;margin:8px 0';
     switches.setAttribute('role', 'group');
     switches.setAttribute('aria-label', en ? 'Accepted input types' : zhHant ? '接受的輸入類型' : '接受的输入类型');
 
@@ -78,7 +77,7 @@ export const modelSettingsPanel: WebUiPanel = {
     );
 
     const info = ui.h('p', 'tdesc', en
-      ? 'USD per million tokens. Automatic rates follow this model and mode. Changes are saved with the connection.'
+      ? 'USD / 1M tokens. Automatic rates follow this model and mode; changes save with the connection.'
       : zhHant
         ? '單位：USD / 百萬 token。自動價格隨模型與模式更新，修改隨端點儲存。'
         : '单位：USD / 百万 token。自动价格随模型与连接模式更新，修改随端点保存。');
@@ -92,21 +91,32 @@ export const modelSettingsPanel: WebUiPanel = {
         ? '同步訂閱折算額到「實際支出」'
         : '同步订阅折算额到「实际支出」';
     const mirrorHint = en
-      ? 'Applies to new calls. The amount is a subscription estimate. Manual Actual spend rates take precedence.'
+      ? 'Applies to new calls as a subscription estimate; manual Actual spend rates take precedence.'
       : zhHant
-        ? '對新呼叫生效。金額為訂閱估算，手動設定的實際支出費率優先。'
-        : '对新调用生效。金额为订阅估算，手动设置的实际支出费率优先。';
+        ? '對新呼叫生效，金額為訂閱估算；手動設定的實際支出費率優先。'
+        : '对新调用生效，金额为订阅估算；手动设置的实际支出费率优先。';
     const estimateTitle = en
-      ? 'Local Robin token estimate (estimated, not measured)'
+      ? 'Local Robin token estimate'
       : zhHant
-        ? '啟用本地 Token 估算兜底（估測值，非實測）'
-        : '启用本地 Token 估算兜底（估测值，非实测）';
+        ? '本機 Token 估算兜底'
+        : '本地 Token 估算兜底';
     const estimateBadgeText = en ? 'Estimated' : zhHant ? '估測值' : '估测值';
     const estimateHint = en
-      ? 'Approximate estimate only, not upstream measurements: Robin protocol does not report token counts or cache hits. Estimates input/output tokens from prompt and visible reply text locally (cache hits are not counted; hidden reasoning tokens are excluded) so cumulative token stats and spend estimates work.'
+      ? 'Local text approximation only (not upstream usage; cache hits and hidden reasoning are excluded) so cumulative stats and spend estimates work.'
       : zhHant
-        ? '⚠️ 此項為本機近似估測值，並非 Google 上游實測數據：Robin 協議本身不下發 Token 與快取命中；開啟後按實際收發文本估算輸入輸出 Token（快取命中不計數，不含隱藏思考 Token），以使累計用量與折算金額正常累計。'
-        : '⚠️ 此项为本机近似估测值，并非 Google 上游实测数据：Robin 协议本身不下发 Token 与缓存命中；开启后按实际收发文本估算输入输出 Token（缓存命中不计数，不含隐藏思考 Token），以使累计用量与折算金额正常累计。';
+        ? '僅為本機文本近似估算（非上游實測，不含快取命中與隱藏思考），用於累計用量與折算金額。'
+        : '仅为本地文本近似估算（非上游实测，不含缓存命中与隐藏思考），用于累计用量与折算金额。';
+    const statefulTitle = en
+      ? 'Stateful temporary-session continuation'
+      : zhHant
+        ? '同會話增量續接'
+        : '同会话增量续接';
+    const statefulBadgeText = 'Beta';
+    const statefulHint = en
+      ? 'Reuses a temporary Robin session on append-only turns to save quota with zero web history; auto cold-rotates on drift, expiry, failover, or <=10% 5h quota.'
+      : zhHant
+        ? '前綴與歷史嚴格只追加時復用無痕會話以命中熱快取省額，不留網頁紀錄；漂移、過期、切號或 5h ≤ 10% 時自動冷重建。'
+        : '前缀与历史严格只追加时复用无痕会话以命中热缓存省额，不留网页记录；漂移、过期、切号或 5h ≤ 10% 时自动冷重建。';
 
     const advanced = ui.h('details', 'ggw-details pricing-rules');
     const raw = ui.textarea({ rows: 10, cls: 'mono' });
@@ -280,22 +290,22 @@ export const modelSettingsPanel: WebUiPanel = {
       tierNotice.className = withinLimit ? 'ggw-tier-notice ok' : 'ggw-tier-notice warn';
       if (en) {
         tierNotice.textContent = configured === null
-          ? `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens). Please adjust "Context window" above to stay within this limit.`
+          ? `${hint.planLabel} tier context limit: ${hint.limitLabel} (${hint.recommendedTokens} tokens). Adjust "Context window" above as needed.`
           : withinLimit
-            ? `Active account is ${hint.planLabel} tier (context window ${hint.limitLabel} / ${hint.recommendedTokens} tokens); configured Context window (${configured} tokens) is within this limit.`
-            : `Active account is ${hint.planLabel} tier: official context window is ${hint.limitLabel} (${hint.recommendedTokens} tokens), smaller than configured ${configured} tokens. Please adjust "Context window" above to ${hint.recommendedTokens} or less.`;
+            ? `${hint.planLabel} tier limit ${hint.limitLabel} (${hint.recommendedTokens} tokens); configured ${configured} tokens is within range.`
+            : `${hint.planLabel} tier limit ${hint.limitLabel} (${hint.recommendedTokens} tokens) is below configured ${configured} tokens; lower "Context window" to ${hint.recommendedTokens} or less.`;
       } else if (zhHant) {
         tierNotice.textContent = configured === null
-          ? `目前登入帳號為 ${hint.planLabel} 層級：該層級官方獲得的上下文視窗為 ${hint.limitLabel}（${hint.recommendedTokens} tokens），請注意調整上方「上下文視窗」。`
+          ? `${hint.planLabel} 層級上下文上限 ${hint.limitLabel}（${hint.recommendedTokens} tokens），請按需調整上方「上下文視窗」。`
           : withinLimit
-            ? `目前登入帳號為 ${hint.planLabel} 層級（上下文視窗為 ${hint.limitLabel} / ${hint.recommendedTokens} tokens），目前「上下文視窗」設定（${configured} tokens）已在該範圍內。`
-            : `目前登入帳號為 ${hint.planLabel} 層級：該層級官方上下文視窗為 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小於目前設定的 ${configured} tokens，請注意將上方「上下文視窗」調降至 ${hint.recommendedTokens} 或以下。`;
+            ? `${hint.planLabel} 層級上限 ${hint.limitLabel}（${hint.recommendedTokens} tokens），目前設定（${configured} tokens）在範圍內。`
+            : `${hint.planLabel} 層級上限 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小於目前設定（${configured} tokens），請調降至 ${hint.recommendedTokens} 或以下。`;
       } else {
         tierNotice.textContent = configured === null
-          ? `当前登录账号为 ${hint.planLabel} 层级：该层级官方获得的上下文窗口为 ${hint.limitLabel}（${hint.recommendedTokens} tokens），请注意调整上方「上下文窗口」。`
+          ? `${hint.planLabel} 层级上下文上限 ${hint.limitLabel}（${hint.recommendedTokens} tokens），请按需调整上方「上下文窗口」。`
           : withinLimit
-            ? `当前登录账号为 ${hint.planLabel} 层级（上下文窗口为 ${hint.limitLabel} / ${hint.recommendedTokens} tokens），当前「上下文窗口」配置（${configured} tokens）已在该范围内。`
-            : `当前登录账号为 ${hint.planLabel} 层级：该层级官方上下文窗口为 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小于当前配置的 ${configured} tokens，请注意将上方「上下文窗口」调整为 ${hint.recommendedTokens} 或以下。`;
+            ? `${hint.planLabel} 层级上限 ${hint.limitLabel}（${hint.recommendedTokens} tokens），当前配置（${configured} tokens）在范围内。`
+            : `${hint.planLabel} 层级上限 ${hint.limitLabel}（${hint.recommendedTokens} tokens），小于当前配置（${configured} tokens），请调降至 ${hint.recommendedTokens} 或以下。`;
       }
       tierNotice.hidden = false;
     }
@@ -347,13 +357,11 @@ export const modelSettingsPanel: WebUiPanel = {
       if (topKey !== fingerprint) {
         fingerprint = topKey;
 
-      label.textContent = `${next.model || '—'} · ${next.automatic
-        ? (en ? 'Automatic prices' : zhHant ? '自動價格' : '自动价格')
-        : (en ? 'Custom prices' : zhHant ? '含自訂價格' : '含自定义价格')}`;
+      label.textContent = next.model || '—';
       pricingModePill.textContent = next.automatic
-        ? (en ? 'Auto' : zhHant ? '自動計價' : '自动计价')
-        : (en ? 'Custom' : zhHant ? '自訂計價' : '自定义计价');
-      pricingModePill.className = next.automatic ? 'ggw-tag primary' : 'ggw-tag warn';
+        ? (en ? 'Auto pricing' : zhHant ? '自動計價' : '自动计价')
+        : (en ? 'Custom pricing' : zhHant ? '自訂計價' : '自定义计价');
+      pricingModePill.className = next.automatic ? 'ggw-tag' : 'ggw-tag warn';
 
       if (next.robinRoute) {
         const r = next.robinRoute;
@@ -482,7 +490,6 @@ export const modelSettingsPanel: WebUiPanel = {
         const wrapper = ui.field(inputLabels[setting.kind], toggle);
         wrapper.classList.add('connection-toggle');
         wrapper.title = title;
-        wrapper.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0';
         toggle.addEventListener('change', () => void saveSwitch('input-save', toggle, { kind: setting.kind }), { signal: ctx.signal });
         switches.append(wrapper);
       }
@@ -495,10 +502,10 @@ export const modelSettingsPanel: WebUiPanel = {
         historyMediaBox.hidden = false;
         historyMediaBox.className = 'ggw-history-media is-note';
         historyMediaBox.append(ui.h('p', 'tdesc', en
-          ? 'Historical media: Robin protocol always sends only the current turn\'s attachments and omits earlier turns.'
+          ? 'Historical media: Robin sends only the current turn\'s attachments.'
           : zhHant
-            ? '歷史附件策略：Robin 協議固定僅發送目前輪次的附件，已完成輪次的舊附件自動省略。'
-            : '历史附件策略：Robin 协议固定仅发送当前轮次的附件，已完成轮次的旧附件自动省略。'));
+            ? '歷史附件策略：Robin 固定僅發送目前輪次的附件。'
+            : '历史附件策略：Robin 固定仅发送当前轮次的附件。'));
       } else {
         historyMediaBox.hidden = false;
         historyMediaBox.className = 'ggw-history-media';
@@ -512,10 +519,10 @@ export const modelSettingsPanel: WebUiPanel = {
             : '历史附件发送策略');
         const effectiveTag = ui.h(
           'span',
-          effectiveMode === 'latest' ? 'ggw-tag ok' : 'ggw-tag plan',
+          'ggw-tag',
           effectiveMode === 'latest'
-            ? (en ? 'Active: Latest turn only' : zhHant ? '目前生效：僅發本輪' : '当前生效：仅发本轮')
-            : (en ? 'Active: Keep history' : zhHant ? '目前生效：保留歷史' : '当前生效：保留历史'),
+            ? (en ? 'Latest turn only' : zhHant ? '目前：僅發本輪' : '当前：仅发本轮')
+            : (en ? 'Keep history' : zhHant ? '目前：保留歷史' : '当前：保留历史'),
         );
         head.append(titleEl, effectiveTag);
 
@@ -545,83 +552,98 @@ export const modelSettingsPanel: WebUiPanel = {
 
         let descText: string;
         if (configuredMode === 'auto') {
-          if (next.isOfficialGemini) {
-            descText = en
-              ? 'Auto (Official Gemini API keeps history): preserves cross-turn visual recall and warm prompt cache prefixes with an 18 MB inline payload safeguard; choose "Latest turn only" to cut bandwidth and cold-cache cost.'
+          descText = next.isOfficialGemini
+            ? (en
+              ? 'Official Gemini API keeps history by default (18 MB inline safeguard); switch to "Latest turn only" to save bandwidth.'
               : zhHant
-                ? '自動（官方 Gemini API 預設保留歷史）：保留跨輪原圖追問與熱快取前綴，並附帶 18 MB 內聯體積兜底防 413；高頻截圖省流可切「僅發本輪」。'
-                : '自动（官方 Gemini API 默认保留历史）：保留跨轮原图追问与热缓存前缀，并附带 18 MB 内联体积兜底防 413；高频截图省流可切「仅发本轮」。';
-          } else {
-            descText = en
-              ? 'Auto (Web2API / RPC sends latest turn only): replaces completed turns\' media with placeholders and skips re-reading/re-uploading old files; choose "Keep history" for cross-turn image comparison.'
+                ? '官方 API 預設保留歷史（附 18 MB 內聯兜底）；高頻截圖省流可切「僅發本輪」。'
+                : '官方 API 默认保留历史（附 18 MB 内联兜底）；高频截图省流可切「仅发本轮」。')
+            : (en
+              ? 'Web2API / RPC sends only the latest turn by default; switch to "Keep history" for cross-turn comparison.'
               : zhHant
-                ? '自動（Web2API／RPC 預設僅發本輪）：已完成輪次的舊附件替換為佔位符且跳過重傳，降低頻寬與反代消耗；需跨輪對比原圖時可切「保留歷史」。'
-                : '自动（Web2API／RPC 默认仅发本轮）：已完成轮次的旧附件替换为占位符且跳过重传，降低带宽与反代消耗；需跨轮对比原图时可切「保留历史」。';
-          }
+                ? 'Web2API／RPC 預設僅發本輪以省流；需跨輪對比原圖時可切「保留歷史」。'
+                : 'Web2API／RPC 默认仅发本轮以省流；需跨轮对比原图时可切「保留历史」。');
         } else if (configuredMode === 'latest') {
           descText = en
-            ? 'Latest turn only: omits earlier completed turns\' media with fixed placeholders and skips disk reads, keeping prompt prefixes stable after the next turn while cutting bandwidth and cold-cache cost.'
+            ? 'Replaces completed turns\' media with placeholders and skips re-reading old files.'
             : zhHant
-              ? '僅發本輪：已完成輪次的附件替換為固定佔位符並跳過讀盤，後續輪次快取前綴保持穩定，大幅降低流量與快取過期重算成本。'
-              : '仅发本轮：已完成轮次的附件替换为固定占位符并跳过读盘，后续轮次缓存前缀保持稳定，大幅降低流量与缓存过期重算成本。';
+              ? '已完成輪次的附件替換為佔位符並跳過讀盤，降低流量與重算開銷。'
+              : '已完成轮次的附件替换为占位符并跳过读盘，降低流量与重算开销。';
         } else {
           descText = en
-            ? 'Keep history: sends historical inline media for cross-turn inspection, with an automatic 18 MB inline safeguard (oldest turns downgraded first) when no upload endpoint is configured.'
+            ? 'Keeps historical media for cross-turn recall with an automatic 18 MB inline safeguard.'
             : zhHant
-              ? '保留歷史：隨會話保留歷史附件以支援跨輪識圖；未設定自訂上傳端點時自動啟用 18 MB 內聯體積兜底（超限時優先降級最舊歷史輪）。'
-              : '保留历史：随会话保留历史附件以支持跨轮识图；未配置自定义上传端点时自动启用 18 MB 内联体积兜底（超限时优先降级最旧历史轮）。';
+              ? '隨會話保留歷史附件以支援跨輪識圖，未設上傳端點時自動啟用 18 MB 內聯兜底。'
+              : '随会话保留历史附件以支持跨轮识图，未设上传端点时自动启用 18 MB 内联兜底。';
         }
         const desc = ui.h('p', 'tdesc', descText);
-        desc.style.margin = '0';
         historyMediaBox.append(head, seg, desc);
       }
 
       mirror.replaceChildren();
-      if (typeof next.mirrorSubscriptionSpend === 'boolean' || typeof next.estimateRobinTokens === 'boolean') {
-        const robinBillingBox = ui.h('div', 'ggw-account-card ggw-billing-card');
+      if (
+        typeof next.mirrorSubscriptionSpend === 'boolean'
+        || typeof next.estimateRobinTokens === 'boolean'
+        || typeof next.robinStatefulSession === 'boolean'
+      ) {
+        const optionList = ui.h('div', 'ggw-option-list');
 
-        const controlsRow = ui.h('div', 'ggw-billing-controls');
+        const addOptionRow = (opts: {
+          title: string;
+          desc: string;
+          badge?: { text: string; tone?: '' | 'primary' | 'warn' };
+          checked: boolean;
+          method: 'robin-session-save' | 'pricing-estimate' | 'pricing-mirror';
+        }) => {
+          const row = ui.h('div', 'ggw-option-row');
+          const main = ui.h('div', 'ggw-option-main');
+          const head = ui.h('div', 'ggw-option-head');
+          head.append(ui.h('span', 'ggw-option-title', opts.title));
+          if (opts.badge) {
+            head.append(ui.h('span', opts.badge.tone ? `ggw-tag ${opts.badge.tone}` : 'ggw-tag', opts.badge.text));
+          }
+          main.append(head, ui.h('p', 'ggw-option-desc', opts.desc));
 
-        if (typeof next.estimateRobinTokens === 'boolean') {
-          const check = ui.h('input');
-          check.type = 'checkbox';
-          check.checked = next.estimateRobinTokens;
-          check.style.cssText = 'width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0;flex:none';
-          check.setAttribute('aria-label', estimateTitle);
-          check.addEventListener('change', () => void saveSwitch('pricing-estimate', check), { signal: ctx.signal });
-
-          const checkLabel = ui.h('label');
-          checkLabel.style.cssText = 'display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--ink)';
-          const badge = ui.h('span', 'ggw-tag warn', estimateBadgeText);
-          checkLabel.append(check, ui.h('span', null, estimateTitle), badge);
-          controlsRow.append(checkLabel);
-        }
-
-        if (typeof next.mirrorSubscriptionSpend === 'boolean') {
           const toggle = ui.h('input', 'connection-switch');
           toggle.type = 'checkbox';
-          toggle.checked = next.mirrorSubscriptionSpend;
+          toggle.checked = opts.checked;
           toggle.setAttribute('role', 'switch');
-          toggle.setAttribute('aria-label', mirrorTitle);
-          toggle.addEventListener('change', () => void saveSwitch('pricing-mirror', toggle), { signal: ctx.signal });
-          const wrapper = ui.field(mirrorTitle, toggle);
-          wrapper.classList.add('connection-toggle');
-          wrapper.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0';
-          controlsRow.append(wrapper);
-        }
+          toggle.setAttribute('aria-label', opts.title);
+          toggle.addEventListener('change', () => void saveSwitch(opts.method, toggle), { signal: ctx.signal });
 
-        robinBillingBox.append(controlsRow);
+          const ctrl = ui.h('div', 'ggw-option-control');
+          ctrl.append(toggle);
+          row.append(main, ctrl);
+          optionList.append(row);
+        };
+
+        if (typeof next.robinStatefulSession === 'boolean') {
+          addOptionRow({
+            title: statefulTitle,
+            desc: statefulHint,
+            badge: { text: statefulBadgeText, tone: 'primary' },
+            checked: next.robinStatefulSession,
+            method: 'robin-session-save',
+          });
+        }
         if (typeof next.estimateRobinTokens === 'boolean') {
-          const estDesc = ui.h('p', 'tdesc', estimateHint);
-          estDesc.style.margin = '0';
-          robinBillingBox.append(estDesc);
+          addOptionRow({
+            title: estimateTitle,
+            desc: estimateHint,
+            badge: { text: estimateBadgeText },
+            checked: next.estimateRobinTokens,
+            method: 'pricing-estimate',
+          });
         }
         if (typeof next.mirrorSubscriptionSpend === 'boolean') {
-          const mirDesc = ui.h('p', 'tdesc', mirrorHint);
-          mirDesc.style.margin = '0';
-          robinBillingBox.append(mirDesc);
+          addOptionRow({
+            title: mirrorTitle,
+            desc: mirrorHint,
+            checked: next.mirrorSubscriptionSpend,
+            method: 'pricing-mirror',
+          });
         }
-        mirror.append(robinBillingBox);
+        mirror.append(optionList);
       }
       }
 
@@ -801,7 +823,7 @@ export const modelSettingsPanel: WebUiPanel = {
     }
 
     async function saveSwitch(
-      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate',
+      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate' | 'robin-session-save',
       toggle: HTMLInputElement,
       args: Record<string, unknown> = {},
     ) {

@@ -27,6 +27,10 @@ export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thought
   requestTextBytes?: number;
   smartModelSelection?: boolean;
   attachmentCount?: number;
+  sessionReuse?: 'continued' | 'cold' | 'fallback-cold';
+  sessionReason?: string;
+  continuationDepth?: number;
+  fullContextBytes?: number;
 };
 
 const RECOGNIZED_ROBIN_ATTRIBUTION_RE = /^(?:(?:used |gemini[- ]){0,2}\d+(?:\.\d+)?[- ](?:neon|hydrogen|argon|carbon|pro|flash(?:[- ]lite)?)(?:[- ](?:low|medium|high))?(?: model)?|used auto model selection|used legacy model)$/i;

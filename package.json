@@ -1,6 +1,6 @@
 {
   "name": "cortico-provider-gemini-gateway",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "type": "module",
   "description": "【警示：含非 Google 官方 API 方案，使用可能导致账号受限、停用甚至永久封禁】亦支持官方 Gemini API Key，提供多号调度与双窗口额度看板。",
   "author": "云纪 & 云洄",

@@ -1,9 +1,10 @@
 /*
  * Unnori Studio · Gemini Gateway 宿主页签轻融合样式
  *
- * 1. 容器与字体壳层 100% 继承 Cortico 宿主变量（--sheet / --line / --line-2 / --ink / --ink-soft / --accent）。
- * 2. 仅状态胶囊、圆点、额度条与内联轻 SVG 指标采用 Unnori 5 色低饱和色板，通过 `:root[data-color-mode="dark"]` 联动明暗主题。
- * 3. 所有数字、额度百分比、倒计时与计价率启用 tabular-nums，并支持 @container 窄容器自适应与 prefers-reduced-motion。
+ * 1. 100% 跟随 Cortico / Coopanion 宿主 CSS 变量（--paper / --sheet / --ink / --line / --accent / --ok / --warn / --danger），
+ *    移除旧五色硬编码，自动适配全部官方明暗主题与形象衍生主题。
+ * 2. 视觉克制：单层卡片 + 1px 细线秩序，无盒中盒重嵌套，去冗余彩色圆点与重复仪表装饰。
+ * 3. 所有数字、额度百分比、倒计时与计价率启用 tabular-nums，内置 @container 窄容器响应与 prefers-reduced-motion。
  */
 
 .ggw-panel {
@@ -12,82 +13,80 @@
   gap: 10px;
   font-variant-numeric: tabular-nums;
   color: var(--ink, #1b1a1e);
-
-  --un-ggw-lavender-fill: #e6e0ff;
-  --un-ggw-lavender-text: #3b2e78;
-  --un-ggw-lavender-dot: #8e84eb;
-  --un-ggw-lavender-border: #dfd7fb;
-
-  --un-ggw-sakura-fill: #fce1ee;
-  --un-ggw-sakura-text: #6e2549;
-  --un-ggw-sakura-dot: #ea75a8;
-  --un-ggw-sakura-border: #f5cfe0;
-
-  --un-ggw-mint-fill: #d8f5e5;
-  --un-ggw-mint-text: #1c5739;
-  --un-ggw-mint-dot: #4bb87f;
-  --un-ggw-mint-border: #c4ecd5;
-
-  --un-ggw-sky-fill: #d8f1fa;
-  --un-ggw-sky-text: #1a4966;
-  --un-ggw-sky-dot: #4da8c9;
-  --un-ggw-sky-border: #c5e6f2;
-
-  --un-ggw-amber-fill: #fcecc8;
-  --un-ggw-amber-text: #63430e;
-  --un-ggw-amber-dot: #dfa434;
-  --un-ggw-amber-border: #f2dfb3;
-
-  --un-ggw-slate-fill: #e9e6f0;
-  --un-ggw-slate-text: #3d3750;
-  --un-ggw-slate-dot: #8b83a1;
-  --un-ggw-slate-border: #dcd7e6;
 }
 
-:root[data-color-mode="dark"] .ggw-panel {
-  --un-ggw-lavender-fill: #4f46a8;
-  --un-ggw-lavender-text: #f4f1ff;
-  --un-ggw-lavender-dot: #b3bdfa;
-  --un-ggw-lavender-border: #2c2754;
-
-  --un-ggw-sakura-fill: #993e69;
-  --un-ggw-sakura-text: #fff2f8;
-  --un-ggw-sakura-dot: #f5a9cb;
-  --un-ggw-sakura-border: #422238;
-
-  --un-ggw-mint-fill: #256b48;
-  --un-ggw-mint-text: #edfff4;
-  --un-ggw-mint-dot: #8de0af;
-  --un-ggw-mint-border: #173828;
-
-  --un-ggw-sky-fill: #276885;
-  --un-ggw-sky-text: #ecfbff;
-  --un-ggw-sky-dot: #7cd8d6;
-  --un-ggw-sky-border: #1b354b;
-
-  --un-ggw-amber-fill: #87601c;
-  --un-ggw-amber-text: #fff8e8;
-  --un-ggw-amber-dot: #f5cf7a;
-  --un-ggw-amber-border: #3d2c12;
-
-  --un-ggw-slate-fill: #3d3c57;
-  --un-ggw-slate-text: #ebe8f7;
-  --un-ggw-slate-dot: #b0abc7;
-  --un-ggw-slate-border: #222136;
+.ggw-panel *,
+.ggw-panel *::before,
+.ggw-panel *::after {
+  box-sizing: border-box;
 }
 
-.ggw-panel .rowbar { flex-wrap: wrap; align-items: center; gap: 8px; }
-.ggw-section { display: grid; gap: 10px; }
-.ggw-section[hidden] { display: none; }
-.ggw-two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-.ggw-two-col[hidden] { display: none; }
-.ggw-details { padding-top: 4px; }
-.ggw-details summary { cursor: pointer; font-weight: 500; }
-.ggw-details[open] { display: grid; gap: 8px; }
-.ggw-manual { display: grid; gap: 6px; padding-top: 4px; }
-.ggw-link { text-underline-offset: 3px; }
-.ggw-model-label { font-weight: 600; flex: 1 1 auto; }
-.ggw-tabular { font-variant-numeric: tabular-nums; }
+.ggw-panel .rowbar {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ggw-section {
+  display: grid;
+  gap: 10px;
+}
+.ggw-section[hidden] {
+  display: none;
+}
+
+.ggw-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.ggw-two-col[hidden] {
+  display: none;
+}
+
+.ggw-details {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.ggw-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  user-select: none;
+}
+.ggw-details summary:hover {
+  color: var(--ink);
+}
+.ggw-details[open] {
+  display: grid;
+  gap: 8px;
+}
+
+.ggw-manual {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.ggw-link {
+  color: var(--accent, currentColor);
+  text-underline-offset: 3px;
+}
+
+.ggw-model-label {
+  font: 600 13px/1.35 var(--mono);
+  color: var(--ink);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ggw-tabular {
+  font-variant-numeric: tabular-nums;
+}
 
 .ggw-desc {
   margin: 0;
@@ -96,67 +95,160 @@
   color: var(--ink-soft);
 }
 
-/* Hand-journal receipt ticket card (shell follows host palette cleanly) */
-.ggw-ticket {
+/* ── Step 1: 紧凑端点摘要条与可折叠风险提示 ── */
+.ggw-summary {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 4px;
+  padding: 9px 12px;
   border-radius: 10px;
   background: var(--sheet);
   border: 1px solid var(--line);
 }
-
-.ggw-ticket-head {
+.ggw-summary-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 6px 10px;
-  padding-bottom: 7px;
-  border-bottom: 1px dashed var(--line-2);
+  gap: 4px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ggw-summary-url {
+  font: 500 12px/1.4 var(--mono);
+  color: var(--ink);
+  word-break: break-all;
+}
+.ggw-summary-meta {
+  font-size: 11.5px;
+  color: var(--ink-soft);
 }
 
 .ggw-risk-banner {
-  display: grid;
-  gap: 5px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--un-ggw-sakura-border);
-  border-left: 3px solid var(--un-ggw-sakura-dot);
-  background: color-mix(in srgb, var(--un-ggw-sakura-fill) 34%, var(--sheet));
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--sheet));
   color: var(--ink);
 }
 .ggw-risk-banner[hidden] {
   display: none;
 }
-.ggw-risk-title {
+.ggw-risk-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  font: 600 12.5px/1.35 var(--sans);
-  color: var(--un-ggw-sakura-text);
-}
-.ggw-risk-body {
+  justify-content: space-between;
+  gap: 6px 10px;
+  cursor: pointer;
+  list-style: none;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
+  user-select: none;
+}
+.ggw-risk-summary::-webkit-details-marker {
+  display: none;
+}
+.ggw-risk-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   color: var(--ink);
 }
+.ggw-risk-label {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
+}
+.ggw-risk-toggle {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  flex: none;
+}
+.ggw-risk-banner:hover .ggw-risk-toggle {
+  color: var(--ink);
+}
+.ggw-risk-body {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--danger) 20%, var(--line));
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
 
-/* Multi-account management cards (Step 2) */
-.ggw-account-list { display: grid; gap: 8px; }
+/* ── 克制中性 / 宿主语义胶囊（去全员圆点与五色彩虹） ── */
+.ggw-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.ggw-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font: 500 11px/1.45 var(--sans);
+  border: 1px solid var(--line);
+  background: var(--sheet-2);
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.ggw-tag.is-dot::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex: none;
+  background: currentColor;
+}
+.ggw-tag.primary {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
+  color: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  font-weight: 600;
+}
+.ggw-tag.ok {
+  border-color: color-mix(in srgb, var(--ok) 36%, var(--line));
+  background: color-mix(in srgb, var(--ok) 11%, var(--sheet));
+  color: color-mix(in srgb, var(--ok) 74%, var(--ink));
+}
+.ggw-tag.warn {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--line));
+  background: color-mix(in srgb, var(--warn) 12%, var(--sheet));
+  color: color-mix(in srgb, var(--warn) 76%, var(--ink));
+}
+.ggw-tag.bad {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+  background: color-mix(in srgb, var(--danger) 11%, var(--sheet));
+  color: color-mix(in srgb, var(--danger) 78%, var(--ink));
+}
+.ggw-tag.plan {
+  border-color: var(--line);
+  background: var(--sheet-2);
+  color: var(--ink-soft);
+}
+
+/* ── Step 2: 多账号卡片（单层平面，细线分隔，零盒中盒） ── */
+.ggw-account-list {
+  display: grid;
+  gap: 8px;
+}
 .ggw-account-card {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   padding: 11px 13px;
   border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--sheet-2);
-  transition: border-color .16s ease, background-color .16s ease;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  transition: border-color 0.15s ease;
 }
 .ggw-account-card.is-primary {
-  border-color: color-mix(in srgb, var(--un-ggw-lavender-dot) 62%, var(--line-2));
-  background: color-mix(in srgb, var(--un-ggw-lavender-fill) 18%, var(--sheet-2));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .ggw-account-head {
   display: flex;
@@ -193,8 +285,8 @@
 }
 .ggw-account-err {
   font-size: 12px;
-  line-height: 1.4;
-  color: var(--un-ggw-sakura-text);
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--danger) 82%, var(--ink));
   word-break: break-word;
 }
 .ggw-account-actions {
@@ -209,13 +301,13 @@
   line-height: 1.45;
   color: var(--ink-soft);
 }
+
+/* 账号卡内嵌额度段：仅用 1px 顶部分割线，彻底去除盒中盒 */
 .ggw-acct-quota {
   display: grid;
   gap: 5px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: var(--sheet);
-  border: 1px dashed var(--line-2);
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 .ggw-acct-quota-head {
   display: flex;
@@ -226,101 +318,23 @@
   line-height: 1.3;
 }
 .ggw-acct-quota-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font: 600 12.5px/1.3 var(--mono);
+  font: 600 12px/1.3 var(--mono);
   font-variant-numeric: tabular-nums;
-  color: var(--un-ggw-mint-text);
+  color: var(--ink);
 }
-.ggw-acct-quota-main.warn { color: var(--un-ggw-amber-text); }
-.ggw-acct-quota-main.bad { color: var(--un-ggw-sakura-text); }
+.ggw-acct-quota-main.warn {
+  color: color-mix(in srgb, var(--warn) 78%, var(--ink));
+}
+.ggw-acct-quota-main.bad {
+  color: color-mix(in srgb, var(--danger) 82%, var(--ink));
+}
 .ggw-acct-quota-sub {
   font: 11px/1.35 var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--ink-dim);
 }
 
-/* Unnori 5-color low-saturation semantic pills with status dots */
-.ggw-tags {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-  flex: none;
-}
-.ggw-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font: 600 11px/1.35 var(--sans);
-  border: 1px solid var(--un-ggw-slate-border);
-  background: var(--un-ggw-slate-fill);
-  color: var(--un-ggw-slate-text);
-  white-space: nowrap;
-}
-.ggw-tag::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  flex-shrink: 0;
-  background: var(--un-ggw-slate-dot);
-}
-.ggw-tag.primary,
-.ggw-tag[data-tone="lavender"] {
-  border-color: var(--un-ggw-lavender-border);
-  background: var(--un-ggw-lavender-fill);
-  color: var(--un-ggw-lavender-text);
-}
-.ggw-tag.primary::before,
-.ggw-tag[data-tone="lavender"]::before {
-  background: var(--un-ggw-lavender-dot);
-}
-.ggw-tag.ok,
-.ggw-tag[data-tone="mint"] {
-  border-color: var(--un-ggw-mint-border);
-  background: var(--un-ggw-mint-fill);
-  color: var(--un-ggw-mint-text);
-}
-.ggw-tag.ok::before,
-.ggw-tag[data-tone="mint"]::before {
-  background: var(--un-ggw-mint-dot);
-}
-.ggw-tag.warn,
-.ggw-tag[data-tone="amber"] {
-  border-color: var(--un-ggw-amber-border);
-  background: var(--un-ggw-amber-fill);
-  color: var(--un-ggw-amber-text);
-}
-.ggw-tag.warn::before,
-.ggw-tag[data-tone="amber"]::before {
-  background: var(--un-ggw-amber-dot);
-}
-.ggw-tag.bad,
-.ggw-tag[data-tone="sakura"] {
-  border-color: var(--un-ggw-sakura-border);
-  background: var(--un-ggw-sakura-fill);
-  color: var(--un-ggw-sakura-text);
-}
-.ggw-tag.bad::before,
-.ggw-tag[data-tone="sakura"]::before {
-  background: var(--un-ggw-sakura-dot);
-}
-.ggw-tag.plan,
-.ggw-tag[data-tone="sky"] {
-  border-color: var(--un-ggw-sky-border);
-  background: var(--un-ggw-sky-fill);
-  color: var(--un-ggw-sky-text);
-}
-.ggw-tag.plan::before,
-.ggw-tag[data-tone="sky"]::before {
-  background: var(--un-ggw-sky-dot);
-}
-
-/* Compact bordered per-account quota cards with horizontal bars + mini SVG rings (Step 3) */
+/* ── Step 3: 额度卡片与极简进度条（去重复圆环，跟随宿主主题强调色） ── */
 .ggw-quota-toolbar {
   display: flex;
   align-items: center;
@@ -334,22 +348,22 @@
 }
 .ggw-quota-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 10px;
 }
 .ggw-quota-card {
   display: grid;
-  gap: 8px;
+  gap: 9px;
   align-content: start;
   padding: 11px 13px;
   border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--sheet-2);
-  transition: border-color .16s ease, background-color .16s ease;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  transition: border-color 0.15s ease;
 }
 .ggw-quota-card.is-primary {
-  border-color: color-mix(in srgb, var(--un-ggw-lavender-dot) 62%, var(--line-2));
-  background: color-mix(in srgb, var(--un-ggw-lavender-fill) 14%, var(--sheet-2));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .ggw-quota-card-head {
   display: flex;
@@ -358,7 +372,7 @@
   gap: 6px;
   min-width: 0;
   padding-bottom: 7px;
-  border-bottom: 1px dashed var(--line-2);
+  border-bottom: 1px solid var(--line);
 }
 .ggw-quota-card-title {
   font: 600 12.5px/1.3 var(--mono);
@@ -369,8 +383,14 @@
   white-space: nowrap;
   flex: 1 1 auto;
 }
-.ggw-qbars { display: grid; gap: 8px; }
-.ggw-qbar { display: grid; gap: 4px; }
+.ggw-qbars {
+  display: grid;
+  gap: 9px;
+}
+.ggw-qbar {
+  display: grid;
+  gap: 4px;
+}
 .ggw-qbar-head {
   display: flex;
   align-items: center;
@@ -383,15 +403,10 @@
   color: var(--ink-soft);
   font-weight: 500;
 }
-.ggw-qbar-val-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 .ggw-qbar-val {
   font: 11.5px/1.3 var(--mono);
   font-variant-numeric: tabular-nums;
-  color: var(--ink-soft);
+  color: var(--ink-dim);
   white-space: nowrap;
 }
 .ggw-qbar-val b {
@@ -399,43 +414,24 @@
   font-weight: 600;
 }
 .ggw-qbar-track {
-  height: 7px;
+  height: 5px;
   width: 100%;
   border-radius: 999px;
   background: var(--sheet-3);
-  border: 1px solid var(--line);
   overflow: hidden;
 }
 .ggw-qbar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--un-ggw-mint-dot);
-  transition: width .22s ease;
+  background: var(--accent);
+  transition: width 0.2s ease;
 }
-.ggw-qbar-fill.warn { background: var(--un-ggw-amber-dot); }
-.ggw-qbar-fill.bad { background: var(--un-ggw-sakura-dot); }
-
-.ggw-ring-svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  display: block;
+.ggw-qbar-fill.warn {
+  background: var(--warn);
 }
-.ggw-ring-track {
-  fill: none;
-  stroke: var(--line-2);
-  stroke-width: 2.3;
+.ggw-qbar-fill.bad {
+  background: var(--danger);
 }
-.ggw-ring-arc {
-  fill: none;
-  stroke: var(--un-ggw-mint-dot);
-  stroke-width: 2.3;
-  stroke-linecap: round;
-  transition: stroke-dashoffset .22s ease;
-}
-.ggw-ring-arc.warn { stroke: var(--un-ggw-amber-dot); }
-.ggw-ring-arc.bad { stroke: var(--un-ggw-sakura-dot); }
-
 .ggw-qbar-foot {
   font-size: 11px;
   line-height: 1.35;
@@ -446,8 +442,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--line-2);
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-dim);
@@ -455,47 +451,63 @@
 .ggw-quota-err {
   font-size: 12px;
   line-height: 1.4;
-  color: var(--un-ggw-sakura-text);
+  color: color-mix(in srgb, var(--danger) 82%, var(--ink));
   word-break: break-word;
 }
+
+/* ── Step 4: 模型输入、分级提醒与 Robin 选项行 ── */
+.ggw-input-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  align-items: center;
+  margin: 4px 0;
+}
+.ggw-input-switches > .connection-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+}
+
 .ggw-tier-notice {
-  margin: 4px 0 6px;
+  margin: 2px 0;
   padding: 8px 11px;
   border-radius: 8px;
-  border: 1px solid var(--line-2);
-  background: var(--sheet-2);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  background: var(--sheet);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .ggw-tier-notice.warn {
-  border-color: var(--un-ggw-amber-border);
-  background: color-mix(in srgb, var(--un-ggw-amber-fill) 32%, var(--sheet-2));
-  color: var(--ink);
+  border-left-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 7%, var(--sheet));
 }
 .ggw-tier-notice.ok {
-  border-color: var(--un-ggw-mint-border);
-  background: color-mix(in srgb, var(--un-ggw-mint-fill) 28%, var(--sheet-2));
-  color: var(--ink);
+  border-left-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 6%, var(--sheet));
 }
 .ggw-tier-inline {
   font-size: 11.5px;
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
-  color: var(--un-ggw-amber-text);
+  color: color-mix(in srgb, var(--warn) 78%, var(--ink));
 }
+
 .ggw-manual-route {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  margin: 4px 0 6px;
+  margin: 2px 0;
   padding: 8px 11px;
   border-radius: 8px;
-  border: 1px dashed var(--un-ggw-lavender-border);
-  background: color-mix(in srgb, var(--un-ggw-lavender-fill) 22%, var(--sheet-2));
+  border: 1px solid var(--line);
+  background: var(--sheet);
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink-soft);
@@ -507,26 +519,23 @@
   flex: 1 1 220px;
 }
 
-.ggw-billing-card {
-  display: grid;
-  gap: 10px;
-  margin: 6px 0 10px;
-}
+/* 历史附件策略区 + 分段胶囊轨道（对齐宿主 segwrap 质感） */
 .ggw-history-media {
   display: grid;
   gap: 7px;
-  margin: 4px 0 6px;
-  padding: 9px 11px;
+  margin: 2px 0;
+  padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--sheet-2);
+  border: 1px solid var(--line);
+  background: var(--sheet);
 }
 .ggw-history-media.is-note {
-  padding: 6px 10px;
-  background: var(--sheet);
-  border-style: dashed;
+  padding: 7px 11px;
+  background: transparent;
+  border: 1px solid var(--line);
 }
-.ggw-history-media.is-note .tdesc {
+.ggw-history-media.is-note .tdesc,
+.ggw-history-media .tdesc {
   margin: 0;
 }
 .ggw-history-media[hidden] {
@@ -547,30 +556,82 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
+  width: fit-content;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
 }
 .ggw-seg-btn {
   border-radius: 999px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+}
+.ggw-seg-btn:hover:not(:disabled) {
+  color: var(--ink);
 }
 .ggw-seg-btn.is-active {
-  border-color: var(--un-ggw-lavender-dot);
-  background: var(--un-ggw-lavender-fill);
-  color: var(--un-ggw-lavender-text);
+  border-color: var(--line);
+  background: var(--sheet);
+  color: var(--ink);
   font-weight: 600;
 }
-.ggw-billing-controls {
+
+/* Robin 高级开关分组列表：每个开关与其单行说明紧邻对齐 */
+.ggw-option-list {
+  display: grid;
+  margin: 4px 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  overflow: hidden;
+}
+.ggw-option-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.ggw-option-row + .ggw-option-row {
+  border-top: 1px solid var(--line);
+}
+.ggw-option-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ggw-option-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 24px;
   align-items: center;
+  gap: 6px;
 }
+.ggw-option-title {
+  font: 600 12.5px/1.35 var(--sans);
+  color: var(--ink);
+}
+.ggw-option-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.ggw-option-control {
+  flex: none;
+  padding-top: 1px;
+}
+
 .ggw-pricing-group {
-  margin: 12px 0;
+  margin: 10px 0;
 }
 .ggw-pricing-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: 12px 18px;
+  gap: 10px 16px;
 }
 
 @container (max-width: 520px) {
