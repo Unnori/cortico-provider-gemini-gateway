@@ -859,6 +859,8 @@ export interface StreamRobinGrpcOptions {
   firstProgressTimeoutMs?: number;
   /** Max time to wait for trailing frames / HTTP/2 END_STREAM after receiving `completed: true`. */
   completedGraceMs?: number;
+  /** Extended grace window after `completed: true` while waiting for the trailing `(conversationId, turnResponseId)` cursor metadata required by stateful continuation. Reverts to `completedGraceMs` once both IDs arrive. */
+  sessionCursorGraceMs?: number;
   /** Max idle time after visible text starts arriving when `completed` has not yet arrived. */
   textIdleTimeoutMs?: number;
   /** Longer idle time while an unclosed `<tool_call>` tag is actively streaming so large tool payloads are not cut off mid-JSON. */
@@ -920,6 +922,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const timeoutMs = options.timeoutMs ?? 180_000;
   const firstProgressTimeoutMs = options.firstProgressTimeoutMs ?? 0;
   const completedGraceMs = options.completedGraceMs ?? 1_000;
+  const sessionCursorGraceMs = options.sessionCursorGraceMs ?? 0;
   const textIdleTimeoutMs = options.textIdleTimeoutMs ?? 12_000;
   const openToolIdleTimeoutMs = options.openToolIdleTimeoutMs
     ?? (options.textIdleTimeoutMs !== undefined ? options.textIdleTimeoutMs : 45_000);
@@ -958,6 +961,14 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   let receivedBytes = 0;
   let sawCompleted = false;
   let sawVisibleText = false;
+  let sawConversationId = false;
+  let sawTurnResponseId = false;
+  const hasSessionCursor = () => sawConversationId && sawTurnResponseId;
+  const effectiveCompletedGraceMs = () => (
+    completedGraceMs >= 0 && !hasSessionCursor() && sessionCursorGraceMs > completedGraceMs
+      ? sessionCursorGraceMs
+      : completedGraceMs
+  );
   let latestText = '';
   let latestThought = '';
   const observedRoute = new Map<(typeof ROBIN_PROGRESS_ROUTE_KEYS)[number], string | number>();
@@ -1063,14 +1074,15 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   };
 
   const armCompletedTimer = () => {
-    if (closed || completedGraceMs < 0) return;
+    const delay = effectiveCompletedGraceMs();
+    if (closed || delay < 0) return;
     clearTimeout(completedTimer);
     completedTimer = setTimeout(() => {
       if (closed) return;
       if (failOnGrpcError()) return;
       shadowEnd = 'completed_grace';
       finish();
-    }, completedGraceMs);
+    }, delay);
     completedTimer.unref();
   };
 
@@ -1169,11 +1181,14 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
     try {
       let madeProgress = false;
+      const hadCursorBefore = hasSessionCursor();
       for (const message of reader.push(chunk)) {
         const decoded = decodeProcessQueryFrame(message);
         if (decoded) {
           shadow?.frame(receivedAt, decoded);
           pushFrame(decoded);
+          if (decoded.conversationId) sawConversationId = true;
+          if (decoded.turnResponseId) sawTurnResponseId = true;
           if (decoded.thought !== undefined && decoded.thought !== latestThought) {
             latestThought = decoded.thought;
             madeProgress = true;
@@ -1210,8 +1225,9 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
         armFirstProgressTimer();
       }
       // Reset the completed grace countdown if a trailing frame still delivers new content/route updates,
-      // while ignoring empty/heartbeat frames so a stalled END_STREAM still closes cleanly after completedGraceMs.
-      if (sawCompleted && madeProgress) {
+      // or tighten it back to `completedGraceMs` once the trailing `(cid, r2)` cursor arrives,
+      // while ignoring empty/heartbeat frames so a stalled END_STREAM still closes cleanly.
+      if (sawCompleted && (madeProgress || (!hadCursorBefore && hasSessionCursor()))) {
         armCompletedTimer();
       }
       // Only reset the idle countdown on real frame updates (never let empty/heartbeat frames extend it).

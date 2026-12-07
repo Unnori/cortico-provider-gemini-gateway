@@ -162,6 +162,12 @@ async function checkResponse(response: Response, operation: string): Promise<voi
 
 const ROBIN_UPLOAD_CACHE_TTL_MS = 10 * 60_000;
 const ROBIN_UPLOAD_CACHE_MAX = 32;
+/**
+ * Trailing `(conversationId, turnResponseId)` cursor metadata often arrives >1s after the first
+ * `completed: true` frame on real Robin streams. Extend the post-completion grace window only while
+ * stateful session continuation is active and those IDs have not yet arrived.
+ */
+const ROBIN_STATEFUL_CURSOR_GRACE_MS = 6_000;
 
 class RobinTransientError extends GatewayError {
   constructor(status: number, detail: string) {
@@ -651,6 +657,9 @@ export class GatewayClient {
       ...(session?.plan.mode === 'continue' ? { continuation: session.plan.continuation } : {}),
       signal,
       ...streamTimeouts,
+      ...(session && streamTimeouts.completedGraceMs === undefined
+        ? { sessionCursorGraceMs: ROBIN_STATEFUL_CURSOR_GRACE_MS }
+        : {}),
       connectHttp2: this.h2Connector,
       onStatus: (httpStatus, requestId) => onMeta({ status: httpStatus, requestId }),
       onStreamSummary: summary => { streamSummary = summary; },
