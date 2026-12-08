@@ -565,6 +565,25 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       'I can help with all sorts of things, but that request may go against my [guidelines](https://gemini.google/policy-guidelines/).\n\n以上是上游安全过滤器返回的一句常见拒答。',
     )).toBe(false);
 
+    // P1.6: newly observed Robin transient canned error variants trigger transient-error retry without false positives.
+    const transientVariants = [
+      "I'm having trouble with that right now. Would you like to try something else?",
+      "I'm having trouble with that right now. Please try again later.",
+      "I'm having trouble right now. Would you like to try something else?",
+      'I am having trouble completing your request right now. Please try again.',
+    ];
+    for (const v of transientVariants) {
+      expect(classifyRobinCannedRejection(v)).toBe('transient-error');
+      expect(shouldHoldRobinCannedCandidate(v)).toBe(true);
+    }
+    expect(shouldHoldRobinCannedCandidate("I'm having trouble with that")).toBe(true);
+    expect(classifyRobinCannedRejection(
+      "I'm having trouble with that right now. Would you like to try something else? 这句是上游瞬时报错原文。",
+    )).toBeNull();
+    expect(classifyRobinCannedRejection(
+      "I'm having trouble with that right now because the compiler exited with code 2 on src/main.ts.",
+    )).toBeNull();
+
     // Streaming end-to-end verification: partial chunks held -> failover on 422 -> genuine quoted reply intact.
     let mode: 'refusal-failover' | 'quoted-intact' = 'refusal-failover';
     let attempt = 0;
@@ -642,6 +661,69 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       expect(quoted.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe(
         'Your request may go against my [guidelines](https://gemini.google/policy-guidelines/). Would you like to try something else? 这是引用原文。',
       );
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('retries transient-error canned variant ("having trouble with that right now") cleanly without leaking canned text', async () => {
+    let attempt = 0;
+    const seenTokens: string[] = [];
+    const server = http2.createServer();
+    server.on('stream', (stream, headers) => {
+      stream.on('error', () => {});
+      if (headers[':path'] !== ROBIN_GRPC_PROCESS_QUERY) {
+        stream.respond({ ':status': 404 });
+        stream.end();
+        return;
+      }
+      attempt += 1;
+      const curAttempt = attempt;
+      seenTokens.push(String(headers.authorization ?? ''));
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        const send = (text: string, completed = false) => {
+          stream.write(frameGrpcMessage(encodeProcessQueryResponse({
+            responseId: `rc_tr_${curAttempt}`,
+            text,
+            attribution: 'Used 4 Carbon model',
+            completed,
+          })));
+        };
+        if (curAttempt === 1) {
+          send("I'm having trouble with that");
+          send("I'm having trouble with that right now. Would you like to try something else?", true);
+        } else {
+          send('Recovered real answer after transient canned error.', true);
+        }
+        stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+        stream.end();
+      });
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    try {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinTransientRetryDelayMs: 0,
+        auth: {
+          accessToken: async () => 'tok-1',
+          selectAccounts: () => ['acct_1', 'acct_2'],
+          accessTokenFor: async id => `tok-${id}`,
+        },
+      });
+      const chunks = await consume(client.stream({
+        model: 'gemini-4-carbon',
+        contents: [{ role: 'user', parts: [{ text: 'hello' }] }],
+      }));
+      const finalText = chunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('');
+      expect(finalText).toBe('Recovered real answer after transient canned error.');
+      expect(seenTokens.length).toBeGreaterThanOrEqual(2);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

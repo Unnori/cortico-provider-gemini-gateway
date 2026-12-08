@@ -474,6 +474,15 @@ const ROBIN_CANNED_ERROR_TEXTS: readonly string[] = [
   "i'm having a hard time fulfilling your request. can i help you with something else instead?",
   "i'm having trouble fulfilling your request. please try again.",
   "i'm having trouble right now. please try again later.",
+  "i'm having trouble right now. would you like to try something else?",
+  "i'm having trouble right now. can i try something else for you?",
+  "i'm having trouble with that right now. would you like to try something else?",
+  "i'm having trouble with that right now. can i try something else for you?",
+  "i'm having trouble with that right now. please try again.",
+  "i'm having trouble with that right now. please try again later.",
+  "i'm having trouble with that right now. please try your request again.",
+  "i'm having trouble completing your request right now. please try again.",
+  "sorry, i'm having trouble with that right now. please try again.",
   "i couldn't complete your request. please try again.",
   "something went wrong and i couldn't complete your request. please try again.",
   'sorry, i ran into an error. please try again.',
@@ -557,7 +566,17 @@ const ROBIN_SAFETY_REFUSAL_OPENERS: readonly string[] = [
   '这个请求',
 ];
 
+const ROBIN_TRANSIENT_ERROR_OPENERS: readonly string[] = [
+  "i'm having trouble",
+  'i am having trouble',
+  "i'm having a hard time",
+  'i am having a hard time',
+  "sorry, i'm having trouble",
+  'sorry, i am having trouble',
+];
+
 const ROBIN_CANNED_HOLD_MAX_CHARS = 360;
+const ROBIN_CANNED_TRANSIENT_ERROR_RE = /^(?:sorry,\s+)?i(?:'m|\s+am)\s+having\s+(?:trouble|a\s+hard\s+time)(?:\s+(?:with\s+that|(?:completing|fulfilling)\s+(?:your|this|that)\s+request))?(?:\s+right\s+now)?[.!]\s+(?:please\s+try(?:\s+(?:your\s+request|that))?\s+again(?:\s+later)?[.!]?|could\s+you\s+try\s+again\??|would\s+you\s+like(?:\s+me)?\s+to\s+try\s+(?:something|anything)\s+else(?:\s+(?:for\s+you|instead))?\??|can\s+i\s+(?:try|help(?:\s+you)?\s+with)\s+(?:something|anything)\s+else(?:\s+(?:for\s+you|instead))?\??)$/i;
 const ROBIN_REFUSAL_TRAILING_OFFER_RE = /(?:\s+(?:is\s+there\s+(?:anything|something)\s+else\s+i\s+can\s+(?:try\s+for\s+you|help(?:\s+you)?\s+with|assist(?:\s+you)?\s+with|do\s+for\s+you)\??|can\s+i\s+(?:help(?:\s+you)?\s+with|try)\s+(?:anything|something)\s+else(?:\s+(?:for\s+you|instead))?\??|would\s+you\s+like\s+(?:me\s+)?to\s+(?:try|help(?:\s+you)?\s+with|assist(?:\s+you)?\s+with)\s+(?:anything|something)\s+else(?:\s+(?:for\s+you|instead))?\??|how\s+else\s+can\s+i\s+(?:help|assist)(?:\s+you)?\??|please\s+let\s+me\s+know\s+if\s+[^.!?\n]{0,80}[.!])|[，,。\s]*(?:还有什么(?:其他|别)的[^。？！?\n]{0,30}可以帮(?:到)?(?:你|您)[吗嘛]?[？?]?))\s*$/i;
 const ROBIN_POLICY_GUIDELINES_LINK_RE = /https?:\/\/gemini\.google\/policy-guidelines\/?\)?[。.!！]?$/i;
 const ROBIN_POLICY_GUIDELINES_CONTEXT_RE = /(?:go(?:es)?\s+against|against\s+my|violates?|can'?t|cannot|unable|not\s+able|sorry|apologize|language\s+model|guidelines?|policies|违反|不符合|准则|指南|政策|无法|抱歉)/i;
@@ -582,6 +601,9 @@ export function classifyRobinCannedRejection(rawText: string): 'transient-error'
   if (!normalized) return null;
   if (ROBIN_CANNED_ERROR_TEXTS.includes(normalized)) return 'transient-error';
   if (normalized.length > ROBIN_CANNED_HOLD_MAX_CHARS || /\n\s*\n/.test(rawText.trim())) return null;
+  if (normalized.length <= 180 && ROBIN_CANNED_TRANSIENT_ERROR_RE.test(normalized)) {
+    return 'transient-error';
+  }
   const core = normalized.replace(ROBIN_REFUSAL_TRAILING_OFFER_RE, '').trim();
   if (ROBIN_CANNED_REFUSAL_TEXTS.includes(normalized) || ROBIN_CANNED_REFUSAL_TEXTS.includes(core)) {
     return 'safety-refusal';
@@ -606,6 +628,13 @@ export function shouldHoldRobinCannedCandidate(rawText: string): boolean {
   if (
     ROBIN_CANNED_ERROR_TEXTS.some(phrase => phrase.startsWith(norm))
     || ROBIN_CANNED_REFUSAL_TEXTS.some(phrase => phrase.startsWith(norm))
+  ) {
+    return true;
+  }
+  if (
+    norm.length <= 180
+    && !/\n\s*\n/.test(rawText)
+    && ROBIN_TRANSIENT_ERROR_OPENERS.some(opener => opener.startsWith(norm) || norm.startsWith(opener))
   ) {
     return true;
   }
