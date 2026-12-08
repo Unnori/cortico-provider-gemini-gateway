@@ -28,6 +28,7 @@ import {
   lengthDelimited,
   parseProtobuf,
   ROBIN_GRPC_PROCESS_QUERY,
+  streamRobinGrpc,
   stringField,
   varintField,
 } from '../src/robin-grpc.ts';
@@ -949,5 +950,203 @@ describe('Robin stateful temporary-session continuation', () => {
       // On Turn 4 cold rebuild, historyMedia=latest reads only img_4 from disk, omitting img_1..img_3!
       expect(readOnTurn[3]).toEqual(['img_4']);
     });
+  });
+
+  it('extends post-completed grace via sessionCursorGraceMs until trailing cursor arrives, then tightens back to completedGraceMs', async () => {
+    let scenario: 'delayed-cursor' | 'missing-cursor' = 'delayed-cursor';
+    const openStreams: http2.ServerHttp2Stream[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      openStreams.push(stream);
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        stream.write(encodeRobinResponseFrame({
+          text: 'All done!',
+          rc: 'rc_grace_1',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        }));
+        if (scenario === 'delayed-cursor') {
+          const t = setTimeout(() => {
+            if (!stream.destroyed && !stream.closed) {
+              try {
+                stream.write(encodeRobinResponseFrame({
+                  cid: 'c_late_1',
+                  r2: 'r_late_1',
+                  completed: true,
+                }));
+              } catch { /* stream already aborted by client */ }
+            }
+          }, 220);
+          timers.push(t);
+        }
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+    const baseUrl = 'https://robinfrontend-pa.googleapis.com';
+
+    try {
+      // 1) Stateful cursor grace waits past completedGraceMs (120ms) for the 220ms trailing cursor,
+      //    then tightens back to 120ms instead of waiting the full 1200ms again.
+      const t0 = Date.now();
+      const frames1 = [];
+      for await (const frame of streamRobinGrpc({
+        baseUrl,
+        headers: new Headers({ authorization: 'Bearer tok' }),
+        userText: 'hi',
+        model: 'gemini-4-neon',
+        completedGraceMs: 120,
+        sessionCursorGraceMs: 1200,
+        connectHttp2,
+      })) {
+        frames1.push(frame);
+      }
+      const elapsed1 = Date.now() - t0;
+      expect(frames1.some(f => f.conversationId === 'c_late_1')).toBe(true);
+      expect(frames1.some(f => f.turnResponseId === 'r_late_1')).toBe(true);
+      expect(elapsed1).toBeGreaterThanOrEqual(280);
+      expect(elapsed1).toBeLessThan(950);
+
+      // 2) Without sessionCursorGraceMs, stream still closes at completedGraceMs (~120ms) without waiting.
+      const t1 = Date.now();
+      const frames2 = [];
+      for await (const frame of streamRobinGrpc({
+        baseUrl,
+        headers: new Headers({ authorization: 'Bearer tok' }),
+        userText: 'hi',
+        model: 'gemini-4-neon',
+        completedGraceMs: 120,
+        connectHttp2,
+      })) {
+        frames2.push(frame);
+      }
+      const elapsed2 = Date.now() - t1;
+      expect(frames2.some(f => f.conversationId === 'c_late_1')).toBe(false);
+      expect(elapsed2).toBeLessThan(500);
+
+      // 3) If cursor never arrives, stream still terminates cleanly at sessionCursorGraceMs.
+      scenario = 'missing-cursor';
+      const t2 = Date.now();
+      const frames3 = [];
+      for await (const frame of streamRobinGrpc({
+        baseUrl,
+        headers: new Headers({ authorization: 'Bearer tok' }),
+        userText: 'hi',
+        model: 'gemini-4-neon',
+        completedGraceMs: 100,
+        sessionCursorGraceMs: 320,
+        connectHttp2,
+      })) {
+        frames3.push(frame);
+      }
+      const elapsed3 = Date.now() - t2;
+      expect(frames3.some(f => f.text === 'All done!')).toBe(true);
+      expect(elapsed3).toBeGreaterThanOrEqual(260);
+      expect(elapsed3).toBeLessThan(900);
+    } finally {
+      for (const t of timers) clearTimeout(t);
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('preserves stateful continuation when trailing (cid, r2) arrives after the default 1000ms completed grace window', async () => {
+    const requests: ParsedWireRequest[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const openStreams: http2.ServerHttp2Stream[] = [];
+    let callIndex = 0;
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      openStreams.push(stream);
+      const chunks: Buffer[] = [];
+      stream.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      stream.on('end', () => {
+        const parsed = parseProcessQueryWire(Buffer.concat(chunks));
+        requests.push(parsed);
+        const idx = callIndex++;
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        stream.on('wantTrailers', () => {
+          stream.sendTrailers({ 'grpc-status': '0' });
+        });
+        if (idx === 0) {
+          stream.write(encodeRobinResponseFrame({
+            text: 'First turn done.',
+            rc: 'rc_delayed_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          }));
+          const t = setTimeout(() => {
+            if (!stream.destroyed && !stream.closed) {
+              try {
+                stream.write(encodeRobinResponseFrame({
+                  cid: 'c_delayed_1',
+                  r2: 'r_delayed_1',
+                  completed: true,
+                }));
+                stream.end();
+              } catch { /* stream already closed by client */ }
+            }
+          }, 1150);
+          timers.push(t);
+          return;
+        }
+        stream.write(encodeRobinResponseFrame({
+          text: 'Second turn continued!',
+          cid: parsed.continuation?.cid ?? 'c_unexpected',
+          r2: 'r_delayed_2',
+          rc: 'rc_delayed_2',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        }));
+        stream.end();
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+    const baseUrl = 'https://robinfrontend-pa.googleapis.com';
+
+    try {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        temporaryChat: true,
+        robinStatefulSession: true,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [
+        message('system', 'You are a helpful assistant.'),
+        message('user', 'Remember secret ALPHA-9.'),
+      ];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests[0].continuation).toBeUndefined();
+      expect(client.sessionCache.size).toBe(1);
+
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Repeat secret.'));
+      const r2 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests[1].continuation).toEqual({ cid: 'c_delayed_1', r2: 'r_delayed_1', rc: 'rc_delayed_1' });
+      const r2Native = (r2.attempts[0].meters.native as { robinRouting?: Record<string, unknown> })?.robinRouting;
+      expect(r2Native?.sessionReuse).toBe('continued');
+      expect(r2Native?.continuationDepth).toBe(2);
+    } finally {
+      for (const t of timers) clearTimeout(t);
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 });
