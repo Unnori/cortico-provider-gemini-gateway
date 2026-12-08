@@ -1087,7 +1087,7 @@ export class GatewayClient {
       let transportFailovers = 0;
       let downgradeFailovers = 0;
       let singleAccountTransientRetries = 0;
-
+      let singleAccountTransportRetries = 0;
       for (let accountIndex = 0; accountIndex < accountCandidates.length; accountIndex++) {
         const accountId = accountCandidates[accountIndex];
         const hasNextAccount = accountIndex + 1 < accountCandidates.length;
@@ -1112,7 +1112,7 @@ export class GatewayClient {
         let forceColdForAccount = false;
         let fallbackFromReason: string | undefined;
 
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 4; attempt++) {
           signal.throwIfAborted();
           let headers: Headers;
           try {
@@ -1388,7 +1388,7 @@ export class GatewayClient {
                 failoverToNext = true;
                 break;
               }
-              if (!isTimeoutTransient && accountIndex === 0 && singleAccountTransientRetries < 1) {
+              if (!isTimeoutTransient && accountIndex === 0 && singleAccountTransientRetries + singleAccountTransportRetries < 1) {
                 singleAccountTransientRetries += 1;
                 this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'retry' });
                 await sleepAbortable(this.options.robinTransientRetryDelayMs ?? 500, signal);
@@ -1432,6 +1432,20 @@ export class GatewayClient {
                 accountIndex = backup - 1;
                 failoverToNext = true;
                 break;
+              }
+              if (
+                isPreOutput502
+                && !observed
+                && transportOnly
+                && backup === -1
+                && accountIndex === 0
+                && singleAccountTransientRetries + singleAccountTransportRetries < 1
+              ) {
+                singleAccountTransportRetries += 1;
+                this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'retry' });
+                await sleepAbortable(this.options.robinTransientRetryDelayMs ?? 500, signal);
+                forceRefresh = false;
+                continue;
               }
               if (isPreOutput504 || isPreOutput502) throw error;
             }
