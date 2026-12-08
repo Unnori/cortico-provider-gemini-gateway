@@ -114,6 +114,7 @@ export interface GatewayClientOptions {
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
   robinStreamTimeoutMs?: number;
+  robinMaxWireBytes?: number;
   robinFirstProgressTimeoutMs?: number;
   robinIdleShadow?: boolean;
   onRobinIdleShadow?: (sample: RobinIdleSample) => void;
@@ -689,6 +690,7 @@ export class GatewayClient {
       ...(session?.plan.mode === 'continue' ? { continuation: session.plan.continuation } : {}),
       signal,
       ...streamTimeouts,
+      ...(this.options.robinMaxWireBytes !== undefined ? { maxWireBytes: this.options.robinMaxWireBytes } : {}),
       ...(session && streamTimeouts.completedGraceMs === undefined
         ? { sessionCursorGraceMs: ROBIN_STATEFUL_CURSOR_GRACE_MS }
         : {}),

@@ -202,7 +202,9 @@ const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 const MAX_FIELDS = 100_000;
 const MAX_DEPTH = 32;
 const MAX_FIELD_NUMBER = 0x1fffffff;
-const MAX_WIRE_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_MAX_WIRE_BYTES = 128 * 1024 * 1024;
+export const MIN_ROBIN_MAX_WIRE_BYTES = 16 * 1024 * 1024;
+export const MAX_ROBIN_MAX_WIRE_BYTES = 512 * 1024 * 1024;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -877,6 +879,8 @@ export interface StreamRobinGrpcOptions {
   openToolDeadlineExtensionMs?: number;
   /** Hard ceiling (ms) for total stream deadline after soft extension. Defaults to 300_000. */
   maxTimeoutMs?: number;
+  /** Max cumulative wire bytes allowed for a single Robin gRPC response stream. Defaults to 128 MiB. */
+  maxWireBytes?: number;
   connectHttp2?: Http2Connector;
   onStatus?: (httpStatus: number | null, requestId: string | null) => void;
   onIdleShadow?: (sample: RobinIdleSample) => void;
@@ -927,6 +931,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const path = normalizeGrpcPath(options.path ?? ROBIN_GRPC_PROCESS_QUERY);
   const timeoutMs = options.timeoutMs ?? 180_000;
   const maxTimeoutMs = Math.max(timeoutMs, options.maxTimeoutMs ?? 300_000);
+  const maxWireBytes = options.maxWireBytes ?? DEFAULT_MAX_WIRE_BYTES;
   const openToolDeadlineThresholdMs = options.openToolDeadlineThresholdMs ?? 45_000;
   const openToolDeadlineExtensionMs = options.openToolDeadlineExtensionMs ?? 60_000;
   const firstProgressTimeoutMs = options.firstProgressTimeoutMs ?? 0;
@@ -1193,8 +1198,10 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     if (closed) return;
     const receivedAt = shadow ? performance.now() : 0;
     receivedBytes += chunk.length;
-    if (receivedBytes > MAX_WIRE_BYTES) {
-      fail(new GatewayError(502, 'generation', { detail: 'Robin gRPC response exceeded size budget' }));
+    if (receivedBytes > maxWireBytes) {
+      fail(new GatewayError(502, 'generation', {
+        detail: `Robin gRPC response exceeded size budget (received=${receivedBytes} bytes, limit=${maxWireBytes} bytes)`,
+      }));
       return;
     }
     try {

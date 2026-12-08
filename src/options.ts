@@ -6,6 +6,7 @@ import type { GatewayClientOptions } from './client.ts';
 import { readStoredApiKey } from './api-key.ts';
 import { parseProxyUrlInput } from './http.ts';
 import { OAUTH_ACCOUNTS_FILE, OAUTH_CONFIG_FILE, OAUTH_TOKENS_FILE } from './oauth.ts';
+import { MAX_ROBIN_MAX_WIRE_BYTES, MIN_ROBIN_MAX_WIRE_BYTES } from './robin-grpc.ts';
 import type { GatewayProtocol } from './shim.ts';
 import { httpUrl, stringMap } from './state.ts';
 
@@ -121,7 +122,10 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     'robinEndTurnIdleTimeoutMs',
     'robinTransientRetryDelayMs',
   ] as const;
-  const robinTimeouts: Partial<Record<(typeof robinTimeoutKeys)[number], number>> & { robinStreamTimeoutMs?: number } = {};
+  const robinTimeouts: Partial<Record<(typeof robinTimeoutKeys)[number], number>> & {
+    robinStreamTimeoutMs?: number;
+    robinMaxWireBytes?: number;
+  } = {};
   for (const key of robinTimeoutKeys) {
     const val = nonNegativeNumberOpt(key);
     if (val !== undefined) robinTimeouts[key] = val;
@@ -132,6 +136,20 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
       throw new Error('Gateway option robinStreamTimeoutMs must be a number between 30000 and 300000');
     }
     robinTimeouts.robinStreamTimeoutMs = robinStreamTimeoutMs;
+  }
+  const robinMaxWireBytes = entry.options?.robinMaxWireBytes;
+  if (robinMaxWireBytes !== undefined) {
+    if (
+      typeof robinMaxWireBytes !== 'number'
+      || !Number.isFinite(robinMaxWireBytes)
+      || robinMaxWireBytes < MIN_ROBIN_MAX_WIRE_BYTES
+      || robinMaxWireBytes > MAX_ROBIN_MAX_WIRE_BYTES
+    ) {
+      throw new Error(
+        `Gateway option robinMaxWireBytes must be a number between ${MIN_ROBIN_MAX_WIRE_BYTES} and ${MAX_ROBIN_MAX_WIRE_BYTES}`,
+      );
+    }
+    robinTimeouts.robinMaxWireBytes = robinMaxWireBytes;
   }
   const headers = stringMap(entry.options?.headers, 'Gateway headers');
   const secretHeaders = stringMap(entry.options?.secretHeaders, 'Gateway secretHeaders');
