@@ -547,10 +547,14 @@ export class GatewayClient {
       .filter(att => ROBIN_NATIVE_ATTACHMENT_MIMES.has(att.mimeType))
       .slice(-ROBIN_MAX_ATTACHMENTS_PER_REQUEST);
 
-    let hadToolCallRepair = false;
+    // Deterministic `escape-repair` (unescaped backslashes or raw control chars inside otherwise
+    // valid JSON strings) preserves exact JSON structure and tool semantics, so it does not require
+    // discarding the stateful session cursor. Structural `lenient-json` fallback still invalidates
+    // the cursor (conservatively including any future non-escape strategy) so ambiguous recovery rotates cleanly to a cold replay.
+    let hadStructuralToolCallRepair = false;
     const parser = new ToolCallStream({
       onRepair: info => {
-        hadToolCallRepair = true;
+        if (info.strategy !== 'escape-repair') hadStructuralToolCallRepair = true;
         this.options.onToolCallRepair?.(info);
       },
     });
@@ -947,7 +951,7 @@ export class GatewayClient {
       && !truncatedEarly
       && !filter.isTruncated
       && !filter.hadDroppedContent
-      && !hadToolCallRepair
+      && !hadStructuralToolCallRepair
       && !incompleteToolCall
       && !signal.aborted
       && !finalDowngrade

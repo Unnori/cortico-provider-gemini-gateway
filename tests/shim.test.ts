@@ -348,6 +348,22 @@ describe('streamed tool calls', () => {
     expect(run('<tool_call>{"name":"wechat_send","arguments":"{\\"text\\":\\"hi\\"}"}</tool_call>').parts).toEqual([
       { functionCall: { name: 'wechat_send', args: { text: 'hi' } } },
     ]);
+    // Stringified arguments requiring inner repair propagate their worst repair strategy
+    const innerLenientBefore = repairs.length;
+    expect(run('<tool_call>{"name":"wechat_send","arguments":"{\\"text\\":\\"hi\\",}"}</tool_call>').parts).toEqual([
+      { functionCall: { name: 'wechat_send', args: { text: 'hi' } } },
+    ]);
+    expect(repairs.slice(innerLenientBefore)).toEqual([{ name: 'wechat_send', strategy: 'lenient-json' }]);
+    const innerEscapeBefore = repairs.length;
+    expect(run(String.raw`<tool_call>{"name":"wechat_send","arguments":"{\"text\":\"5^(\\\\circ)C\"}"}</tool_call>`).parts).toEqual([
+      { functionCall: { name: 'wechat_send', args: { text: '5^(\\circ)C' } } },
+    ]);
+    expect(repairs.slice(innerEscapeBefore)).toEqual([]);
+    const innerEscapeAfterValid = repairs.length;
+    expect(run(String.raw`<tool_call>{"name":"wechat_send","arguments":"{\"text\":\"5^(\\circ)C\"}"}</tool_call>`).parts).toEqual([
+      { functionCall: { name: 'wechat_send', args: { text: '5^(\\circ)C' } } },
+    ]);
+    expect(repairs.slice(innerEscapeAfterValid)).toEqual([{ name: 'wechat_send', strategy: 'escape-repair' }]);
     expect(run('<tool_call>{"name":"end_turn"}</tool_call>').parts).toEqual([
       { functionCall: { name: 'end_turn', args: {} } },
     ]);
