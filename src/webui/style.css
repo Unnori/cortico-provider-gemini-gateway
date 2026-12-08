@@ -62,6 +62,23 @@
   display: grid;
   gap: 8px;
 }
+.ggw-fastcut-box {
+  display: grid;
+  gap: 4px;
+}
+.ggw-fastcut-box[hidden] {
+  display: none;
+}
+.ggw-fastcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.ggw-fastcut-note {
+  padding-left: 22px;
+  color: color-mix(in srgb, var(--danger) 70%, var(--ink-soft));
+}
 
 .ggw-manual {
   display: grid;

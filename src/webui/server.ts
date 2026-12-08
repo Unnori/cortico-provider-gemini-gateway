@@ -20,7 +20,7 @@ import {
 import type { AccountQuotaOption, QuotaBarMode, QuotaSnapshot } from '../quota.ts';
 import { planTierRank } from '../robin-models.ts';
 import type { GatewayProtocol } from '../shim.ts';
-import { httpUrl, record } from '../state.ts';
+import { httpUrl, isTestFastCutArmed, record, setTestFastCutArmed } from '../state.ts';
 import {
   inputCapabilities,
   MODEL_SETTINGS_PANEL,
@@ -133,6 +133,8 @@ export interface GatewayPanelState {
   proxyUrl: string;
   temporaryChat: boolean;
   authEnabled: boolean;
+  /** Process-local TEST switch (fast-cut); never persisted, resets to `false` on host restart. */
+  testFastCut: boolean;
 }
 
 export interface GatewayTestResult {
@@ -171,6 +173,7 @@ function asGatewayState(entry: LLMProviderEntry, authEnabled: boolean): GatewayP
     proxyUrl: cfg.proxyUrl ?? '',
     temporaryChat: cfg.temporaryChat ?? !isOfficialGemini,
     authEnabled,
+    testFastCut: isTestFastCutArmed(),
   };
 }
 
@@ -504,6 +507,16 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           return prevEntry.multimodal ?? (willCapable ? true : undefined);
         };
         if (method === 'state') {
+          const control = host.instance(name).control as GatewayInstanceControl;
+          return asGatewayState(entry, control.oauth.authEnabled(entry));
+        }
+        if (method === 'test-fast-cut') {
+          // TEST ONLY: arms a process-local flag. Intentionally never written to storage, so a host
+          // restart or extension reload falls back to the default completion grace.
+          if (typeof raw.armed !== 'boolean') {
+            throw new Error(en ? 'Invalid fast-cut flag' : '无效的快速收尾开关参数');
+          }
+          setTestFastCutArmed(raw.armed);
           const control = host.instance(name).control as GatewayInstanceControl;
           return asGatewayState(entry, control.oauth.authEnabled(entry));
         }

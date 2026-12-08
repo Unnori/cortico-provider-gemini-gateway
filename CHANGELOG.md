@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.17 · Robin 状态化续接游标宽限、`sheet` 毒词两层规避与实验性 50ms 截断测试开关
+
+🩹 修复 Robin 无痕同会话增量续接（Beta）在大上下文与含 `sheet` 工具/正文场景下难以捕获 `(cid, r2)` 游标的两处核心根因（合入社区 PR [#12](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/12) by [@rtmhjx](https://github.com/rtmhjx)），并补充仅供排查复现的隐藏测试开关：
+- **延长完成信号后的状态化游标等待宽限（PR [#12](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/12) by [@rtmhjx](https://github.com/rtmhjx)）**：
+  - `streamRobinGrpc()` 新增 `sessionCursorGraceMs`；`GatewayClient` 在开启状态化续接且未覆盖 `completedGraceMs` 时默认传入 `ROBIN_STATEFUL_CURSOR_GRACE_MS = 6_000`，收到 `completed: true` 后等待晚到 `(cid, r2)` 尾帧，双游标到齐立即收窄回 `completedGraceMs`。
+- **Robin 输入侧 `sheet` 毒词两层无感规避与出口透明还原**：
+  - 针对上游 `ProcessQuery` 在结构化工具输入中遇到独立单词 `sheet`（不区分大小写）时静默卡流、不再吐回 `completed` / `(cid, r2)` / `EOF` 的后端缺陷，在 `shim.ts` 实现两层规避并 100% 保留原工具接口：
+    1. **JSON 层**：`escapeRobinJsonPoison()` 将 `<available_tools>`、历史 `<tool_call>` / `<tool_response>` 中的独立 `sheet` 无损转义为 RFC 8259 `\u0073heet` / `\u0053heet`（不影响 `sheets`、`worksheet`）。
+    2. **纯文本与历史层**：`sanitizeRobinPlainTextPoison()` 对系统提示词、正文、工具属性及 `.xlsx` MIME（`spreadsheetml.sheet`）插入零宽空格 `s\u200Bheet`（裸单轮对话与非 Robin 协议原样放行）；`client.ts` 在 Robin gRPC（含跨帧 `s\u200B` 暂留与流尾刷新）与 HTTP JSON 出口调用 `restoreRobinPlainTextPoison()` 透明还原。
+- **隐藏实验开关：完成宽限 50ms 快速截断（⚠️ 仅限测试，稳定性低于 Beta）**：
+  - 保留隐藏在 WebUI Step 1「高级连接选项」折叠区内（或环境变量 `CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT=1`），开启后强制 `completedGraceMs = 50` 且关闭 `sessionCursorGraceMs`，仅当前宿主进程生效、不落盘、重启/重载即复位。**此项仅为排查测试功能，稳定性甚至不如 Beta 测试，会破坏状态化续接或导致未落账截断，非排查测试请勿开启。**
+
 ## 0.2.16 · Robin 无痕同会话增量续接（Beta）、抗漂移加固与 WebUI 宿主化精简
 
 ⚡ 新增可选的 Robin 无痕临时会话增量续接模式（默认关闭），同时按最新轻融合标准全面去五色、精简 WebUI 视觉层级：

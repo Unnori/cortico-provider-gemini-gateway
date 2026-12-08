@@ -1,5 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { decodeGatewayEvent, RobinPartFilter, SKIP_THOUGHT_SIGNATURE, toGeminiRequest, toOfficialGeminiRequest, toRobinRequest, toRpcRequest, ToolCallStream, unwrapRobinAutoLinks, type GeminiRequest } from '../src/shim.ts';
+import {
+  decodeGatewayEvent,
+  escapeRobinJsonPoison,
+  restoreRobinPlainTextPoison,
+  RobinPartFilter,
+  sanitizeRobinPlainTextPoison,
+  SKIP_THOUGHT_SIGNATURE,
+  toGeminiRequest,
+  toOfficialGeminiRequest,
+  toRobinContinuationRequest,
+  toRobinRequest,
+  toRpcRequest,
+  ToolCallStream,
+  unwrapRobinAutoLinks,
+  type GeminiRequest,
+} from '../src/shim.ts';
 
 describe('Gemini request adapters', () => {
   const schema = { type: 'object', properties: { q: { type: 'string' } }, additionalProperties: false };
@@ -552,5 +567,118 @@ describe('streamed tool calls', () => {
         parameters: { type: 'object' },
       },
     ]);
+  });
+
+  it('escapes standalone sheet words losslessly in JSON and neutralizes/restores them in Robin plain text', async () => {
+    const rawSheetRe = /(?<![A-Za-z0-9_])sheet(?![A-Za-z0-9_])/i;
+
+    // 1) JSON Unicode escaping preserves exact JSON semantics while removing raw standalone `sheet`.
+    const sample = {
+      sheet: 'Sheet1',
+      Sheet: 'SHEET',
+      mixed: 'sHeEt',
+      winPath: 'C:\\docs\\sheet.xlsx',
+      hyphen: 'sheet-2',
+      cjk: '仅电子表格可指定sheet名',
+      safe: ['sheets', 'worksheet', 'spreadsheet', 'sheet1', 'my_sheet'],
+    };
+    const escapedJson = escapeRobinJsonPoison(JSON.stringify(sample));
+    expect(rawSheetRe.test(escapedJson)).toBe(false);
+    expect(escapedJson).toContain('"\\u0073heet":"Sheet1"');
+    expect(escapedJson).toContain('"\\u0053heet":"\\u0053HEET"');
+    expect(escapedJson).toContain('"\\u0073HeEt"');
+    expect(escapedJson).toContain('C:\\\\docs\\\\\\u0073heet.xlsx');
+    expect(escapedJson).toContain('"sheets","worksheet","spreadsheet","sheet1","my_sheet"');
+    expect(JSON.parse(escapedJson)).toEqual(sample);
+
+    // 2) Plain-text ZWSP sanitization & round-trip restoration (including mid-word partial hold).
+    const plain = 'Read Excel sheet, Sheet, SHEET, C:\\a\\sheet.xlsx, 表格sheet名, sheets, worksheet, my_sheet';
+    const guarded = sanitizeRobinPlainTextPoison(plain);
+    expect(rawSheetRe.test(guarded)).toBe(false);
+    expect(guarded).toContain('s\u200Bheet');
+    expect(guarded).toContain('S\u200Bheet');
+    expect(guarded).toContain('S\u200BHEET');
+    expect(guarded).toContain('sheets, worksheet, my_sheet');
+    expect(restoreRobinPlainTextPoison(guarded)).toBe(plain);
+    expect(restoreRobinPlainTextPoison('keep\u200Bunrelated and s\u200Bheet')).toBe('keep\u200Bunrelated and sheet');
+    expect(restoreRobinPlainTextPoison('opening s\u200B', { holdTrailingPartial: true })).toBe('opening ');
+    expect(restoreRobinPlainTextPoison('opening s\u200Bhee', { holdTrailingPartial: true })).toBe('opening ');
+    expect(restoreRobinPlainTextPoison('opening s\u200Bheet', { holdTrailingPartial: true })).toBe('opening sheet');
+    expect(restoreRobinPlainTextPoison('opening s\u200Bfoo', { holdTrailingPartial: true })).toBe('opening s\u200Bfoo');
+
+    // 3) Full Robin request: JSON layer (\u0073heet) for tools/calls/results, ZWSP layer for system/user/assistant/xlsx MIME.
+    const robinReq: GeminiRequest = {
+      model: 'gemini-4-neon',
+      systemInstruction: { parts: [{ text: 'Inspect any Excel sheet when asked.' }] },
+      tools: [{
+        functionDeclarations: [{
+          name: 'office_read',
+          description: 'Read a workbook sheet or sheets.',
+          parametersJsonSchema: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              sheet: { type: 'string', description: 'Optional sheet name.' },
+            },
+          },
+        }],
+      }],
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'Check this sheet please.' },
+            {
+              fileData: {
+                fileUri: 'blob-xlsx-1',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              },
+            },
+          ],
+        },
+        {
+          role: 'model',
+          parts: [
+            { text: 'Reading the Sheet now.' },
+            { functionCall: { name: 'office_read', id: 'c1', args: { path: 'a/sheet.xlsx', sheet: 'Sheet' } } },
+          ],
+        },
+        {
+          role: 'user',
+          parts: [
+            { functionResponse: { name: 'office_read', id: 'c1', response: { error: '只有电子表格可指定 sheet' } } },
+            { text: 'Try the other SHEET.' },
+          ],
+        },
+      ],
+    };
+    const serialized = await toRobinRequest(robinReq);
+    expect(rawSheetRe.test(serialized.query.text)).toBe(false);
+    const toolsJson = /<available_tools>\n([\s\S]*?)\n<\/available_tools>/.exec(serialized.query.text)?.[1];
+    expect(toolsJson).toBeTruthy();
+    expect(toolsJson).toContain('"\\u0073heet"');
+    const parsedTools = JSON.parse(toolsJson!) as { parameters: { properties: Record<string, unknown> } }[];
+    expect(parsedTools[0].parameters.properties).toHaveProperty('sheet');
+    expect(serialized.query.text).toContain('spreadsheetml.s\u200Bheet');
+
+    // 4) Incremental Robin continuation delta is also guarded.
+    const cont = await toRobinContinuationRequest({
+      model: 'gemini-4-neon',
+      contents: robinReq.contents.slice(-1),
+    }, undefined, true, { hasTools: true });
+    expect(rawSheetRe.test(cont.query.text)).toBe(false);
+    expect(cont.query.text).toContain('\\u0073heet');
+    expect(cont.query.text).toContain('S\u200BHEET');
+
+    // 5) Bare single-turn chat (no system, no tools) and non-Robin protocols remain verbatim.
+    const bare = await toRobinRequest({
+      model: 'gemini-4-neon',
+      contents: [{ role: 'user', parts: [{ text: 'Plain sheet chat' }] }],
+    });
+    expect(bare.query.text).toBe('Plain sheet chat');
+    const rpc = await toRpcRequest(robinReq);
+    expect(JSON.stringify(rpc)).toContain('"sheet"');
+    const official = await toOfficialGeminiRequest(robinReq);
+    expect(JSON.stringify(official)).toContain('"sheet"');
   });
 });

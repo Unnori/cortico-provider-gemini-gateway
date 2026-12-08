@@ -81,6 +81,49 @@ const PROTOCOL_ECHO_PREFIXES = [
   'critical: native/internal function-calling',
 ];
 const CALL_ORDINAL_RE = /^call_(\d+)_/;
+const ROBIN_POISON_WORD_RE = /(?<![A-Za-z0-9_])([sS])([hH][eE][eE][tT])(?![A-Za-z0-9_])/g;
+const ROBIN_POISON_ZWSP = '\u200B';
+const ROBIN_POISON_RESTORE_RE = /([sS])\u200B([hH][eE][eE][tT])/g;
+const ROBIN_POISON_TRAILING_PARTIAL_RE = /[sS]\u200B(?:[hH](?:[eE](?:[eE])?)?)?$/;
+
+/**
+ * Escapes standalone `sheet` tokens (case-insensitive, ASCII word boundary) inside serialized
+ * JSON strings using standard RFC 8259 Unicode escapes (`\u0073heet` / `\u0053heet`).
+ *
+ * Google Robin's ProcessQuery backend stalls after visible output without emitting
+ * `completed: true`, `(cid, r2)`, or EOF whenever structured tool-protocol input contains a
+ * standalone `sheet` word. Valid output from `JSON.stringify` can only contain `sheet` inside
+ * string literals, so this rewrite is lossless after JSON parsing while avoiding the hang.
+ */
+export function escapeRobinJsonPoison(json: string): string {
+  return json.replace(
+    ROBIN_POISON_WORD_RE,
+    (_match, first: string, rest: string) => `${first === 'S' ? '\\u0053' : '\\u0073'}${rest}`,
+  );
+}
+
+/**
+ * Neutralizes standalone `sheet` tokens in plain-text Robin prompt segments (system instructions,
+ * user/assistant transcript turns, attachment descriptors) by inserting a zero-width space
+ * (`s\u200Bheet`) to break the upstream ASCII word match. Paired with `restoreRobinPlainTextPoison`
+ * on Robin responses so any echoed occurrences are restored to clean text and tool arguments.
+ */
+export function sanitizeRobinPlainTextPoison(text: string): string {
+  return text.replace(ROBIN_POISON_WORD_RE, `$1${ROBIN_POISON_ZWSP}$2`);
+}
+
+/**
+ * Restores zero-width-space-split `s\u200Bheet` tokens echoed back by Robin responses (both
+ * visible/thought text and `<tool_call>` payloads). When `holdTrailingPartial` is true during
+ * streaming before completion, trims an incomplete trailing `s\u200B`..`s\u200Bhee` suffix so a
+ * frame split mid-word never leaks a stray zero-width space into emitted text.
+ */
+export function restoreRobinPlainTextPoison(text: string, options?: { holdTrailingPartial?: boolean }): string {
+  if (!text.includes(ROBIN_POISON_ZWSP)) return text;
+  const restored = text.replace(ROBIN_POISON_RESTORE_RE, '$1$2');
+  if (!options?.holdTrailingPartial || !restored.includes(ROBIN_POISON_ZWSP)) return restored;
+  return restored.replace(ROBIN_POISON_TRAILING_PARTIAL_RE, '');
+}
 
 async function replaceMedia(part: GeminiPart, upload?: UploadAttachment): Promise<GeminiPart> {
   if (!part.inlineData || !upload) return part;
@@ -297,18 +340,26 @@ function formatRobinPart(
   part: ScriptPart,
   role?: 'user' | 'model',
   attachmentLabels?: Map<ScriptPart, { kind: RobinAttachmentKind; name: string }>,
+  sanitizePlainText = true,
 ): string {
   if (part.type === 'text') {
     // Robin replays history as plain text without native thought signatures;
     // strip historical thinking traces to avoid compounding token/GXU usage across turns.
     if (part.thought) return '';
-    return role === 'model' ? cleanHistoricalAssistantText(part.text) : part.text;
+    const text = role === 'model' ? cleanHistoricalAssistantText(part.text) : part.text;
+    return sanitizePlainText ? sanitizeRobinPlainTextPoison(text) : text;
   }
-  if (part.type === 'function_call') return `${TOOL_OPEN}${JSON.stringify(part.call)}${TOOL_CLOSE}`;
-  if (part.type === 'function_response') return `<tool_response name="${part.result.name}"${part.result.id ? ` id="${part.result.id}"` : ''}>${JSON.stringify(part.result.response)}</tool_response>`;
+  if (part.type === 'function_call') return `${TOOL_OPEN}${escapeRobinJsonPoison(JSON.stringify(part.call))}${TOOL_CLOSE}`;
+  if (part.type === 'function_response') {
+    const safeName = sanitizePlainText ? sanitizeRobinPlainTextPoison(part.result.name) : part.result.name;
+    const safeId = part.result.id && sanitizePlainText ? sanitizeRobinPlainTextPoison(part.result.id) : part.result.id;
+    return `<tool_response name="${safeName}"${safeId ? ` id="${safeId}"` : ''}>${escapeRobinJsonPoison(JSON.stringify(part.result.response))}</tool_response>`;
+  }
   const label = attachmentLabels?.get(part);
-  if (label) return `[Attached ${label.kind}: ${label.name} (${part.mimeType})]`;
-  return `[Attachment: ${part.id} (${part.mimeType})]`;
+  const descriptor = label
+    ? `[Attached ${label.kind}: ${label.name} (${part.mimeType})]`
+    : `[Attachment: ${part.id} (${part.mimeType})]`;
+  return sanitizePlainText ? sanitizeRobinPlainTextPoison(descriptor) : descriptor;
 }
 
 /**
@@ -385,11 +436,12 @@ function compactRobinTools(tools: ContextScript['tools']): unknown[] {
 function formatRobinHistoryBlocks(
   turns: ContextScript['turns'],
   attachmentLabels: Map<ScriptPart, { kind: RobinAttachmentKind; name: string }>,
+  sanitizePlainText = true,
 ): string[] {
   const historyBlocks: string[] = [];
   for (const turn of turns) {
     if (turn.role === 'model') {
-      const formatted = turn.parts.map(part => formatRobinPart(part, 'model', attachmentLabels)).filter(Boolean).join('\n');
+      const formatted = turn.parts.map(part => formatRobinPart(part, 'model', attachmentLabels, sanitizePlainText)).filter(Boolean).join('\n');
       if (formatted) historyBlocks.push(`[Assistant]\n${formatted}`);
       continue;
     }
@@ -399,11 +451,11 @@ function formatRobinHistoryBlocks(
     if (toolResults.length) {
       const toolOnlyAttachments = userParts.length > 0 && userParts.every(part => part.type === 'attachment');
       const resultParts = toolOnlyAttachments ? [...toolResults, ...userParts] : toolResults;
-      historyBlocks.push(`[Caller Tool Result]\n${resultParts.map(part => formatRobinPart(part, 'user', attachmentLabels)).filter(Boolean).join('\n')}`);
+      historyBlocks.push(`[Caller Tool Result]\n${resultParts.map(part => formatRobinPart(part, 'user', attachmentLabels, sanitizePlainText)).filter(Boolean).join('\n')}`);
       if (toolOnlyAttachments) continue;
     }
     if (userParts.length) {
-      const formatted = userParts.map(part => formatRobinPart(part, 'user', attachmentLabels)).filter(Boolean).join('\n');
+      const formatted = userParts.map(part => formatRobinPart(part, 'user', attachmentLabels, sanitizePlainText)).filter(Boolean).join('\n');
       if (formatted) historyBlocks.push(`[User]\n${formatted}`);
     }
   }
@@ -432,22 +484,22 @@ export async function toRobinRequest(request: GeminiRequest, upload?: UploadAtta
     for (const part of turn.parts) trackAttachment(part);
   }
 
-  const systemText = rpc.script.system.map(part => formatRobinPart(part, undefined, attachmentLabels)).filter(Boolean).join('\n').trim();
+  const systemText = rpc.script.system.map(part => formatRobinPart(part, undefined, attachmentLabels, true)).filter(Boolean).join('\n').trim();
   if (systemText) sections.push(`<system_instruction>\n${systemText}\n</system_instruction>`);
 
   if (rpc.script.tools.length) {
     const protocolText = rpc.script.tools.some(tool => tool.name === 'end_turn')
       ? `${ROBIN_TOOL_PROTOCOL}\n${ROBIN_END_TURN_BATCH_HINT}`
       : ROBIN_TOOL_PROTOCOL;
-    sections.push(`<available_tools>\n${JSON.stringify(compactRobinTools(rpc.script.tools))}\n</available_tools>\n<tool_protocol>\n${protocolText}\n</tool_protocol>`);
+    sections.push(`<available_tools>\n${escapeRobinJsonPoison(JSON.stringify(compactRobinTools(rpc.script.tools)))}\n</available_tools>\n<tool_protocol>\n${protocolText}\n</tool_protocol>`);
   }
 
   if (rpc.script.turns.length === 1 && rpc.script.turns[0].role === 'user' && !systemText && !rpc.script.tools.length) {
-    const text = rpc.script.turns[0].parts.map(part => formatRobinPart(part, 'user', attachmentLabels)).join('\n');
+    const text = rpc.script.turns[0].parts.map(part => formatRobinPart(part, 'user', attachmentLabels, false)).join('\n');
     return { query: { text, ...(attachments.length ? { attachments } : {}) } };
   }
 
-  const historyBlocks = formatRobinHistoryBlocks(rpc.script.turns, attachmentLabels);
+  const historyBlocks = formatRobinHistoryBlocks(rpc.script.turns, attachmentLabels, true);
   if (historyBlocks.length) {
     sections.push(historyBlocks.join('\n\n'));
     sections.push('Produce only the single next assistant step for the latest turn above.');

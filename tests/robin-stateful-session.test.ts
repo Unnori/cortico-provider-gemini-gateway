@@ -1149,4 +1149,141 @@ describe('Robin stateful temporary-session continuation', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+
+  it('sanitizes standalone sheet tokens on the Robin wire and transparently restores split ZWSP echoes across stateful turns', async () => {
+    const rawSheetRe = /(?<![A-Za-z0-9_])sheet(?![A-Za-z0-9_])/i;
+    const requests: ParsedWireRequest[] = [];
+    const openStreams: http2.ServerHttp2Stream[] = [];
+    let callIndex = 0;
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      openStreams.push(stream);
+      const chunks: Buffer[] = [];
+      stream.on('data', chunk => chunks.push(Buffer.from(chunk)));
+      stream.on('end', () => {
+        const parsed = parseProcessQueryWire(Buffer.concat(chunks));
+        requests.push(parsed);
+        const idx = callIndex++;
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        stream.on('wantTrailers', () => {
+          stream.sendTrailers({ 'grpc-status': '0' });
+        });
+        if (idx === 0) {
+          // Frames 1-2 split thought right after `s\u200B` to test mid-word hold-back on thoughts.
+          stream.write(encodeRobinResponseFrame({
+            thought: 'Checking s\u200B',
+            rc: 'rc_sheet_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+          }));
+          stream.write(encodeRobinResponseFrame({
+            thought: 'Checking s\u200Bheet tab',
+            rc: 'rc_sheet_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+          }));
+          // Frames 3-4 split text right after `s\u200B`, then complete text + <tool_call> + cursor.
+          stream.write(encodeRobinResponseFrame({
+            thought: 'Checking s\u200Bheet tab',
+            text: 'Opening s\u200B',
+            rc: 'rc_sheet_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+          }));
+          stream.write(encodeRobinResponseFrame({
+            thought: 'Checking s\u200Bheet tab',
+            text: 'Opening s\u200Bheet now.<tool_call>{"name":"office_read","args":{"path":"s\u200Bheet.xlsx","sheet":"S\u200Bheet"}}</tool_call>',
+            cid: 'c_sheet_1',
+            r2: 'r_sheet_1',
+            rc: 'rc_sheet_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          }));
+          stream.end();
+          return;
+        }
+        stream.write(encodeRobinResponseFrame({
+          text: 'Done reading the s\u200Bheet.',
+          cid: parsed.continuation?.cid ?? 'c_unexpected',
+          r2: 'r_sheet_2',
+          rc: 'rc_sheet_2',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        }));
+        stream.end();
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+    const baseUrl = 'https://robinfrontend-pa.googleapis.com';
+
+    const tools: Request['tools'] = [{
+      type: 'function',
+      name: 'office_read',
+      description: 'Read a workbook sheet.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          sheet: { type: 'string', description: 'Optional sheet name.' },
+        },
+        required: ['path'],
+      },
+    }];
+
+    try {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        temporaryChat: true,
+        robinStatefulSession: true,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [
+        message('system', 'You can inspect any Excel sheet.'),
+        message('user', 'Read the budget sheet for me.'),
+      ];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      expect(rawSheetRe.test(requests[0].userText)).toBe(false);
+      expect(requests[0].userText).toContain('"\\u0073heet"');
+      expect(requests[0].userText).toContain('budget s\u200Bheet');
+
+      // Delivered output items must have zero stray ZWSP characters.
+      const r1Json = JSON.stringify(r1.response.output);
+      expect(r1Json).not.toContain('\u200B');
+      expect(r1Json).toContain('Opening sheet now.');
+      expect(r1Json).toContain('Checking sheet tab');
+      const fnItem = r1.response.output.find(item => item.type === 'function_call');
+      expect(fnItem).toBeDefined();
+      expect(JSON.parse((fnItem as { arguments: string }).arguments)).toEqual({ path: 'sheet.xlsx', sheet: 'Sheet' });
+
+      // Turn 2: continuation carries tool result + follow-up mentioning `sheet`, still zero raw `sheet` on wire!
+      const callId = (fnItem as { call_id: string }).call_id;
+      ctx.push(
+        ...responseRecords(r1.response, r1.origin),
+        functionResult(callId, JSON.stringify({ note: 'Loaded sheet summary' })),
+        message('user', 'Summarize that Sheet.'),
+      );
+      const r2 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      expect(requests[1].continuation).toEqual({ cid: 'c_sheet_1', r2: 'r_sheet_1', rc: 'rc_sheet_1' });
+      expect(rawSheetRe.test(requests[1].userText)).toBe(false);
+      const r2Json = JSON.stringify(r2.response.output);
+      expect(r2Json).not.toContain('\u200B');
+      expect(r2Json).toContain('Done reading the sheet.');
+      const r2Native = (r2.attempts[0].meters.native as { robinRouting?: Record<string, unknown> })?.robinRouting;
+      expect(r2Native?.sessionReuse).toBe('continued');
+      expect(r2Native?.continuationDepth).toBe(2);
+    } finally {
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
 });

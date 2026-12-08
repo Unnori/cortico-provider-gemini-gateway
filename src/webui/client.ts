@@ -1642,6 +1642,38 @@ const gatewayPanel: WebUiPanel = {
       onChange: () => void saveOptions(),
     });
 
+    // TEST ONLY: process-local fast-cut arm. Never persisted; resets to off on host restart/reload.
+    const fastCutCheck = ui.checkbox(
+      t(
+        '完成宽限截断 50ms（测试功能，仅本进程生效）',
+        'Truncate completion grace to 50ms (test-only, process-local)',
+      ),
+      {
+        title: t(
+          '仅供排查测试，稳定性低于 Beta：开启后每次 Robin 流在 completed 后 50ms 收尾并禁用会话游标等待，仅当前宿主进程生效，重启或重载扩展后自动关闭。',
+          'For diagnostic testing only — less stable than Beta: closes each Robin stream 50ms after completed and disables session-cursor grace. Process-local only; resets on restart/reload.',
+        ),
+        onChange: checked => void toggleTestFastCut(checked),
+      },
+    );
+    const fastCutBadge = ui.h(
+      'span',
+      'ggw-tag bad',
+      t('仅限测试 · 稳定性低于 Beta', 'TEST ONLY · Below Beta'),
+    );
+    const fastCutRow = ui.h('div', 'ggw-fastcut-row');
+    fastCutRow.append(fastCutCheck.el, fastCutBadge);
+    const fastCutHint = ui.h(
+      'p',
+      'ggw-desc ggw-fastcut-note',
+      t(
+        '仅供排查复现使用，稳定性甚至不如 Beta 功能：会强制 completed_grace_ms=50 且关闭 session_cursor_grace_ms，可能导致状态化续接失效或未落账截断；不写入配置，重启即复位，日常使用请勿开启。',
+        'Strictly a diagnostic test switch — even less stable than Beta: forces completed_grace_ms=50 and disables session_cursor_grace_ms, which may break continuation or close turns before upstream commits. Not persisted (resets on restart); leave off for normal use.',
+      ),
+    );
+    const fastCutBox = ui.h('div', 'ggw-fastcut-box');
+    fastCutBox.append(fastCutRow, fastCutHint);
+
     const proxyUrlInput = ui.input({
       cls: 'mono',
       placeholder: t('留空跟随系统代理；支持 7890 或 http://127.0.0.1:7890', 'Leave blank for system proxy; e.g. 7890 or http://127.0.0.1:7890'),
@@ -1654,6 +1686,7 @@ const gatewayPanel: WebUiPanel = {
       ui.h('summary', '', t('高级连接选项', 'Advanced connection options')),
       authModeField,
       tempCheck.el,
+      fastCutBox,
     );
 
     const testRow = ui.rowbar();
@@ -1738,6 +1771,9 @@ const gatewayPanel: WebUiPanel = {
       authModeField.hidden = state.isOfficialGemini;
       tempCheck.setChecked(state.temporaryChat);
       tempCheck.el.hidden = state.isOfficialGemini;
+      fastCutCheck.setChecked(state.testFastCut);
+      // Only meaningful for the Robin HTTP/2 gRPC stream; hide it elsewhere to avoid dead knobs.
+      fastCutBox.hidden = state.protocol !== 'robin';
       advancedDetails.hidden = state.isOfficialGemini;
       lastSavedProxyUrl = state.proxyUrl ?? '';
       proxyUrlInput.value = lastSavedProxyUrl;
@@ -1829,6 +1865,33 @@ const gatewayPanel: WebUiPanel = {
           message.classList.add('bad');
         }
         return false;
+      } finally {
+        saving = false;
+      }
+    }
+
+    async function toggleTestFastCut(armed: boolean) {
+      if (saving || signal.aborted) return;
+      saving = true;
+      message.textContent = '';
+      message.classList.remove('bad');
+      try {
+        const next = await ctx.invoke<GatewayPanelState>('test-fast-cut', [{ name, armed }]);
+        if (!signal.aborted) {
+          fill(next);
+          message.textContent = armed
+            ? t(
+              '已开启【仅限测试｜稳定性低于 Beta】50ms 完成宽限截断（仅当前进程生效、不写入配置，重启即复位）。',
+              'Armed [TEST ONLY | Below Beta] 50ms completion cutoff (process-local, not persisted; resets on restart).',
+            )
+            : t('已恢复默认完成宽限。', 'Default completion grace restored.');
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          fastCutCheck.setChecked(!armed);
+          message.textContent = err instanceof Error ? err.message : String(err);
+          message.classList.add('bad');
+        }
       } finally {
         saving = false;
       }

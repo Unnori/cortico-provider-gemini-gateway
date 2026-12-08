@@ -42,3 +42,21 @@ export function stringMap(value: unknown, name: string): Record<string, string> 
   }
   return object as Record<string, string>;
 }
+
+/**
+ * TEST-ONLY, process-local switch (never serialized). When armed it forces
+ * `completedGraceMs = 50` and disables the session-cursor grace for every Robin stream, so a turn
+ * can be closed before Robin commits it — used to reproduce an upstream accounting discrepancy.
+ * It lives in module memory on purpose: a host restart or extension reload resets it to `false`.
+ */
+let testFastCutArmed = false;
+
+export function setTestFastCutArmed(armed: boolean): boolean {
+  testFastCutArmed = armed === true;
+  return testFastCutArmed;
+}
+
+export function isTestFastCutArmed(): boolean {
+  return testFastCutArmed;
+}
+

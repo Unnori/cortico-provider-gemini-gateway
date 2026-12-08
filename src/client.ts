@@ -48,12 +48,12 @@ import {
   type RobinAttemptRouting,
 } from './robin-stream-helpers.ts';
 import {
-  decodeGatewayEvent, RobinPartFilter, toGeminiRequest, toRobinContinuationRequest, toRobinRequest, toRpcRequest, ToolCallStream,
-  unwrapRobinAutoLinks,
+  decodeGatewayEvent, restoreRobinPlainTextPoison, RobinPartFilter, toGeminiRequest, toRobinContinuationRequest,
+  toRobinRequest, toRpcRequest, ToolCallStream, unwrapRobinAutoLinks,
   type GatewayEvent, type GatewayProtocol, type GeminiChunk, type GeminiPart, type GeminiRequest,
   type ToolCallRepairStrategy, type UploadAttachment,
 } from './shim.ts';
-import { httpUrl, record } from './state.ts';
+import { httpUrl, isTestFastCutArmed, record } from './state.ts';
 
 export {
   classifyRobinCannedRejection,
@@ -168,6 +168,17 @@ const ROBIN_UPLOAD_CACHE_MAX = 32;
  * stateful session continuation is active and those IDs have not yet arrived.
  */
 const ROBIN_STATEFUL_CURSOR_GRACE_MS = 6_000;
+
+/**
+ * TEST-ONLY fast-cut hook, armed either by the WebUI advanced-connection toggle (process-local) or
+ * by env `CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT=1`. When active every Robin stream closes 50ms after
+ * `completed: true` and the session-cursor grace is dropped, so a turn can end before Robin commits
+ * it. It exists solely to reproduce an upstream billing/accounting discrepancy for a bug report; it
+ * is intentionally absent from the persisted config schema, `describe.json` and the marketplace UI.
+ */
+const TEST_FAST_CUT_ENV = 'CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT';
+const TEST_FAST_CUT_GRACE_MS = 50;
+let testFastCutAnnounced = false;
 
 class RobinTransientError extends GatewayError {
   constructor(status: number, detail: string) {
@@ -558,6 +569,8 @@ export class GatewayClient {
 
     let emittedText = '';
     let emittedThought = '';
+    let lastRawText = '';
+    let lastRawThought = '';
     let heldCannedText = '';
     let received = false;
     let emittedToolCallCount = 0;
@@ -634,6 +647,14 @@ export class GatewayClient {
     });
 
     const streamTimeouts = resolveRobinStreamTimeouts(this.options, { strict, acceptRoutedOutput });
+    const testFastCut = isTestFastCutArmed() || process.env[TEST_FAST_CUT_ENV] === '1';
+    if (testFastCut) {
+      streamTimeouts.completedGraceMs = TEST_FAST_CUT_GRACE_MS;
+      if (!testFastCutAnnounced) {
+        testFastCutAnnounced = true;
+        console.warn(`[gemini-gateway] TEST fast-cut armed: completed grace forced to ${TEST_FAST_CUT_GRACE_MS}ms, session-cursor grace disabled (TEST ONLY, may drop the turn before Robin commits it)`);
+      }
+    }
     const expectedContinuationCid = session?.plan.mode === 'continue'
       ? session.plan.continuation.conversationId
       : undefined;
@@ -660,6 +681,7 @@ export class GatewayClient {
       ...(session && streamTimeouts.completedGraceMs === undefined
         ? { sessionCursorGraceMs: ROBIN_STATEFUL_CURSOR_GRACE_MS }
         : {}),
+      ...(testFastCut ? { sessionCursorGraceMs: 0 } : {}),
       connectHttp2: this.h2Connector,
       onStatus: (httpStatus, requestId) => onMeta({ status: httpStatus, requestId }),
       onStreamSummary: summary => { streamSummary = summary; },
@@ -708,7 +730,11 @@ export class GatewayClient {
 
       const rawParts: GeminiPart[] = [];
       if (includeThoughts && typeof frame.thought === 'string' && frame.thought.length > 0) {
-        const normalizedThought = unwrapRobinAutoLinks(frame.thought);
+        lastRawThought = frame.thought;
+        const normalizedThought = restoreRobinPlainTextPoison(
+          unwrapRobinAutoLinks(frame.thought),
+          { holdTrailingPartial: !frame.completed },
+        );
         if (normalizedThought.length > emittedThought.length) {
           const delta = normalizedThought.startsWith(emittedThought)
             ? normalizedThought.slice(emittedThought.length)
@@ -722,7 +748,11 @@ export class GatewayClient {
         }
       }
       if (typeof frame.text === 'string' && frame.text.length > 0) {
-        const normalizedText = unwrapRobinAutoLinks(frame.text);
+        lastRawText = frame.text;
+        const normalizedText = restoreRobinPlainTextPoison(
+          unwrapRobinAutoLinks(frame.text),
+          { holdTrailingPartial: !frame.completed },
+        );
         if (normalizedText !== emittedText) {
           if (normalizedText.startsWith(emittedText)) {
             const delta = normalizedText.slice(emittedText.length);
@@ -758,7 +788,7 @@ export class GatewayClient {
       const parts = collectOutputParts(filterParts(rawParts), false);
       const hasEmittedOutput = emittedToolCallCount > 0 || emittedVisibleTextCount > 0 || emittedThoughtCount > 0;
       const awaitingRoutingSignal = tracker.awaitingInitialSignal(allowDowngradeFailover, yieldedAnyChunk);
-      received ||= Boolean(parts.length || heldCannedText.length > 0 || frame.completed || emittedText.length > 0);
+      received ||= Boolean(parts.length || heldCannedText.length > 0 || frame.completed || emittedText.length > 0 || lastRawText.length > 0);
       if (parts.length || (!awaitingRoutingSignal && !heldCannedText && (!parser.hasPendingToolMarkup || hasEmittedOutput) && (frame.responseId || frame.modelVersion))) {
         const chunk: GeminiChunk = {
           ...(parts.length ? { candidates: [{ content: { role: 'model', parts } }] } : {}),
@@ -794,7 +824,24 @@ export class GatewayClient {
       });
     }
     const hadPriorOutput = emittedToolCallCount > 0 || emittedVisibleTextCount > 0 || emittedThoughtCount > 0;
-    const parserTail = parser.finish();
+    const heldTailParts: GeminiPart[] = [];
+    if (includeThoughts && lastRawThought) {
+      const finalThought = restoreRobinPlainTextPoison(unwrapRobinAutoLinks(lastRawThought));
+      if (finalThought.length > emittedThought.length && finalThought.startsWith(emittedThought)) {
+        const delta = finalThought.slice(emittedThought.length);
+        emittedThought = finalThought;
+        if (delta) heldTailParts.push({ text: delta, thought: true });
+      }
+    }
+    if (lastRawText && !truncatedEarly) {
+      const finalText = restoreRobinPlainTextPoison(unwrapRobinAutoLinks(lastRawText));
+      if (finalText.length > emittedText.length && finalText.startsWith(emittedText)) {
+        const delta = finalText.slice(emittedText.length);
+        emittedText = finalText;
+        if (delta) heldTailParts.push(...parser.feed(delta));
+      }
+    }
+    const parserTail = [...heldTailParts, ...parser.finish()];
     const hadPendingToolMarkup = parser.hadUnrecoveredToolMarkup;
     const trailingPart = parserTail.at(-1);
     if (acceptRoutedOutput && !filter.isTruncated && hadPendingToolMarkup && trailingPart?.text?.startsWith('<tool')
@@ -1189,11 +1236,15 @@ export class GatewayClient {
               const rawParts: GeminiPart[] = [];
               for (const part of event.parts ?? []) {
                 if (!isOfficialGemini && typeof part.text === 'string' && !part.thought && !part.functionCall) {
-                  const parsed = parser.feed(part.text);
+                  const text = this.protocol === 'robin' ? restoreRobinPlainTextPoison(part.text) : part.text;
+                  const parsed = parser.feed(text);
                   if (part.thoughtSignature && parsed.length) parsed[parsed.length - 1].thoughtSignature = part.thoughtSignature;
                   rawParts.push(...parsed);
                 } else {
-                  rawParts.push(...parser.finish(), part);
+                  const normalizedPart = this.protocol === 'robin' && typeof part.text === 'string'
+                    ? { ...part, text: restoreRobinPlainTextPoison(part.text) }
+                    : part;
+                  rawParts.push(...parser.finish(), normalizedPart);
                 }
               }
               const parts = robinFilter ? robinFilter.feed(rawParts) : rawParts;

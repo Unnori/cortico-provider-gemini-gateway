@@ -2190,6 +2190,36 @@ var gatewayPanel = {
     const tempCheck = ui.checkbox(t("\u542F\u7528\u65E0\u75D5\u4F1A\u8BDD\u6807\u5FD7 (temporary_chat)", "Send temporary_chat flag"), {
       onChange: () => void saveOptions()
     });
+    const fastCutCheck = ui.checkbox(
+      t(
+        "\u5B8C\u6210\u5BBD\u9650\u622A\u65AD 50ms\uFF08\u6D4B\u8BD5\u529F\u80FD\uFF0C\u4EC5\u672C\u8FDB\u7A0B\u751F\u6548\uFF09",
+        "Truncate completion grace to 50ms (test-only, process-local)"
+      ),
+      {
+        title: t(
+          "\u4EC5\u4F9B\u6392\u67E5\u6D4B\u8BD5\uFF0C\u7A33\u5B9A\u6027\u4F4E\u4E8E Beta\uFF1A\u5F00\u542F\u540E\u6BCF\u6B21 Robin \u6D41\u5728 completed \u540E 50ms \u6536\u5C3E\u5E76\u7981\u7528\u4F1A\u8BDD\u6E38\u6807\u7B49\u5F85\uFF0C\u4EC5\u5F53\u524D\u5BBF\u4E3B\u8FDB\u7A0B\u751F\u6548\uFF0C\u91CD\u542F\u6216\u91CD\u8F7D\u6269\u5C55\u540E\u81EA\u52A8\u5173\u95ED\u3002",
+          "For diagnostic testing only \u2014 less stable than Beta: closes each Robin stream 50ms after completed and disables session-cursor grace. Process-local only; resets on restart/reload."
+        ),
+        onChange: (checked) => void toggleTestFastCut(checked)
+      }
+    );
+    const fastCutBadge = ui.h(
+      "span",
+      "ggw-tag bad",
+      t("\u4EC5\u9650\u6D4B\u8BD5 \xB7 \u7A33\u5B9A\u6027\u4F4E\u4E8E Beta", "TEST ONLY \xB7 Below Beta")
+    );
+    const fastCutRow = ui.h("div", "ggw-fastcut-row");
+    fastCutRow.append(fastCutCheck.el, fastCutBadge);
+    const fastCutHint = ui.h(
+      "p",
+      "ggw-desc ggw-fastcut-note",
+      t(
+        "\u4EC5\u4F9B\u6392\u67E5\u590D\u73B0\u4F7F\u7528\uFF0C\u7A33\u5B9A\u6027\u751A\u81F3\u4E0D\u5982 Beta \u529F\u80FD\uFF1A\u4F1A\u5F3A\u5236 completed_grace_ms=50 \u4E14\u5173\u95ED session_cursor_grace_ms\uFF0C\u53EF\u80FD\u5BFC\u81F4\u72B6\u6001\u5316\u7EED\u63A5\u5931\u6548\u6216\u672A\u843D\u8D26\u622A\u65AD\uFF1B\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u5373\u590D\u4F4D\uFF0C\u65E5\u5E38\u4F7F\u7528\u8BF7\u52FF\u5F00\u542F\u3002",
+        "Strictly a diagnostic test switch \u2014 even less stable than Beta: forces completed_grace_ms=50 and disables session_cursor_grace_ms, which may break continuation or close turns before upstream commits. Not persisted (resets on restart); leave off for normal use."
+      )
+    );
+    const fastCutBox = ui.h("div", "ggw-fastcut-box");
+    fastCutBox.append(fastCutRow, fastCutHint);
     const proxyUrlInput = ui.input({
       cls: "mono",
       placeholder: t("\u7559\u7A7A\u8DDF\u968F\u7CFB\u7EDF\u4EE3\u7406\uFF1B\u652F\u6301 7890 \u6216 http://127.0.0.1:7890", "Leave blank for system proxy; e.g. 7890 or http://127.0.0.1:7890"),
@@ -2200,7 +2230,8 @@ var gatewayPanel = {
     advancedDetails.append(
       ui.h("summary", "", t("\u9AD8\u7EA7\u8FDE\u63A5\u9009\u9879", "Advanced connection options")),
       authModeField,
-      tempCheck.el
+      tempCheck.el,
+      fastCutBox
     );
     const testRow = ui.rowbar();
     const testBtn = ui.button(t("\u6D4B\u8BD5\u8FDE\u63A5", "Test connection"), {
@@ -2272,6 +2303,8 @@ var gatewayPanel = {
       authModeField.hidden = state.isOfficialGemini;
       tempCheck.setChecked(state.temporaryChat);
       tempCheck.el.hidden = state.isOfficialGemini;
+      fastCutCheck.setChecked(state.testFastCut);
+      fastCutBox.hidden = state.protocol !== "robin";
       advancedDetails.hidden = state.isOfficialGemini;
       lastSavedProxyUrl = state.proxyUrl ?? "";
       proxyUrlInput.value = lastSavedProxyUrl;
@@ -2354,6 +2387,30 @@ var gatewayPanel = {
           message.classList.add("bad");
         }
         return false;
+      } finally {
+        saving = false;
+      }
+    }
+    async function toggleTestFastCut(armed) {
+      if (saving || signal.aborted) return;
+      saving = true;
+      message.textContent = "";
+      message.classList.remove("bad");
+      try {
+        const next = await ctx.invoke("test-fast-cut", [{ name, armed }]);
+        if (!signal.aborted) {
+          fill(next);
+          message.textContent = armed ? t(
+            "\u5DF2\u5F00\u542F\u3010\u4EC5\u9650\u6D4B\u8BD5\uFF5C\u7A33\u5B9A\u6027\u4F4E\u4E8E Beta\u301150ms \u5B8C\u6210\u5BBD\u9650\u622A\u65AD\uFF08\u4EC5\u5F53\u524D\u8FDB\u7A0B\u751F\u6548\u3001\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u5373\u590D\u4F4D\uFF09\u3002",
+            "Armed [TEST ONLY | Below Beta] 50ms completion cutoff (process-local, not persisted; resets on restart)."
+          ) : t("\u5DF2\u6062\u590D\u9ED8\u8BA4\u5B8C\u6210\u5BBD\u9650\u3002", "Default completion grace restored.");
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          fastCutCheck.setChecked(!armed);
+          message.textContent = err instanceof Error ? err.message : String(err);
+          message.classList.add("bad");
+        }
       } finally {
         saving = false;
       }

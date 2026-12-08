@@ -82,7 +82,7 @@
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.16`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
+   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.17`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
 3. 安装完成后重启 Coopanion，在 **模型供应商 → 新建** 中选中本扩展。
 4. 在 WebUI 连接配置页 **第一步** 点选目标模式，再按面板引导完成第二步鉴权与 **「测试连接」**：
    - **Robin 模式**：粘入你自己准备好的桌面 OAuth 客户端 JSON，点击 **「保存 OAuth 配置」** 后点击 **「打开浏览器认证」**。

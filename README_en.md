@@ -82,7 +82,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
    ```text
    cortico-provider-gemini-gateway
    ```
-   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.16`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
+   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.17`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
 4. Select your protocol mode in Step 1 of the WebUI panel, complete Step 2 credentials, and click **Test connection**:
    - **Robin mode**: Paste your own desktop OAuth client JSON, click **Save OAuth config**, then click **Open browser auth**.
