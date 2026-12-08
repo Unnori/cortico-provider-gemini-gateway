@@ -857,6 +857,101 @@ describe('Robin stateful temporary-session continuation', () => {
       expect(requests[1].continuation).toBeUndefined();
     });
 
+    // 1b) Deterministic escape-repair (e.g. unescaped regex backslashes or raw newlines inside valid
+    //     JSON strings) still fires onToolCallRepair telemetry, while preserving the stateful cursor.
+    //     Mixed turns containing both escape-repair and lenient-json still skip cursor commit.
+    const escapeRepairs: string[] = [];
+    await withMockRobinServer((req, _headers, idx) => {
+      if (idx === 0) {
+        return {
+          frames: [encodeRobinResponseFrame({
+            text: String.raw`<tool_call>{"name":"workspace_edit","args":{"pattern":"foo\s+bar\.ts","note":"line1` + '\nline2"}}</tool_call>',
+            cid: 'c_escape_1',
+            r2: 'r_escape_1',
+            rc: 'rc_escape_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          })],
+        };
+      }
+      if (idx === 1) {
+        return {
+          frames: [encodeRobinResponseFrame({
+            text: String.raw`<tool_call>{"name":"workspace_edit","args":{"pattern":"a\db"}}</tool_call>`
+              + '<tool_call>{"name":"pet_say","args":{"text":"hello "world""}}</tool_call>',
+            cid: req.continuation?.cid ?? 'c_unexpected',
+            r2: 'r_escape_2',
+            rc: 'rc_escape_2',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          })],
+        };
+      }
+      return {
+        frames: [encodeRobinResponseFrame({
+          text: 'Cold recovered after mixed lenient repair.',
+          cid: req.continuation?.cid ?? 'c_escape_3',
+          r2: 'r_escape_3',
+          rc: 'rc_escape_3',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        })],
+      };
+    }, async ({ baseUrl, connectHttp2, requests }) => {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinStatefulSession: true,
+        onToolCallRepair: info => escapeRepairs.push(`${info.name}:${info.strategy}`),
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const tools: Request['tools'] = [
+        { type: 'function', name: 'workspace_edit', description: 'Edit code', parameters: { type: 'object' } },
+        { type: 'function', name: 'pet_say', description: 'Say text', parameters: { type: 'object' } },
+      ];
+      const ctx: ContextRecord[] = [message('user', 'Edit regex pattern')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      expect(escapeRepairs).toEqual(['workspace_edit:escape-repair']);
+      expect(client.sessionCache.size).toBe(1);
+      const call1 = r1.response.output.find(item => item.type === 'function_call')!;
+      expect(JSON.parse((call1 as { arguments: string }).arguments)).toEqual({
+        pattern: 'foo\\s+bar\\.ts',
+        note: 'line1\nline2',
+      });
+
+      // Turn 2 continues statefully on c_escape_1 despite Turn 1's escape-repair!
+      ctx.push(...responseRecords(r1.response, r1.origin), functionResult(call1.call_id, 'edited'));
+      const r2 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests[1].continuation).toEqual({ cid: 'c_escape_1', r2: 'r_escape_1', rc: 'rc_escape_1' });
+      const r2Native = (r2.attempts[0].meters.native as { robinRouting?: Record<string, unknown> })?.robinRouting;
+      expect(r2Native?.sessionReuse).toBe('continued');
+      expect(r2Native?.continuationDepth).toBe(2);
+
+      // Turn 2 included a lenient-json call alongside escape-repair -> cursor MUST be invalidated.
+      expect(escapeRepairs).toEqual([
+        'workspace_edit:escape-repair',
+        'workspace_edit:escape-repair',
+        'pet_say:lenient-json',
+      ]);
+      expect(client.sessionCache.size).toBe(0);
+      const r2Calls = r2.response.output.filter(item => item.type === 'function_call');
+      ctx.push(
+        ...responseRecords(r2.response, r2.origin),
+        functionResult(r2Calls[0].call_id, 'ok'),
+        functionResult(r2Calls[1].call_id, 'ok'),
+      );
+      const r3 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests[2].continuation).toBeUndefined();
+      const r3Native = (r3.attempts[0].meters.native as { robinRouting?: Record<string, unknown> })?.robinRouting;
+      expect(r3Native?.sessionReuse).toBe('cold');
+      expect(r3Native?.sessionReason).toBe('no-cursor');
+    });
+
     // 2) Depth limit rotates cold cleanly with sessionReason = 'depth-limit'.
     await withMockRobinServer((req, _headers, idx) => ({
       frames: [encodeRobinResponseFrame({

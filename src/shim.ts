@@ -911,11 +911,24 @@ function parseJsonObjectWithRepair(raw: string): { object: Record<string, unknow
   return undefined;
 }
 
-function extractCall(call: Record<string, unknown> | undefined): FunctionCall | undefined {
+const REPAIR_STRATEGY_RANK: Record<ToolCallRepairStrategy, number> = {
+  strict: 0,
+  'escape-repair': 1,
+  'lenient-json': 2,
+};
+
+function worstRepairStrategy(a: ToolCallRepairStrategy, b: ToolCallRepairStrategy): ToolCallRepairStrategy {
+  return REPAIR_STRATEGY_RANK[b] > REPAIR_STRATEGY_RANK[a] ? b : a;
+}
+
+function extractCall(
+  call: Record<string, unknown> | undefined,
+): { call: FunctionCall; argsStrategy: ToolCallRepairStrategy } | undefined {
   if (!call || typeof call.name !== 'string' || !call.name.trim()) return undefined;
   const hasArgs = 'args' in call;
   const hasArguments = 'arguments' in call;
   let args = record(call.args) ?? record(call.arguments);
+  let argsStrategy: ToolCallRepairStrategy = 'strict';
   if (!args) {
     const rawArgsStr = typeof call.args === 'string'
       ? call.args
@@ -923,7 +936,11 @@ function extractCall(call: Record<string, unknown> | undefined): FunctionCall | 
         ? call.arguments
         : undefined;
     if (rawArgsStr !== undefined) {
-      args = parseJsonObjectWithRepair(rawArgsStr)?.object;
+      const parsedArgs = parseJsonObjectWithRepair(rawArgsStr);
+      if (parsedArgs) {
+        args = parsedArgs.object;
+        argsStrategy = parsedArgs.strategy;
+      }
     }
   }
   if (!args && !hasArgs && !hasArguments) {
@@ -932,18 +949,24 @@ function extractCall(call: Record<string, unknown> | undefined): FunctionCall | 
   }
   if (!args) return undefined;
   return {
-    name: call.name.trim(),
-    args,
-    ...(typeof call.id === 'string' && call.id ? { id: call.id } : {}),
+    call: {
+      name: call.name.trim(),
+      args,
+      ...(typeof call.id === 'string' && call.id ? { id: call.id } : {}),
+    },
+    argsStrategy,
   };
 }
 
 function parseCallDetailed(payload: string): { call: FunctionCall; strategy: ToolCallRepairStrategy } | undefined {
   const parsed = parseJsonObjectWithRepair(payload);
   if (!parsed) return undefined;
-  const call = extractCall(parsed.object);
-  if (!call) return undefined;
-  return { call, strategy: parsed.strategy };
+  const extracted = extractCall(parsed.object);
+  if (!extracted) return undefined;
+  return {
+    call: extracted.call,
+    strategy: worstRepairStrategy(parsed.strategy, extracted.argsStrategy),
+  };
 }
 
 function hasOrphanCloseBeforeOpen(text: string): boolean {
