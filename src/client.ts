@@ -113,6 +113,7 @@ export interface GatewayClientOptions {
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
+  robinStreamTimeoutMs?: number;
   robinFirstProgressTimeoutMs?: number;
   robinIdleShadow?: boolean;
   onRobinIdleShadow?: (sample: RobinIdleSample) => void;
@@ -625,10 +626,11 @@ export class GatewayClient {
       return out;
     };
 
+    const requestTextBytes = Buffer.byteLength(prompt.query.text, 'utf8');
     const tracker = new RobinAttemptTracker({
       requestedModel: input.model,
       requestedMode,
-      requestTextBytes: Buffer.byteLength(prompt.query.text, 'utf8'),
+      requestTextBytes,
       attachmentCount: attachments.length,
     });
     const hasUpstreamCompletion = () => RobinAttemptTracker.hasUpstreamCompletion(streamSummary, acceptRoutedOutput);
@@ -650,7 +652,12 @@ export class GatewayClient {
       },
     });
 
-    const streamTimeouts = resolveRobinStreamTimeouts(this.options, { strict, acceptRoutedOutput });
+    const streamTimeouts = resolveRobinStreamTimeouts(this.options, {
+      strict,
+      acceptRoutedOutput,
+      requestedModeCategory: requestedMode.modeCategory,
+      requestTextBytes,
+    });
     const testFastCut = isTestFastCutArmed() || process.env[TEST_FAST_CUT_ENV] === '1';
     if (testFastCut) {
       streamTimeouts.completedGraceMs = TEST_FAST_CUT_GRACE_MS;
@@ -816,10 +823,30 @@ export class GatewayClient {
     }
 
     if (!continuationVerified) {
-      throw new RobinContinuationFallbackError(
-        'missing-cid',
-        'Robin continuation stream ended without confirming conversationId',
+      const canDeliverIdleWithoutCid = Boolean(
+        streamSummary?.endedByIdleTimeout
+        && latestCid === undefined
+        && !parser.hasPendingToolMarkup
+        && (emittedToolCallCount > 0 || emittedVisibleTextCount > 0)
+        && preVerifyBuffer.some(buffered => buffered.hasParts),
       );
+      if (canDeliverIdleWithoutCid) {
+        continuationVerified = true;
+        for (const buffered of preVerifyBuffer) {
+          if (buffered.hasParts) onMeta({ observed: true });
+          yieldedAnyChunk = true;
+          yield buffered.chunk;
+        }
+        preVerifyBuffer.length = 0;
+        console.info(
+          `[gemini-gateway] Robin continuation idle-ended without cid; delivering ${emittedToolCallCount} tool call(s) and ${emittedVisibleTextCount} text chunk(s), invalidating cursor for next turn`,
+        );
+      } else {
+        throw new RobinContinuationFallbackError(
+          'missing-cid',
+          'Robin continuation stream ended without confirming conversationId',
+        );
+      }
     }
 
     if (!received && !(acceptRoutedOutput && hasUpstreamCompletion())) {

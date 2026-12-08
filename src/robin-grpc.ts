@@ -871,6 +871,12 @@ export interface StreamRobinGrpcOptions {
   endTurnIdleTimeoutMs?: number;
   /** Preserve decoded output as incomplete when a local or upstream deadline expires. */
   keepPartialOnDeadline?: boolean;
+  /** Remaining deadline threshold (ms) below which an actively streaming unclosed `<tool_call>` triggers a one-time soft extension. Defaults to 45_000. */
+  openToolDeadlineThresholdMs?: number;
+  /** One-time soft extension (ms) added when an unclosed `<tool_call>` approaches total stream deadline. Defaults to 60_000. */
+  openToolDeadlineExtensionMs?: number;
+  /** Hard ceiling (ms) for total stream deadline after soft extension. Defaults to 300_000. */
+  maxTimeoutMs?: number;
   connectHttp2?: Http2Connector;
   onStatus?: (httpStatus: number | null, requestId: string | null) => void;
   onIdleShadow?: (sample: RobinIdleSample) => void;
@@ -920,6 +926,9 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const origin = new URL(options.baseUrl).origin;
   const path = normalizeGrpcPath(options.path ?? ROBIN_GRPC_PROCESS_QUERY);
   const timeoutMs = options.timeoutMs ?? 180_000;
+  const maxTimeoutMs = Math.max(timeoutMs, options.maxTimeoutMs ?? 300_000);
+  const openToolDeadlineThresholdMs = options.openToolDeadlineThresholdMs ?? 45_000;
+  const openToolDeadlineExtensionMs = options.openToolDeadlineExtensionMs ?? 60_000;
   const firstProgressTimeoutMs = options.firstProgressTimeoutMs ?? 0;
   const completedGraceMs = options.completedGraceMs ?? 1_000;
   const sessionCursorGraceMs = options.sessionCursorGraceMs ?? 0;
@@ -1146,6 +1155,23 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     fail(new GatewayError(502, 'generation', { detail: `HTTP/2 connection failed: ${sanitizeUpstreamText(err.message, 160)}`, cause: err }));
   });
 
+  const streamStartedAt = performance.now();
+  let currentTimeoutMs = timeoutMs;
+  let extendedForOpenTool = false;
+  const grpcHeaderTimeoutMs = Math.min(maxTimeoutMs, timeoutMs + openToolDeadlineExtensionMs);
+  const armDeadlineTimer = (delayMs: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (options.keepPartialOnDeadline && sawVisibleText) {
+        finish('local');
+        return;
+      }
+      reportSummary('local');
+      fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
+    }, Math.max(1, delayMs));
+    timer.unref();
+  };
+
   const extraHeaders = copySafeGrpcHeaders(options.headers);
   req = session.request({
     ...extraHeaders,
@@ -1153,19 +1179,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     ':path': path,
     'content-type': 'application/grpc',
     te: 'trailers',
-    'grpc-timeout': `${timeoutMs}m`,
+    'grpc-timeout': `${grpcHeaderTimeoutMs}m`,
     'user-agent': extraHeaders['user-agent'] || `Gemini/${ROBIN_CLIENT_VERSION}`,
   });
 
-  timer = setTimeout(() => {
-    if (options.keepPartialOnDeadline && sawVisibleText) {
-      finish('local');
-      return;
-    }
-    reportSummary('local');
-    fail(new GatewayError(504, 'generation', { detail: 'Robin gRPC stream timed out' }));
-  }, timeoutMs);
-  timer.unref();
+  armDeadlineTimer(currentTimeoutMs);
   armFirstProgressTimer();
   options.signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -1229,6 +1247,24 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       // while ignoring empty/heartbeat frames so a stalled END_STREAM still closes cleanly.
       if (sawCompleted && (madeProgress || (!hadCursorBefore && hasSessionCursor()))) {
         armCompletedTimer();
+      }
+      // Soft-extend total deadline once when an unclosed `<tool_call>` is actively streaming near timeout.
+      if (
+        !closed
+        && !sawCompleted
+        && !extendedForOpenTool
+        && sawVisibleText
+        && openToolDeadlineExtensionMs > 0
+        && currentTimeoutMs < maxTimeoutMs
+        && detectToolIdleKind(latestText) === 'open_tool'
+      ) {
+        const elapsedMs = performance.now() - streamStartedAt;
+        const remainingMs = currentTimeoutMs - elapsedMs;
+        if (remainingMs < openToolDeadlineThresholdMs) {
+          extendedForOpenTool = true;
+          currentTimeoutMs = Math.min(maxTimeoutMs, currentTimeoutMs + openToolDeadlineExtensionMs);
+          armDeadlineTimer(Math.round(currentTimeoutMs - elapsedMs));
+        }
       }
       // Only reset the idle countdown on real frame updates (never let empty/heartbeat frames extend it).
       if (sawVisibleText && !sawCompleted && (madeProgress || !idleTimer)) {

@@ -121,10 +121,17 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     'robinEndTurnIdleTimeoutMs',
     'robinTransientRetryDelayMs',
   ] as const;
-  const robinTimeouts: Partial<Record<(typeof robinTimeoutKeys)[number], number>> = {};
+  const robinTimeouts: Partial<Record<(typeof robinTimeoutKeys)[number], number>> & { robinStreamTimeoutMs?: number } = {};
   for (const key of robinTimeoutKeys) {
     const val = nonNegativeNumberOpt(key);
     if (val !== undefined) robinTimeouts[key] = val;
+  }
+  const robinStreamTimeoutMs = entry.options?.robinStreamTimeoutMs;
+  if (robinStreamTimeoutMs !== undefined) {
+    if (typeof robinStreamTimeoutMs !== 'number' || !Number.isFinite(robinStreamTimeoutMs) || robinStreamTimeoutMs < 30_000 || robinStreamTimeoutMs > 300_000) {
+      throw new Error('Gateway option robinStreamTimeoutMs must be a number between 30000 and 300000');
+    }
+    robinTimeouts.robinStreamTimeoutMs = robinStreamTimeoutMs;
   }
   const headers = stringMap(entry.options?.headers, 'Gateway headers');
   const secretHeaders = stringMap(entry.options?.secretHeaders, 'Gateway secretHeaders');

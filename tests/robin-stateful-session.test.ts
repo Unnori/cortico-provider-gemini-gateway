@@ -13,7 +13,7 @@ import {
   type ContextRecord,
 } from 'cortico/protocol/open-responses/context.ts';
 import type { Request } from 'cortico/protocol/open-responses/index.ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GatewayClient } from '../src/client.ts';
 import { GatewayControl } from '../src/control.ts';
 import type { Http2Connector } from '../src/http.ts';
@@ -1374,6 +1374,181 @@ describe('Robin stateful temporary-session continuation', () => {
       const r2Native = (r2.attempts[0].meters.native as { robinRouting?: Record<string, unknown> })?.robinRouting;
       expect(r2Native?.sessionReuse).toBe('continued');
       expect(r2Native?.continuationDepth).toBe(2);
+    } finally {
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('delivers complete idle-ended continuation output without cid and invalidates cursor for next turn', async () => {
+    const requests: { userText: string; continuation?: { cid: string; r2: string; rc: string } }[] = [];
+    const openStreams = new Set<http2.ServerHttp2Stream>();
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      openStreams.add(stream);
+      stream.on('close', () => openStreams.delete(stream));
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => {
+        const parsed = parseProcessQueryWire(Buffer.concat(chunks));
+        const idx = requests.length;
+        requests.push({ userText: parsed.userText, continuation: parsed.continuation });
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' });
+        if (idx === 0) {
+          stream.write(encodeRobinResponseFrame({
+            text: 'Turn 1 ok',
+            cid: 'c_idle_1',
+            r2: 'r_idle_1',
+            rc: 'rc_idle_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          }));
+          stream.end();
+          return;
+        }
+        if (idx === 1) {
+          // Continuation turn: complete <tool_call> delivered, no cid, no completed -> ends via toolIdleTimeoutMs.
+          stream.write(encodeRobinResponseFrame({
+            text: '<tool_call>{"name":"ping","args":{"ok":true}}</tool_call>',
+            rc: 'rc_idle_2',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+          }));
+          return;
+        }
+        stream.write(encodeRobinResponseFrame({
+          text: 'Turn 3 cold ok',
+          cid: 'c_idle_3',
+          r2: 'r_idle_3',
+          rc: 'rc_idle_3',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        }));
+        stream.end();
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+    const tools: Request['tools'] = [{ type: 'function', name: 'ping', parameters: { type: 'object' } }];
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const client = new GatewayClient({
+        baseUrl: 'https://robinfrontend-pa.googleapis.com',
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        temporaryChat: true,
+        acceptRoutedOutput: true,
+        robinStatefulSession: true,
+        robinToolIdleTimeoutMs: 120,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [message('user', 'Start')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Call ping'));
+
+      const r2 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      expect(requests).toHaveLength(2); // Delivered directly without cold replay!
+      const fnItem = r2.response.output.find(item => item.type === 'function_call') as { name: string; call_id: string } | undefined;
+      expect(fnItem?.name).toBe('ping');
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('idle-ended without cid'));
+
+      // Next turn must fall back to cold start since cursor was invalidated.
+      ctx.push(...responseRecords(r2.response, r2.origin), functionResult(fnItem!.call_id, '{"pong":true}'));
+      const r3 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      expect(requests).toHaveLength(3);
+      expect(requests[2].continuation).toBeUndefined();
+      expect(JSON.stringify(r3.response.output)).toContain('Turn 3 cold ok');
+    } finally {
+      infoSpy.mockRestore();
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('still falls back to cold replay on cid-mismatch or unclosed <tool_call> idle end without cid', async () => {
+    const requests: { userText: string; continuation?: { cid: string; r2: string; rc: string } }[] = [];
+    const openStreams = new Set<http2.ServerHttp2Stream>();
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      openStreams.add(stream);
+      stream.on('close', () => openStreams.delete(stream));
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => {
+        const parsed = parseProcessQueryWire(Buffer.concat(chunks));
+        const idx = requests.length;
+        requests.push({ userText: parsed.userText, continuation: parsed.continuation });
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' });
+        if (idx === 0) {
+          stream.write(encodeRobinResponseFrame({
+            text: 'Turn 1 ok',
+            cid: 'c_guard_1',
+            r2: 'r_guard_1',
+            rc: 'rc_guard_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          }));
+          stream.end();
+          return;
+        }
+        if (idx === 1) {
+          // Continuation ends via idle with unclosed <tool_call> and no cid -> must NOT deliver; must fall back to cold.
+          stream.write(encodeRobinResponseFrame({
+            text: '<tool_call>{"name":"ping","args":{',
+            rc: 'rc_guard_2',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+          }));
+          return;
+        }
+        // Cold replay succeeds.
+        stream.write(encodeRobinResponseFrame({
+          text: 'Recovered via cold replay',
+          cid: 'c_guard_cold',
+          r2: 'r_guard_cold',
+          rc: 'rc_guard_cold',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        }));
+        stream.end();
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+    const tools: Request['tools'] = [{ type: 'function', name: 'ping', parameters: { type: 'object' } }];
+    try {
+      const client = new GatewayClient({
+        baseUrl: 'https://robinfrontend-pa.googleapis.com',
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        temporaryChat: true,
+        robinStatefulSession: true,
+        robinOpenToolIdleTimeoutMs: 120,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [message('user', 'Start')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Next'));
+
+      const r2 = await provider.respond({ model: 'gemini-4-neon', input: [], tools }, { sessionId: 'main', context: ctx });
+      expect(requests).toHaveLength(3);
+      expect(requests[1].continuation).toEqual({ cid: 'c_guard_1', r2: 'r_guard_1', rc: 'rc_guard_1' });
+      expect(requests[2].continuation).toBeUndefined();
+      expect(JSON.stringify(r2.response.output)).toContain('Recovered via cold replay');
     } finally {
       for (const s of openStreams) {
         try { s.destroy(); } catch { /* ignore */ }

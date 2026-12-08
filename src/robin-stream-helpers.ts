@@ -62,7 +62,13 @@ export function routingReceipt(observation: RobinRoutingObservation): RobinAttem
   };
 }
 
+export const DEFAULT_ROBIN_STREAM_TIMEOUT_MS = 180_000;
+export const EXTENDED_ROBIN_STREAM_TIMEOUT_MS = 240_000;
+export const ROBIN_LARGE_CONTEXT_BYTES = 500_000;
+const ROBIN_CARBON_MODE_CATEGORY = 8;
+
 export interface RobinIdleTimeoutOverrides {
+  robinStreamTimeoutMs?: number;
   robinFirstProgressTimeoutMs?: number;
   robinCompletedGraceMs?: number;
   robinTextIdleTimeoutMs?: number;
@@ -72,6 +78,7 @@ export interface RobinIdleTimeoutOverrides {
 }
 
 export interface ResolvedRobinStreamTimeouts {
+  timeoutMs: number;
   firstProgressTimeoutMs?: number;
   completedGraceMs?: number;
   textIdleTimeoutMs?: number;
@@ -94,9 +101,14 @@ export interface ResolvedRobinStreamTimeouts {
  */
 export function resolveRobinStreamTimeouts(
   options: RobinIdleTimeoutOverrides,
-  mode: { strict: boolean; acceptRoutedOutput: boolean },
+  mode: { strict: boolean; acceptRoutedOutput: boolean; requestedModeCategory?: number; requestTextBytes?: number },
 ): ResolvedRobinStreamTimeouts {
+  const autoExtended = mode.requestedModeCategory === ROBIN_CARBON_MODE_CATEGORY
+    || (mode.requestTextBytes !== undefined && mode.requestTextBytes > ROBIN_LARGE_CONTEXT_BYTES);
+  const timeoutMs = options.robinStreamTimeoutMs
+    ?? (autoExtended ? EXTENDED_ROBIN_STREAM_TIMEOUT_MS : DEFAULT_ROBIN_STREAM_TIMEOUT_MS);
   const base = {
+    timeoutMs,
     ...(options.robinFirstProgressTimeoutMs !== undefined ? { firstProgressTimeoutMs: options.robinFirstProgressTimeoutMs } : {}),
     ...(options.robinCompletedGraceMs !== undefined ? { completedGraceMs: options.robinCompletedGraceMs } : {}),
   };

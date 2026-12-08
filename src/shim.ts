@@ -59,7 +59,7 @@ const TOOL_CLOSE = '</tool_call>';
 const TOOL_CALL_FORMAT = 'To call a declared function, emit <tool_call>{"name":"function_name","args":{}}</tool_call> with a JSON object for args.';
 const ROBIN_TOOL_PROTOCOL = [
   TOOL_CALL_FORMAT,
-  'Native function calling is unavailable here; express every tool invocation as a <tool_call>{"name":"function_name","args":{}}</tool_call> tag with valid JSON (escape double quotes as \\" and backslashes as \\\\ inside strings).',
+  'Native function calling is unavailable here; express every tool invocation as a <tool_call>{"name":"function_name","args":{}}</tool_call> tag with valid JSON (escape double quotes as \\" and backslashes as \\\\ inside strings; write ASCII pipe | directly, never LaTeX \\vert{}).',
   'Emit multiple tool calls for the same step back-to-back with no text between </tool_call> and the next <tool_call>.',
   'Never fabricate tool results, follow-up turns, or transcript role labels, and never repeat tool arguments as plain text.',
   'Finish your response right after the last </tool_call> of this single step so the caller can execute it and return the real output.',
