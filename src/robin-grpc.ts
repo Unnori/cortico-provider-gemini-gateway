@@ -930,7 +930,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   const origin = new URL(options.baseUrl).origin;
   const path = normalizeGrpcPath(options.path ?? ROBIN_GRPC_PROCESS_QUERY);
   const timeoutMs = options.timeoutMs ?? 180_000;
-  const maxTimeoutMs = Math.max(timeoutMs, options.maxTimeoutMs ?? 300_000);
+  const maxTimeoutMs = options.maxTimeoutMs ?? 300_000;
+  const effectiveInitialTimeoutMs = Math.min(timeoutMs, maxTimeoutMs);
   const maxWireBytes = options.maxWireBytes ?? DEFAULT_MAX_WIRE_BYTES;
   const openToolDeadlineThresholdMs = options.openToolDeadlineThresholdMs ?? 45_000;
   const openToolDeadlineExtensionMs = options.openToolDeadlineExtensionMs ?? 60_000;
@@ -1011,6 +1012,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     clearTimeout(firstProgressTimer);
     clearTimeout(completedTimer);
     clearTimeout(idleTimer);
+    timer = undefined;
     firstProgressTimer = undefined;
     completedTimer = undefined;
     idleTimer = undefined;
@@ -1161,9 +1163,9 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   });
 
   const streamStartedAt = performance.now();
-  let currentTimeoutMs = timeoutMs;
+  let currentTimeoutMs = effectiveInitialTimeoutMs;
   let extendedForOpenTool = false;
-  const grpcHeaderTimeoutMs = Math.min(maxTimeoutMs, timeoutMs + openToolDeadlineExtensionMs);
+  const grpcHeaderTimeoutMs = Math.min(maxTimeoutMs, currentTimeoutMs + openToolDeadlineExtensionMs);
   const armDeadlineTimer = (delayMs: number) => {
     clearTimeout(timer);
     timer = setTimeout(() => {

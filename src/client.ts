@@ -824,31 +824,19 @@ export class GatewayClient {
       }
     }
 
+    let canDeliverIdleWithoutCid = false;
     if (!continuationVerified) {
-      const canDeliverIdleWithoutCid = Boolean(
-        streamSummary?.endedByIdleTimeout
-        && latestCid === undefined
-        && !parser.hasPendingToolMarkup
-        && (emittedToolCallCount > 0 || emittedVisibleTextCount > 0)
-        && preVerifyBuffer.some(buffered => buffered.hasParts),
-      );
-      if (canDeliverIdleWithoutCid) {
-        continuationVerified = true;
-        for (const buffered of preVerifyBuffer) {
-          if (buffered.hasParts) onMeta({ observed: true });
-          yieldedAnyChunk = true;
-          yield buffered.chunk;
-        }
-        preVerifyBuffer.length = 0;
-        console.info(
-          `[gemini-gateway] Robin continuation idle-ended without cid; delivering ${emittedToolCallCount} tool call(s) and ${emittedVisibleTextCount} text chunk(s), invalidating cursor for next turn`,
-        );
-      } else {
+      if (
+        strict
+        || !streamSummary?.endedByIdleTimeout
+        || latestCid !== undefined
+      ) {
         throw new RobinContinuationFallbackError(
           'missing-cid',
           'Robin continuation stream ended without confirming conversationId',
         );
       }
+      canDeliverIdleWithoutCid = true;
     }
 
     if (!received && !(acceptRoutedOutput && hasUpstreamCompletion())) {
@@ -902,6 +890,29 @@ export class GatewayClient {
       tail.unshift({ text: heldCannedText });
       emittedVisibleTextCount += 1;
       heldCannedText = '';
+    }
+    if (canDeliverIdleWithoutCid) {
+      if (
+        hadPendingToolMarkup
+        || incompleteToolCall
+        || (emittedToolCallCount === 0 && emittedVisibleTextCount === 0)
+      ) {
+        throw new RobinContinuationFallbackError(
+          'missing-cid',
+          'Robin continuation stream ended without confirming conversationId',
+        );
+      }
+      continuationVerified = true;
+      for (const buffered of preVerifyBuffer) {
+        if (buffered.hasParts) onMeta({ observed: true });
+        yieldedAnyChunk = true;
+        yield buffered.chunk;
+      }
+      preVerifyBuffer.length = 0;
+      if (tail.length) onMeta({ observed: true });
+      console.info(
+        `[gemini-gateway] Robin continuation idle-ended without cid; delivering ${emittedToolCallCount} tool call(s) and ${emittedVisibleTextCount} text chunk(s), invalidating cursor for next turn`,
+      );
     }
 
     const confirmedComplete = Boolean(
@@ -1031,7 +1042,10 @@ export class GatewayClient {
             : toRpcRequest
       );
       const decode = this.options.decodeEvent ?? decodeGatewayEvent;
-      const deadline = AbortSignal.timeout(300_000);
+      const outerTimeoutMs = useRobinGrpc
+        ? Math.max(300_000, (this.options.robinStreamTimeoutMs ?? 240_000) + 90_000)
+        : 300_000;
+      const deadline = AbortSignal.timeout(outerTimeoutMs);
       const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
       const authActive = Boolean(this.options.auth && (!this.options.auth.enabled || this.options.auth.enabled()));
       const selectedIds = authActive && this.options.auth?.selectAccounts

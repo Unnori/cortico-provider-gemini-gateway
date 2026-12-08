@@ -571,6 +571,7 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       "I'm having trouble with that right now. Please try again later.",
       "I'm having trouble right now. Would you like to try something else?",
       'I am having trouble completing your request right now. Please try again.',
+      "I'm sorry, I'm having trouble with that right now. Please try again.",
     ];
     for (const v of transientVariants) {
       expect(classifyRobinCannedRejection(v)).toBe('transient-error');
@@ -582,6 +583,12 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
     )).toBeNull();
     expect(classifyRobinCannedRejection(
       "I'm having trouble with that right now because the compiler exited with code 2 on src/main.ts.",
+    )).toBeNull();
+    expect(classifyRobinCannedRejection(
+      '"I\'m having trouble with that right now. Please try again."',
+    )).toBeNull();
+    expect(classifyRobinCannedRejection(
+      "I'm having trouble reproducing that locally. Could you share your tsconfig.json?",
     )).toBeNull();
 
     // Streaming end-to-end verification: partial chunks held -> failover on 422 -> genuine quoted reply intact.

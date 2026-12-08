@@ -1556,4 +1556,97 @@ describe('Robin stateful temporary-session continuation', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+
+  it('delivers short heldCannedText reply (e.g. "Sorry, let me fix that.") on idle-ended continuation without cid and classifies genuine canned errors first', async () => {
+    let turn2Text = 'Sorry, let me check that right away.';
+    const requests: { userText: string; continuation?: { cid: string; r2: string; rc: string } }[] = [];
+    const openStreams = new Set<http2.ServerHttp2Stream>();
+    const server = http2.createServer();
+    server.on('stream', stream => {
+      openStreams.add(stream);
+      stream.on('close', () => openStreams.delete(stream));
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => {
+        const parsed = parseProcessQueryWire(Buffer.concat(chunks));
+        const idx = requests.length;
+        requests.push({ userText: parsed.userText, continuation: parsed.continuation });
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' });
+        if (idx === 0) {
+          stream.write(encodeRobinResponseFrame({
+            text: 'Turn 1 ready',
+            cid: 'c_short_1',
+            r2: 'r_short_1',
+            rc: 'rc_short_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          }));
+          stream.end();
+          return;
+        }
+        if (idx === 1) {
+          // Short prose starting with 'Sorry,' stays in heldCannedText during streaming; no cid, ends via textIdleTimeoutMs.
+          stream.write(encodeRobinResponseFrame({
+            text: turn2Text,
+            rc: 'rc_short_2',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+          }));
+          return;
+        }
+        stream.write(encodeRobinResponseFrame({
+          text: 'Cold fallback answer',
+          cid: 'c_short_cold',
+          r2: 'r_short_cold',
+          rc: 'rc_short_cold',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        }));
+        stream.end();
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const client = new GatewayClient({
+        baseUrl: 'https://robinfrontend-pa.googleapis.com',
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        temporaryChat: true,
+        acceptRoutedOutput: true,
+        robinStatefulSession: true,
+        robinTextIdleTimeoutMs: 100,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [message('user', 'Start')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Short reply test'));
+
+      const r2 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests).toHaveLength(2);
+      expect(JSON.stringify(r2.response.output)).toContain('Sorry, let me check that right away.');
+
+      // Now test genuine canned transient error on continuation idle end without cid -> triggers cold fallback (idx 2)
+      requests.length = 0;
+      turn2Text = "I'm having trouble with that right now. Would you like to try something else?";
+      const ctxB: ContextRecord[] = [message('user', 'Start B')];
+      const b1 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main-b', context: ctxB });
+      ctxB.push(...responseRecords(b1.response, b1.origin), message('user', 'Canned error test'));
+      const b2 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main-b', context: ctxB });
+      expect(requests).toHaveLength(3);
+      expect(JSON.stringify(b2.response.output)).toContain('Cold fallback answer');
+    } finally {
+      infoSpy.mockRestore();
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
 });

@@ -105,4 +105,49 @@ describe('Robin stream total timeout and open-<tool_call> soft extension (P1-2)'
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+
+  it('clamps effective timeout and grpc-timeout header to maxTimeoutMs when maxTimeoutMs < timeoutMs', async () => {
+    let observedGrpcTimeout = '';
+    const openStreams = new Set<http2.ServerHttp2Stream>();
+    const server = http2.createServer();
+    server.on('stream', (stream, headers) => {
+      openStreams.add(stream);
+      stream.on('close', () => openStreams.delete(stream));
+      observedGrpcTimeout = String(headers['grpc-timeout'] ?? '');
+      stream.on('data', () => {});
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' });
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    const connectHttp2: Http2Connector = async () => http2.connect(`http://127.0.0.1:${address.port}`);
+
+    const t0 = performance.now();
+    try {
+      await expect(async () => {
+        for await (const _ of streamRobinGrpc({
+          baseUrl: 'https://robinfrontend-pa.googleapis.com',
+          path: ROBIN_GRPC_PROCESS_QUERY,
+          headers: new Headers(),
+          userText: 'clamp check',
+          model: 'gemini-4-carbon',
+          timeoutMs: 600,
+          maxTimeoutMs: 140,
+          connectHttp2,
+        })) {
+          // wait for deadline
+        }
+      }).rejects.toMatchObject({ status: 504 });
+      const elapsed = performance.now() - t0;
+      expect(observedGrpcTimeout).toBe('140m');
+      expect(elapsed).toBeLessThan(450);
+    } finally {
+      for (const s of openStreams) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
 });
