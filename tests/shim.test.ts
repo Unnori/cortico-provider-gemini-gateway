@@ -697,4 +697,13 @@ describe('streamed tool calls', () => {
     const official = await toOfficialGeminiRequest(robinReq);
     expect(JSON.stringify(official)).toContain('"sheet"');
   });
+
+  it('anchors ASCII pipe | in ROBIN_TOOL_PROTOCOL so tool arguments avoid LaTeX \\vert{}', async () => {
+    const req = await toRobinRequest({
+      model: 'gemini-4-neon',
+      tools: [{ functionDeclarations: [{ name: 'run', parametersJsonSchema: { type: 'object' } }] }],
+      contents: [{ role: 'user', parts: [{ text: 'list files' }] }],
+    });
+    expect(req.query.text).toContain('write ASCII pipe | directly, never LaTeX \\vert{}');
+  });
 });

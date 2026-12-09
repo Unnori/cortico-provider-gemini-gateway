@@ -235,6 +235,51 @@ describe('gateway quota querying', () => {
       });
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(restSnap.windows[0]?.remainingPercent).toBe(90);
+
+      // 4. Preserves 0.0001% precision in exactUsedPercent while keeping 0.1% usedPercent for UI bars.
+      const fineRest = parseQuotaResponse({
+        userTier: 'TIER_PRO',
+        usage: [
+          { budgetPoolType: 'GXU_FIVE_HOURLY', gxu: { pctUsed: 0.000272 } },
+          { budgetPoolType: 'GXU_WEEKLY', gxu: { pctUsed: 0.001094 } },
+        ],
+      }, 'https://robinfrontend-pa.googleapis.com/$rpc/assistant.mobile.robin.RobinService/GetUsageInfo?$alt=json');
+      expect(fineRest.windows).toEqual([
+        { id: 'fiveHour', poolType: 'GXU_FIVE_HOURLY', usedPercent: 0, remainingPercent: 100, exactUsedPercent: 0.0272 },
+        { id: 'weekly', poolType: 'GXU_WEEKLY', usedPercent: 0.1, remainingPercent: 99.9, exactUsedPercent: 0.1094 },
+      ]);
+
+      const fineRow5h = Buffer.concat([encodeFloat32Field(2, 0.000272), stringField(3, '5-hour usage')]);
+      const fineRowWeekly = Buffer.concat([encodeFloat32Field(2, 0.001094), stringField(3, 'Weekly usage')]);
+      const fineGroup = Buffer.concat([varintField(1, 1), lengthDelimited(2, fineRow5h), lengthDelimited(2, fineRowWeekly)]);
+      const fineGrpcBody = Buffer.concat([varintField(2, 2), lengthDelimited(3, fineGroup)]);
+      const fineGrpcServer = http2.createServer();
+      fineGrpcServer.on('stream', stream => {
+        stream.resume();
+        stream.on('end', () => {
+          stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+          stream.write(frameGrpcMessage(fineGrpcBody));
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+          stream.end();
+        });
+      });
+      await new Promise<void>(resolve => fineGrpcServer.listen(0, '127.0.0.1', resolve));
+      try {
+        const fineAddr = fineGrpcServer.address();
+        if (!fineAddr || typeof fineAddr === 'string') throw new Error('Expected TCP address');
+        const fineGrpc = await queryGatewayQuota({
+          baseUrl: 'https://robinfrontend-pa.googleapis.com',
+          protocol: 'robin',
+          auth: { accessToken: async () => 'tok-fine' },
+          connectHttp2: () => Promise.resolve(http2.connect(`http://127.0.0.1:${fineAddr.port}`)),
+        });
+        expect(fineGrpc.windows[0]?.usedPercent).toBe(0);
+        expect(fineGrpc.windows[0]?.exactUsedPercent).toBe(0.0272);
+        expect(fineGrpc.windows[1]?.usedPercent).toBe(0.1);
+        expect(fineGrpc.windows[1]?.exactUsedPercent).toBe(0.1094);
+      } finally {
+        await new Promise<void>(resolve => fineGrpcServer.close(() => resolve()));
+      }
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

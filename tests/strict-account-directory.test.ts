@@ -153,17 +153,22 @@ describe('next-generation Robin account preferences', () => {
     const ctrl = setup(['A']);
     vi.spyOn(robin, 'queryRobinUserStatus').mockResolvedValue(status(3, true));
     await ctrl.queryUserStatus(accepting, host, undefined, true, 'A');
-    const rpc = vi.spyOn(robin, 'streamRobinGrpc').mockImplementationOnce(async function* (options) {
+    const failAttempt = async function* (options: robin.StreamRobinGrpcOptions) {
       if (detail === 'upstream deadline') options.onStreamSummary?.({
         sawCompleted: false, sawGrpcStatusOk: false, endedByIdleTimeout: false, endedByDeadline: 'upstream',
       });
       throw new GatewayError(code, 'generation', { detail });
-    }).mockImplementation(async function* (options) {
+    };
+    const retriesTransport502 = code === 502 && !blocked;
+    const rpc = vi.spyOn(robin, 'streamRobinGrpc').mockImplementationOnce(failAttempt);
+    if (retriesTransport502) rpc.mockImplementationOnce(failAttempt);
+    rpc.mockImplementation(async function* (options) {
       yield { text: 'Next turn', completed: true };
       options.onStreamSummary?.({ sawCompleted: true, sawGrpcStatusOk: true, endedByIdleTimeout: false });
     });
     const client = new GatewayClient({
       ...configuration(accepting), generationEndpoint: robin.ROBIN_GRPC_PROCESS_QUERY,
+      robinTransientRetryDelayMs: 0,
       auth: {
         accessToken: async () => 'A', accessTokenFor: async id => id,
         selectAccounts: () => ctrl.pickStrictRobinAccounts(accepting, host, 'failover', neon),
@@ -182,7 +187,7 @@ describe('next-generation Robin account preferences', () => {
     expect(ctrl.isAccountCoolingDown('A')).toBe(blocked);
     if (blocked) await expect(turn()).rejects.toMatchObject({ status: 503 });
     else await expect(turn()).resolves.toBe('Next turn');
-    expect(rpc).toHaveBeenCalledTimes(blocked ? 1 : 2);
+    expect(rpc).toHaveBeenCalledTimes(blocked ? 1 : retriesTransport502 ? 3 : 2);
   });
 
   it('switches only after an accepted change, prefers the last usable account if both are demoted, and leaves hard limits in force', async () => {

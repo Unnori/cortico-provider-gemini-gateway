@@ -1,6 +1,6 @@
 {
   "name": "cortico-provider-gemini-gateway",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "type": "module",
   "description": "【警示：含非 Google 官方 API 方案，使用可能导致账号受限、停用甚至永久封禁】亦支持官方 Gemini API Key，提供多号调度与双窗口额度看板。",
   "author": "云纪 & 云洄",
@@ -54,13 +54,14 @@
       "unofficial-api"
     ],
     "describe": "describe.json",
-    "webUiClient": "dist/webui.js",
-    "webUiStyle": "dist/webui.css"
+    "webUiClient": "dist/webui-b825a8914da5.js",
+    "webUiStyle": "dist/webui-c59de5044135.css"
   },
   "files": [
     "assets",
+    "dist/webui-b825a8914da5.js",
+    "dist/webui-c59de5044135.css",
     "src",
-    "dist",
     "resources",
     "describe.json",
     "README.md",
@@ -70,7 +71,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build:webui": "esbuild src/webui/client.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/webui.js && node -e \"import('node:fs').then(f=>f.copyFileSync('src/webui/style.css','dist/webui.css'))\"",
+    "build:webui": "node scripts/build-webui.mjs",
     "typecheck": "tsc --noEmit",
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",

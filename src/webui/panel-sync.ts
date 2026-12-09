@@ -7,6 +7,7 @@ export type PanelSyncEvent =
   | { kind: 'quota-bar-mode'; instanceName: string; mode: QuotaBarMode }
   | { kind: 'routing'; instanceName: string; routing: AccountRoutingMode }
   | { kind: 'quota'; instanceName: string; source: 'auth' | 'quota' }
+  | { kind: 'telemetry'; instanceName: string; enabled: boolean }
   | { kind: 'gateway'; instanceName: string; protocol: GatewayProtocol; isOfficialGemini: boolean; authMode: AuthMode; authEnabled: boolean };
 
 const listeners = new Set<(ev: PanelSyncEvent) => void>();

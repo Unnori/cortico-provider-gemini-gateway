@@ -132,6 +132,9 @@ var modelSettingsPanel = {
     const statefulTitle = en ? "Stateful temporary-session continuation" : zhHant ? "\u540C\u6703\u8A71\u589E\u91CF\u7E8C\u63A5" : "\u540C\u4F1A\u8BDD\u589E\u91CF\u7EED\u63A5";
     const statefulBadgeText = "Beta";
     const statefulHint = en ? "Reuses a temporary Robin session on append-only turns to save quota with zero web history; auto cold-rotates on drift, expiry, failover, or <=10% 5h quota." : zhHant ? "\u524D\u7DB4\u8207\u6B77\u53F2\u56B4\u683C\u53EA\u8FFD\u52A0\u6642\u5FA9\u7528\u7121\u75D5\u6703\u8A71\u4EE5\u547D\u4E2D\u71B1\u5FEB\u53D6\u7701\u984D\uFF0C\u4E0D\u7559\u7DB2\u9801\u7D00\u9304\uFF1B\u6F02\u79FB\u3001\u904E\u671F\u3001\u5207\u865F\u6216 5h \u2264 10% \u6642\u81EA\u52D5\u51B7\u91CD\u5EFA\u3002" : "\u524D\u7F00\u4E0E\u5386\u53F2\u4E25\u683C\u53EA\u8FFD\u52A0\u65F6\u590D\u7528\u65E0\u75D5\u4F1A\u8BDD\u4EE5\u547D\u4E2D\u70ED\u7F13\u5B58\u7701\u989D\uFF0C\u4E0D\u7559\u7F51\u9875\u8BB0\u5F55\uFF1B\u6F02\u79FB\u3001\u8FC7\u671F\u3001\u5207\u53F7\u6216 5h \u2264 10% \u65F6\u81EA\u52A8\u51B7\u91CD\u5EFA\u3002";
+    const telemetryTitle = en ? "Local quota delta telemetry" : zhHant ? "\u672C\u6A5F\u984D\u5EA6\u5FEB\u7167\u5C0D\u7167" : "\u672C\u5730\u989D\u5EA6\u5FEB\u7167\u5BF9\u7167";
+    const telemetryBadgeText = en ? "Local" : zhHant ? "\u672C\u6A5F" : "\u672C\u5730";
+    const telemetryHint = en ? "Logs post-turn GetUsageInfo percentage deltas with session reuse state in stateDir; excludes keys, emails, and prompts." : zhHant ? "\u56DE\u5408\u7D50\u675F\u5F8C\u65BC stateDir \u975E\u540C\u6B65\u8A18\u9304 GetUsageInfo \u767E\u5206\u6BD4\u8B8A\u5316\u8207\u7E8C\u63A5\u5C0D\u7167\uFF0C\u4E0D\u542B\u5BC6\u9470\u3001\u4FE1\u7BB1\u8207\u63D0\u793A\u8A5E\u3002" : "\u56DE\u5408\u7ED3\u675F\u540E\u5728 stateDir \u5F02\u6B65\u8BB0\u5F55 GetUsageInfo \u767E\u5206\u6BD4\u53D8\u5316\u4E0E\u7EED\u63A5\u5BF9\u7167\uFF0C\u4E0D\u542B\u5BC6\u94A5\u3001\u90AE\u7BB1\u4E0E\u63D0\u793A\u8BCD\u3002";
     const advanced = ui.h("details", "ggw-details pricing-rules");
     const raw = ui.textarea({ rows: 10, cls: "mono" });
     raw.setAttribute("aria-label", en ? "Full pricing rules" : "\u5B8C\u6574\u8BA1\u4EF7\u89C4\u5219");
@@ -460,7 +463,7 @@ var modelSettingsPanel = {
           historyMediaBox.append(head, seg, desc);
         }
         mirror.replaceChildren();
-        if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean" || typeof next.robinStatefulSession === "boolean") {
+        if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean" || typeof next.robinStatefulSession === "boolean" || typeof next.robinQuotaTelemetry === "boolean") {
           const optionList = ui.h("div", "ggw-option-list");
           const addOptionRow = (opts2) => {
             const row = ui.h("div", "ggw-option-row");
@@ -489,6 +492,15 @@ var modelSettingsPanel = {
               badge: { text: statefulBadgeText, tone: "primary" },
               checked: next.robinStatefulSession,
               method: "robin-session-save"
+            });
+          }
+          if (typeof next.robinQuotaTelemetry === "boolean") {
+            addOptionRow({
+              title: telemetryTitle,
+              desc: telemetryHint,
+              badge: { text: telemetryBadgeText },
+              checked: next.robinQuotaTelemetry,
+              method: "quota-telemetry-save"
             });
           }
           if (typeof next.estimateRobinTokens === "boolean") {
@@ -688,6 +700,9 @@ var modelSettingsPanel = {
           if (seq === mutationSeq) {
             fingerprint = "";
             paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            if (method === "quota-telemetry-save") {
+              broadcastPanelSync({ kind: "telemetry", instanceName: name, enabled: next.robinQuotaTelemetry === true });
+            }
             status.textContent = en ? "Connection draft updated (click Save below)" : "\u5DF2\u66F4\u65B0\u7AEF\u70B9\u8349\u7A3F\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
             status.classList.remove("bad");
           }
@@ -774,20 +789,1530 @@ var modelSettingsPanel = {
         void refresh();
       }
     }, ctx.signal);
+    let lastActivateRefresh = 0;
+    const refreshOnActivate = () => {
+      if (ctx.signal.aborted || typeof document !== "undefined" && document.hidden) return;
+      const now = Date.now();
+      if (now - lastActivateRefresh < 5e3) return;
+      lastActivateRefresh = now;
+      void refresh();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", refreshOnActivate, { signal: ctx.signal });
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", refreshOnActivate, { signal: ctx.signal });
+    }
     raw.addEventListener("input", () => {
       jsonDirty = true;
     }, { signal: ctx.signal });
     ctx.guardLeave(() => jsonDirty || rateDirty ? en ? "Unapplied model setting changes" : "\u6A21\u578B\u8BA1\u4EF7\u4FEE\u6539\u5C1A\u672A\u5E94\u7528" : null);
     bindHostControls();
-    await refresh();
+    void refresh();
     ctx.interval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void refresh();
-    }, 1e3);
+    }, 3e4);
   }
 };
 
+// src/webui/icons-data.ts
+var PHOSPHOR_ICONS = {
+  "arrows-clockwise": [["M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z", "0.2"], ["M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z"]],
+  "calendar-dots": [["M216,48V88H40V48a8,8,0,0,1,8-8H208A8,8,0,0,1,216,48Z", "0.2"], ["M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Zm-68-76a12,12,0,1,1-12-12A12,12,0,0,1,140,132Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,184,132ZM96,172a12,12,0,1,1-12-12A12,12,0,0,1,96,172Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,140,172Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,184,172Z"]],
+  "caret-left": [["M160,48V208L80,128Z", "0.2"], ["M163.06,40.61a8,8,0,0,0-8.72,1.73l-80,80a8,8,0,0,0,0,11.32l80,80A8,8,0,0,0,168,208V48A8,8,0,0,0,163.06,40.61ZM152,188.69,91.31,128,152,67.31Z"]],
+  "caret-right": [["M176,128,96,208V48Z", "0.2"], ["M181.66,122.34l-80-80A8,8,0,0,0,88,48V208a8,8,0,0,0,13.66,5.66l80-80A8,8,0,0,0,181.66,122.34ZM104,188.69V67.31L164.69,128Z"]],
+  "chart-line-up": [["M224,64V208H32V48H208A16,16,0,0,1,224,64Z", "0.2"], ["M232,208a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V48a8,8,0,0,1,16,0V156.69l50.34-50.35a8,8,0,0,1,11.32,0L128,132.69,180.69,80H160a8,8,0,0,1,0-16h40a8,8,0,0,1,8,8v40a8,8,0,0,1-16,0V91.31l-58.34,58.35a8,8,0,0,1-11.32,0L96,123.31l-56,56V200H224A8,8,0,0,1,232,208Z"]],
+  "clock-countdown": [["M224,128a96,96,0,1,1-96-96A96,96,0,0,1,224,128Z", "0.2"], ["M232,136.66A104.12,104.12,0,1,1,119.34,24,8,8,0,0,1,120.66,40,88.12,88.12,0,1,0,216,135.34,8,8,0,0,1,232,136.66ZM120,72v56a8,8,0,0,0,8,8h56a8,8,0,0,0,0-16H136V72a8,8,0,0,0-16,0Zm40-24a12,12,0,1,0-12-12A12,12,0,0,0,160,48Zm36,24a12,12,0,1,0-12-12A12,12,0,0,0,196,72Zm24,36a12,12,0,1,0-12-12A12,12,0,0,0,220,108Z"]]
+};
+
+// src/webui/icons.ts
+var SVG_NS = "http://www.w3.org/2000/svg";
+function renderPathsSvg(doc, paths, size = 18, className = "") {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 256 256");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  if (className) svg.setAttribute("class", className);
+  for (const entry of paths) {
+    const path = doc.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", entry[0]);
+    if (entry.length > 1 && entry[1]) path.setAttribute("opacity", entry[1]);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+function svgIcon(doc, id, size = 18, className = "") {
+  return renderPathsSvg(doc, PHOSPHOR_ICONS[id], size, className);
+}
+
+// src/webui/quota-chart.ts
+var SVG_NS2 = "http://www.w3.org/2000/svg";
+var MAIN_CHART_W = 600;
+var MAIN_CHART_H = 200;
+var MAIN_PAD_L = 44;
+var MAIN_PAD_R = 16;
+var MAIN_PAD_T = 32;
+var MAIN_PAD_B = 26;
+var MAIN_PLOT_W = MAIN_CHART_W - MAIN_PAD_L - MAIN_PAD_R;
+var MIN_ZOOM_SPAN_5H_MS = 5 * 6e4;
+var MIN_ZOOM_SPAN_WEEKLY_MS = 30 * 6e4;
+var WHEEL_ZOOM_IN_FACTOR = 0.72;
+var clipSeq = 0;
+function pad2(n) {
+  return n < 10 ? `0${n}` : String(n);
+}
+function formatPct(value, maxDecimals = 2) {
+  if (!Number.isFinite(value)) return "0%";
+  const factor = 10 ** maxDecimals;
+  const rounded = Math.round(value * factor) / factor;
+  if (Math.abs(rounded) < 0.01 && value !== 0) {
+    return `${(Math.round(value * 1e4) / 1e4).toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}%`;
+  }
+  return `${Number(rounded.toFixed(maxDecimals))}%`;
+}
+function formatAxisPct(value, span) {
+  const decimals = span < 1.5 ? 2 : span < 8 ? 1 : 0;
+  return `${Number(value.toFixed(decimals))}%`;
+}
+function formatDeltaPct(value) {
+  if (value === null || !Number.isFinite(value)) return "\u2014";
+  const sign = value > 0 ? "+" : "";
+  return `${sign}${formatPct(value, 3)}`;
+}
+function formatDateTimeShort(ms) {
+  const d = new Date(ms);
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function formatDateShort(ms) {
+  const d = new Date(ms);
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+}
+function formatTimeShort(ms) {
+  const d = new Date(ms);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function formatWindowRange(startMs, endMs, period) {
+  const s = new Date(startMs);
+  const e = new Date(endMs);
+  if (period === "weekly") {
+    return `${formatDateShort(startMs)} \u2013 ${formatDateShort(endMs)}`;
+  }
+  const sameDay = s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth() && s.getDate() === e.getDate();
+  if (sameDay) {
+    return `${formatDateShort(startMs)} ${formatTimeShort(startMs)} \u2013 ${formatTimeShort(endMs)}`;
+  }
+  return `${formatDateTimeShort(startMs)} \u2013 ${formatDateTimeShort(endMs)}`;
+}
+function formatAxisTick(ts, period, viewSpanMs) {
+  if (period === "weekly" && viewSpanMs > 36 * 36e5) {
+    return formatDateShort(ts);
+  }
+  if (viewSpanMs > 18 * 36e5) {
+    return formatDateTimeShort(ts);
+  }
+  return formatTimeShort(ts);
+}
+function seriesColorVar(colorIndex) {
+  return `var(--ggw-series-${(colorIndex % 8 + 8) % 8})`;
+}
+function readPersistedOpen(storageKey, fallback) {
+  if (!storageKey) return fallback;
+  try {
+    const store = typeof window !== "undefined" ? window.localStorage : void 0;
+    if (!store) return fallback;
+    const raw = store.getItem(`ggw:qh-open:${storageKey}`);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+  }
+  return fallback;
+}
+function writePersistedOpen(storageKey, open) {
+  if (!storageKey) return;
+  try {
+    const store = typeof window !== "undefined" ? window.localStorage : void 0;
+    store?.setItem(`ggw:qh-open:${storageKey}`, open ? "1" : "0");
+  } catch {
+  }
+}
+function computeYDomain(series, showRemaining, yMode, viewStartMs, viewEndMs) {
+  if (yMode === "full") return { yMin: 0, yMax: 100 };
+  const inView = [];
+  const allVals = [];
+  for (const s of series) {
+    for (const pt of s.points) {
+      const val = Math.min(Math.max(showRemaining ? pt.remainingPct : pt.usedPct, 0), 100);
+      allVals.push(val);
+      if (pt.ts >= viewStartMs && pt.ts <= viewEndMs) {
+        inView.push(val);
+      }
+    }
+  }
+  const source = inView.length > 0 ? inView : allVals;
+  if (!source.length) return { yMin: 0, yMax: 100 };
+  const rawMin = Math.min(...source);
+  const rawMax = Math.max(...source);
+  const rawSpan = rawMax - rawMin;
+  const pad = rawSpan < 0.2 ? 0.25 : rawSpan < 2 ? Math.max(rawSpan * 0.28, 0.35) : Math.max(rawSpan * 0.2, 1.2);
+  let yMin = Math.max(0, rawMin - pad);
+  let yMax = Math.min(100, rawMax + pad);
+  if (yMax - yMin < 0.5) {
+    if (yMax >= 99.8) yMin = Math.max(0, yMax - 0.5);
+    else if (yMin <= 0.2) yMax = Math.min(100, yMin + 0.5);
+    else {
+      const mid = (yMin + yMax) / 2;
+      yMin = Math.max(0, mid - 0.25);
+      yMax = Math.min(100, mid + 0.25);
+    }
+  }
+  const span = yMax - yMin;
+  const step = span < 1.5 ? 0.1 : span < 6 ? 0.5 : span < 20 ? 1 : 5;
+  yMin = Math.max(0, Math.floor(yMin / step) * step);
+  yMax = Math.min(100, Math.ceil(yMax / step) * step);
+  if (yMax <= yMin) {
+    yMin = 0;
+    yMax = 100;
+  }
+  return { yMin, yMax };
+}
+function computeDataBounds(series, windowStartMs, windowEndMs, minSpanMs) {
+  let minTs = Infinity;
+  let maxTs = -Infinity;
+  for (const s of series) {
+    for (const pt of s.points) {
+      if (pt.ts < minTs) minTs = pt.ts;
+      if (pt.ts > maxTs) maxTs = pt.ts;
+    }
+  }
+  if (!Number.isFinite(minTs) || !Number.isFinite(maxTs)) return void 0;
+  const rawSpan = Math.max(0, maxTs - minTs);
+  const pad = Math.max(rawSpan * 0.2, minSpanMs / 2);
+  let startMs = Math.max(windowStartMs, minTs - pad);
+  let endMs = Math.min(windowEndMs, maxTs + pad);
+  if (endMs - startMs < minSpanMs) {
+    const center = (startMs + endMs) / 2;
+    startMs = Math.max(windowStartMs, center - minSpanMs / 2);
+    endMs = Math.min(windowEndMs, startMs + minSpanMs);
+    startMs = Math.max(windowStartMs, endMs - minSpanMs);
+  }
+  return { startMs, endMs };
+}
+function svgEl(doc, tag, attrs) {
+  const el = doc.createElementNS(SVG_NS2, tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+  }
+  return el;
+}
+function createQuotaHistoryView(options) {
+  const { ui, signal, language, storageKey } = options;
+  const en = language === "en";
+  const zhHant = language === "zh-Hant";
+  const pick = (zh, hant, english) => en ? english : zhHant ? hant : zh;
+  const doc = document;
+  let barMode = options.initialBarMode;
+  let yScaleMode = "auto";
+  let subMetricOverride = null;
+  let lastAccountScope = "";
+  let lastData;
+  let lastWindowKey = "";
+  let viewStartMs;
+  let viewEndMs;
+  let busy = false;
+  let needsBodyPaint = false;
+  const hiddenTags = /* @__PURE__ */ new Set();
+  let renderAbort;
+  let chartRenderAbort;
+  let dragState;
+  signal.addEventListener("abort", () => {
+    renderAbort?.abort();
+    chartRenderAbort?.abort();
+  }, { once: true });
+  const card = ui.h("details", "ggw-qh-card");
+  card.hidden = true;
+  card.open = readPersistedOpen(storageKey, options.defaultOpen === true);
+  const summary = ui.h("summary", "ggw-qh-summary");
+  const summaryLead = ui.h("span", "ggw-qh-title-wrap");
+  const caretIcon = svgIcon(doc, "caret-right", 12, "ggw-qh-caret");
+  const titleIcon = svgIcon(doc, "chart-line-up", 15, "ggw-qh-icon");
+  const titleText = ui.h("span", "ggw-qh-title", pick("\u989D\u5EA6\u53D8\u5316\u66F2\u7EBF", "\u984D\u5EA6\u8B8A\u5316\u66F2\u7DDA", "Quota Trajectory"));
+  summaryLead.append(caretIcon, titleIcon, titleText);
+  const summaryMeta = ui.h("span", "ggw-qh-summary-meta");
+  summary.append(summaryLead, summaryMeta);
+  const body = ui.h("div", "ggw-qh-body");
+  const toolbar = ui.h("div", "ggw-qh-toolbar");
+  const periodSeg = ui.h("div", "ggw-seg");
+  periodSeg.setAttribute("role", "radiogroup");
+  periodSeg.setAttribute("aria-label", pick("\u7EDF\u8BA1\u5468\u671F", "\u7D71\u8A08\u9031\u671F", "Quota window period"));
+  const makePeriodBtn = (period, iconId, label) => {
+    const btn = ui.h("button", "ggw-seg-btn ggw-qh-seg-btn");
+    btn.type = "button";
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("data-period", period);
+    btn.append(svgIcon(doc, iconId, 13, "ggw-qh-btn-icon"), ui.h("span", "", label));
+    btn.addEventListener("click", () => {
+      if (busy || lastData?.period === period) return;
+      options.onPeriodChange(period);
+    }, { signal });
+    return btn;
+  };
+  const fiveHourBtn = makePeriodBtn("fiveHour", "clock-countdown", pick("5 \u5C0F\u65F6", "5 \u5C0F\u6642", "5-hour"));
+  const weeklyBtn = makePeriodBtn("weekly", "calendar-dots", pick("\u5468", "\u9031", "Weekly"));
+  periodSeg.append(fiveHourBtn, weeklyBtn);
+  const rightTools = ui.h("div", "ggw-qh-tools-right");
+  const yScaleSeg = ui.h("div", "ggw-seg");
+  yScaleSeg.setAttribute("role", "radiogroup");
+  yScaleSeg.setAttribute("aria-label", pick("\u7EB5\u8F74\u7F29\u653E\u6A21\u5F0F", "\u7E31\u8EF8\u7E2E\u653E\u6A21\u5F0F", "Y-axis scale mode"));
+  const makeYModeBtn = (mode, label) => {
+    const btn = ui.h("button", "ggw-seg-btn ggw-qh-seg-btn");
+    btn.type = "button";
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("data-yscale", mode);
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      if (yScaleMode === mode) return;
+      yScaleMode = mode;
+      if (lastData) paint(lastData);
+    }, { signal });
+    return btn;
+  };
+  const yAutoBtn = makeYModeBtn("auto", pick("\u81EA\u9002\u5E94", "\u81EA\u9069\u61C9", "Auto"));
+  const yFullBtn = makeYModeBtn("full", "0\u2013100%");
+  yScaleSeg.append(yAutoBtn, yFullBtn);
+  const focusBtn = ui.h("button", "ggw-qh-text-btn", pick("\u805A\u7126\u6570\u636E", "\u805A\u7126\u8CC7\u6599", "Fit data"));
+  focusBtn.type = "button";
+  focusBtn.hidden = true;
+  focusBtn.title = pick("\u7F29\u653E\u65F6\u95F4\u8F74\u5230\u5B9E\u9645\u91C7\u6837\u533A\u95F4", "\u7E2E\u653E\u6642\u9593\u8EF8\u81F3\u5BE6\u969B\u63A1\u6A23\u5340\u9593", "Zoom time axis to active data range");
+  focusBtn.addEventListener("click", () => {
+    if (!lastData) return;
+    const visible = lastData.series.filter((s) => !hiddenTags.has(s.accountTag));
+    const minSpan = lastData.period === "weekly" ? MIN_ZOOM_SPAN_WEEKLY_MS : MIN_ZOOM_SPAN_5H_MS;
+    const bounds = computeDataBounds(visible, lastData.windowStartMs, lastData.windowEndMs, minSpan);
+    if (!bounds) return;
+    viewStartMs = bounds.startMs;
+    viewEndMs = bounds.endMs;
+    paint(lastData);
+  }, { signal });
+  const resetZoomBtn = ui.h("button", "ggw-qh-text-btn", pick("1x \u8FD8\u539F", "1x \u9084\u539F", "1x Reset"));
+  resetZoomBtn.type = "button";
+  resetZoomBtn.hidden = true;
+  resetZoomBtn.title = pick("\u8FD8\u539F\u81F3\u5B8C\u6574\u5468\u671F\u89C6\u56FE", "\u9084\u539F\u81F3\u5B8C\u6574\u9031\u671F\u6AA2\u8996", "Reset zoom to full cycle");
+  resetZoomBtn.addEventListener("click", () => {
+    if (!lastData) return;
+    viewStartMs = lastData.windowStartMs;
+    viewEndMs = lastData.windowEndMs;
+    paint(lastData);
+  }, { signal });
+  rightTools.append(yScaleSeg, focusBtn, resetZoomBtn);
+  toolbar.append(periodSeg, rightTools);
+  const nav = ui.h("div", "ggw-qh-nav");
+  const prevBtn = ui.h("button", "ggw-qh-icon-btn");
+  prevBtn.type = "button";
+  prevBtn.setAttribute("aria-label", pick("\u4E0A\u4E00\u5468\u671F", "\u4E0A\u4E00\u9031\u671F", "Previous window"));
+  prevBtn.title = pick("\u67E5\u770B\u4E0A\u4E00\u5468\u671F", "\u6AA2\u8996\u4E0A\u4E00\u9031\u671F", "View previous window");
+  prevBtn.append(svgIcon(doc, "caret-left", 14));
+  prevBtn.addEventListener("click", () => {
+    if (!busy && lastData?.hasOlder) options.onNavigate(1);
+  }, { signal });
+  const rangeBox = ui.h("div", "ggw-qh-range");
+  const rangeText = ui.h("span", "ggw-qh-range-text");
+  const rangeBadge = ui.h("span", "ggw-tag");
+  rangeBox.append(rangeText, rangeBadge);
+  const nextBtn = ui.h("button", "ggw-qh-icon-btn");
+  nextBtn.type = "button";
+  nextBtn.setAttribute("aria-label", pick("\u4E0B\u4E00\u5468\u671F", "\u4E0B\u4E00\u9031\u671F", "Next window"));
+  nextBtn.title = pick("\u67E5\u770B\u4E0B\u4E00\u5468\u671F", "\u6AA2\u8996\u4E0B\u4E00\u9031\u671F", "View newer window");
+  nextBtn.append(svgIcon(doc, "caret-right", 14));
+  nextBtn.addEventListener("click", () => {
+    if (!busy && lastData?.hasNewer) options.onNavigate(-1);
+  }, { signal });
+  const refreshBtn = ui.h("button", "ggw-qh-icon-btn");
+  refreshBtn.type = "button";
+  refreshBtn.setAttribute("aria-label", pick("\u5237\u65B0\u66F2\u7EBF", "\u91CD\u65B0\u6574\u7406\u66F2\u7DDA", "Refresh chart"));
+  refreshBtn.title = pick("\u5237\u65B0\u672C\u5730\u989D\u5EA6\u66F2\u7EBF", "\u91CD\u65B0\u6574\u7406\u672C\u6A5F\u984D\u5EA6\u66F2\u7DDA", "Refresh local quota history");
+  refreshBtn.append(svgIcon(doc, "arrows-clockwise", 14));
+  refreshBtn.addEventListener("click", () => {
+    if (!busy) options.onRefresh();
+  }, { signal });
+  const navRight = ui.h("div", "ggw-qh-nav-actions");
+  navRight.append(nextBtn, refreshBtn);
+  nav.append(prevBtn, rangeBox, navRight);
+  const legend = ui.h("div", "ggw-qh-legend");
+  const chartHost = ui.h("div", "ggw-qh-chart-wrap");
+  const inspector = ui.h("div", "ggw-qh-inspector");
+  const subBar = ui.h("div", "ggw-qh-sub-bar");
+  const subHint = ui.h("span", "ggw-qh-sub-hint");
+  const subMetricSeg = ui.h("div", "ggw-seg");
+  subMetricSeg.setAttribute("role", "radiogroup");
+  subMetricSeg.setAttribute("aria-label", pick("\u65F6\u6BB5\u5206\u5E03\u53E3\u5F84", "\u6642\u6BB5\u5206\u4F48\u53E3\u5F91", "Distribution metric"));
+  const makeSubMetricBtn = (metric, label) => {
+    const btn = ui.h("button", "ggw-seg-btn ggw-qh-seg-btn");
+    btn.type = "button";
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("data-submetric", metric);
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      if (!lastData) return;
+      subMetricOverride = metric;
+      paint(lastData);
+    }, { signal });
+    return btn;
+  };
+  const subTurnsBtn = makeSubMetricBtn("turns", pick("\u8F6E\u6570", "\u8F2A\u6578", "Turns"));
+  const subPctBtn = makeSubMetricBtn("pct", pick("\u989D\u5EA6 %", "\u984D\u5EA6 %", "Quota %"));
+  subMetricSeg.append(subTurnsBtn, subPctBtn);
+  subBar.append(subHint, subMetricSeg);
+  const subChartsHost = ui.h("div", "ggw-qh-subgrid");
+  const emptyNote = ui.h("p", "ggw-desc ggw-qh-empty");
+  emptyNote.hidden = true;
+  body.append(toolbar, nav, legend, chartHost, inspector, subBar, subChartsHost, emptyNote);
+  card.append(summary, body);
+  card.addEventListener("toggle", () => {
+    writePersistedOpen(storageKey, card.open);
+    if (card.open && needsBodyPaint && lastData) {
+      needsBodyPaint = false;
+      paint(lastData);
+    }
+  }, { signal });
+  chartHost.addEventListener("wheel", (rawEv) => {
+    if (!lastData || !lastData.series.length || !card.open) return;
+    const ev = rawEv;
+    if (typeof ev.deltaY !== "number" || ev.deltaY === 0) return;
+    ev.preventDefault?.();
+    const rect = typeof chartHost.getBoundingClientRect === "function" ? chartHost.getBoundingClientRect() : { left: 0, width: MAIN_CHART_W };
+    const width = rect.width > 0 ? rect.width : MAIN_CHART_W;
+    const svgX = ((ev.clientX ?? rect.left + width / 2) - rect.left) * (MAIN_CHART_W / width);
+    const cursorRatio = (svgX - MAIN_PAD_L) / MAIN_PLOT_W;
+    applyWheelZoom(lastData, ev.deltaY, cursorRatio);
+  }, { signal, passive: false });
+  chartHost.addEventListener("dblclick", () => {
+    if (!lastData || !currentViewport(lastData).isZoomed) return;
+    viewStartMs = lastData.windowStartMs;
+    viewEndMs = lastData.windowEndMs;
+    paintMainChartViewport(lastData);
+  }, { signal });
+  chartHost.addEventListener("pointerdown", (rawEv) => {
+    if (!lastData || !lastData.series.length || !card.open) return;
+    const ev = rawEv;
+    const vp = currentViewport(lastData);
+    if (!vp.isZoomed || ev.button !== void 0 && ev.button !== 0) return;
+    ev.preventDefault?.();
+    const rect = typeof chartHost.getBoundingClientRect === "function" ? chartHost.getBoundingClientRect() : { width: MAIN_CHART_W };
+    const width = rect.width > 0 ? rect.width : MAIN_CHART_W;
+    const plotPx = width * (MAIN_PLOT_W / MAIN_CHART_W);
+    if (plotPx <= 0) return;
+    dragState = {
+      pointerId: ev.pointerId ?? 1,
+      startX: ev.clientX,
+      baseStart: vp.startMs,
+      baseEnd: vp.endMs,
+      plotPx
+    };
+    chartHost.classList.add("is-panning");
+    try {
+      chartHost.setPointerCapture?.(dragState.pointerId);
+    } catch {
+    }
+  }, { signal });
+  chartHost.addEventListener("pointermove", (rawEv) => {
+    if (!dragState || !lastData) return;
+    const ev = rawEv;
+    if (ev.pointerId !== void 0 && ev.pointerId !== dragState.pointerId) return;
+    if (ev.pointerType === "mouse" && typeof ev.buttons === "number" && (ev.buttons & 1) === 0) {
+      endDrag();
+      return;
+    }
+    const dx = ev.clientX - dragState.startX;
+    const span = dragState.baseEnd - dragState.baseStart;
+    const shiftMs = -(dx / dragState.plotPx) * span;
+    let nextStart = dragState.baseStart + shiftMs;
+    let nextEnd = dragState.baseEnd + shiftMs;
+    if (nextStart < lastData.windowStartMs) {
+      nextStart = lastData.windowStartMs;
+      nextEnd = Math.min(lastData.windowEndMs, nextStart + span);
+    }
+    if (nextEnd > lastData.windowEndMs) {
+      nextEnd = lastData.windowEndMs;
+      nextStart = Math.max(lastData.windowStartMs, nextEnd - span);
+    }
+    if (nextStart === viewStartMs && nextEnd === viewEndMs) return;
+    viewStartMs = nextStart;
+    viewEndMs = nextEnd;
+    paintMainChartViewport(lastData);
+  }, { signal });
+  const endDrag = () => {
+    if (!dragState) return;
+    const pid = dragState.pointerId;
+    dragState = void 0;
+    chartHost.classList.remove("is-panning");
+    try {
+      chartHost.releasePointerCapture?.(pid);
+    } catch {
+    }
+    if (lastData) updateControls(lastData);
+  };
+  chartHost.addEventListener("pointerup", endDrag, { signal });
+  chartHost.addEventListener("pointercancel", endDrag, { signal });
+  chartHost.addEventListener("lostpointercapture", endDrag, { signal });
+  chartHost.addEventListener("dragstart", (ev) => {
+    ev.preventDefault?.();
+  }, { signal });
+  function currentViewport(data) {
+    const fullStart = data.windowStartMs;
+    const fullEnd = Math.max(fullStart + 1, data.windowEndMs);
+    const fullSpan = fullEnd - fullStart;
+    const startMs = viewStartMs !== void 0 ? Math.min(Math.max(viewStartMs, fullStart), fullEnd - 1) : fullStart;
+    const endMs = viewEndMs !== void 0 ? Math.min(Math.max(viewEndMs, startMs + 1), fullEnd) : fullEnd;
+    const isZoomed = endMs - startMs < fullSpan * 0.995;
+    return { startMs, endMs, isZoomed };
+  }
+  function updateControls(data) {
+    const activePeriod = data?.period ?? "fiveHour";
+    fiveHourBtn.classList.toggle("is-active", activePeriod === "fiveHour");
+    fiveHourBtn.setAttribute("aria-checked", activePeriod === "fiveHour" ? "true" : "false");
+    weeklyBtn.classList.toggle("is-active", activePeriod === "weekly");
+    weeklyBtn.setAttribute("aria-checked", activePeriod === "weekly" ? "true" : "false");
+    yAutoBtn.classList.toggle("is-active", yScaleMode === "auto");
+    yAutoBtn.setAttribute("aria-checked", yScaleMode === "auto" ? "true" : "false");
+    yFullBtn.classList.toggle("is-active", yScaleMode === "full");
+    yFullBtn.setAttribute("aria-checked", yScaleMode === "full" ? "true" : "false");
+    fiveHourBtn.disabled = busy;
+    weeklyBtn.disabled = busy;
+    prevBtn.disabled = busy || !data?.hasOlder;
+    nextBtn.disabled = busy || !data?.hasNewer;
+    refreshBtn.disabled = busy;
+    if (data && data.series.length > 0) {
+      const vp = currentViewport(data);
+      resetZoomBtn.hidden = !vp.isZoomed;
+      const visible = data.series.filter((s) => !hiddenTags.has(s.accountTag));
+      const minSpan = data.period === "weekly" ? MIN_ZOOM_SPAN_WEEKLY_MS : MIN_ZOOM_SPAN_5H_MS;
+      const bounds = computeDataBounds(visible, data.windowStartMs, data.windowEndMs, minSpan);
+      const fullSpan = Math.max(1, data.windowEndMs - data.windowStartMs);
+      const tightBounds = bounds ? bounds.endMs - bounds.startMs < fullSpan * 0.72 : false;
+      const alreadyFocused = Boolean(
+        bounds && Math.abs(vp.startMs - bounds.startMs) < fullSpan * 0.04 && Math.abs(vp.endMs - bounds.endMs) < fullSpan * 0.04
+      );
+      focusBtn.hidden = !tightBounds || alreadyFocused;
+    } else {
+      resetZoomBtn.hidden = true;
+      focusBtn.hidden = true;
+    }
+  }
+  function filterBucketsByVisible(buckets) {
+    if (hiddenTags.size === 0) return buckets;
+    const filtered = buckets.map((b) => {
+      if (!b.segments) return { ...b };
+      const segs = b.segments.filter((s) => !hiddenTags.has(s.accountTag));
+      let deltaPct = 0;
+      let turns = 0;
+      for (const s of segs) {
+        deltaPct += s.deltaPct;
+        turns += s.turns;
+      }
+      return {
+        label: b.label,
+        ...b.startMs !== void 0 ? { startMs: b.startMs } : {},
+        ...b.endMs !== void 0 ? { endMs: b.endMs } : {},
+        deltaPct: Math.round(deltaPct * 1e4) / 1e4,
+        turns,
+        ...segs.length > 0 ? { segments: segs } : {}
+      };
+    });
+    let pctPeakIdx = -1;
+    let pctPeakVal = 0;
+    let turnsPeakIdx = -1;
+    let turnsPeakVal = 0;
+    let turnsTieDelta = -1;
+    for (let i = 0; i < filtered.length; i += 1) {
+      const b = filtered[i];
+      if (b.deltaPct > pctPeakVal) {
+        pctPeakVal = b.deltaPct;
+        pctPeakIdx = i;
+      }
+      if (b.turns > turnsPeakVal || b.turns > 0 && b.turns === turnsPeakVal && b.deltaPct > turnsTieDelta) {
+        turnsPeakVal = b.turns;
+        turnsTieDelta = b.deltaPct;
+        turnsPeakIdx = i;
+      }
+    }
+    if (pctPeakIdx >= 0 && pctPeakVal > 0) filtered[pctPeakIdx].isPeak = true;
+    if (turnsPeakIdx >= 0 && turnsPeakVal > 0) filtered[turnsPeakIdx].isTurnsPeak = true;
+    return filtered;
+  }
+  function computeVisibleContext(data) {
+    const visibleSeries = data.series.filter((s) => !hiddenTags.has(s.accountTag));
+    const multiVisible = visibleSeries.length > 1;
+    const usePrecomputed = hiddenTags.size === 0;
+    let tierBreakdown = [];
+    let mixedTiers = false;
+    if (usePrecomputed && data.summary.tierBreakdown !== void 0) {
+      tierBreakdown = data.summary.tierBreakdown;
+      mixedTiers = Boolean(data.summary.mixedTiers);
+    } else {
+      const hasKnown = visibleSeries.some((s) => Boolean(s.plan?.trim()));
+      if (hasKnown) {
+        const unknownLabel = pick("\u5176\u4ED6\u5957\u9910", "\u5176\u4ED6\u65B9\u6848", "Other");
+        const map = /* @__PURE__ */ new Map();
+        for (const s of visibleSeries) {
+          const tier = s.plan?.trim() || unknownLabel;
+          let g = map.get(tier);
+          if (!g) {
+            g = { tier, accountCount: 0, consumedPct: 0, turns: 0 };
+            map.set(tier, g);
+          }
+          g.accountCount += 1;
+          g.consumedPct = Math.round((g.consumedPct + s.windowConsumedPct) * 1e4) / 1e4;
+          g.turns += s.sampleTurns;
+        }
+        tierBreakdown = [...map.values()];
+        mixedTiers = tierBreakdown.length > 1;
+      }
+    }
+    const totalConsumedPct = usePrecomputed ? data.summary.totalConsumedPct : Math.round(visibleSeries.reduce((acc, s) => acc + s.windowConsumedPct, 0) * 1e4) / 1e4;
+    const totalTurns = usePrecomputed ? data.summary.totalTurns : visibleSeries.reduce((acc, s) => acc + s.sampleTurns, 0);
+    const continuedTurns = usePrecomputed ? data.summary.continuedTurns : visibleSeries.reduce((acc, s) => acc + s.continuedTurns, 0);
+    const coldTurns = usePrecomputed ? data.summary.coldTurns : visibleSeries.reduce((acc, s) => acc + s.coldTurns, 0);
+    const fallbackColdTurns = usePrecomputed ? data.summary.fallbackColdTurns : visibleSeries.reduce((acc, s) => acc + s.fallbackColdTurns, 0);
+    const periodBuckets = filterBucketsByVisible(data.periodBuckets);
+    const hourlyBuckets = filterBucketsByVisible(data.hourlyBuckets);
+    const pPct = periodBuckets.find((b) => b.isPeak);
+    const hPctIdx = hourlyBuckets.findIndex((b) => b.isPeak);
+    const pTurns = periodBuckets.find((b) => b.isTurnsPeak);
+    const hTurnsIdx = hourlyBuckets.findIndex((b) => b.isTurnsPeak);
+    const metric = subMetricOverride !== null ? subMetricOverride : mixedTiers && totalTurns > 0 ? "turns" : "pct";
+    return {
+      visibleSeries,
+      multiVisible,
+      mixedTiers,
+      tierBreakdown,
+      totalConsumedPct,
+      totalTurns,
+      continuedTurns,
+      coldTurns,
+      fallbackColdTurns,
+      periodBuckets,
+      hourlyBuckets,
+      ...pPct ? { peakPeriodPct: { label: pPct.label, deltaPct: pPct.deltaPct, turns: pPct.turns } } : {},
+      ...hPctIdx >= 0 ? {
+        peakHourPct: {
+          hour: hPctIdx,
+          label: `${pad2(hPctIdx)}:00`,
+          deltaPct: hourlyBuckets[hPctIdx].deltaPct,
+          turns: hourlyBuckets[hPctIdx].turns
+        }
+      } : {},
+      ...pTurns ? { peakPeriodTurns: { label: pTurns.label, deltaPct: pTurns.deltaPct, turns: pTurns.turns } } : {},
+      ...hTurnsIdx >= 0 ? {
+        peakHourTurns: {
+          hour: hTurnsIdx,
+          label: `${pad2(hTurnsIdx)}:00`,
+          deltaPct: hourlyBuckets[hTurnsIdx].deltaPct,
+          turns: hourlyBuckets[hTurnsIdx].turns
+        }
+      } : {},
+      metric
+    };
+  }
+  function formatTierSplit(breakdown, sep = " \xB7 ") {
+    return breakdown.slice(0, 3).map((t) => `${t.tier} -${formatPct(t.consumedPct, 1)}`).join(sep);
+  }
+  function updateSummaryMeta(data) {
+    if (!data.series.length) {
+      summaryMeta.textContent = !data.enabled && !data.hasAnyData ? pick("\u672A\u5F00\u542F\u672C\u5730\u5FEB\u7167", "\u672A\u958B\u555F\u672C\u6A5F\u5FEB\u7167", "Telemetry off") : pick("\u6682\u65E0\u91C7\u6837", "\u66AB\u7121\u63A1\u6A23", "No samples");
+      return;
+    }
+    const periodLabel = data.period === "weekly" ? pick("\u5468", "\u9031", "7d") : "5h";
+    if (data.summary.mixedTiers && data.summary.tierBreakdown?.length) {
+      const bits2 = [periodLabel];
+      if (data.summary.totalTurns > 0) {
+        bits2.push(pick(`${data.summary.totalTurns} \u8F6E`, `${data.summary.totalTurns} \u8F2A`, `${data.summary.totalTurns}t`));
+      }
+      bits2.push(formatTierSplit(data.summary.tierBreakdown, " / "));
+      summaryMeta.textContent = bits2.join(" \xB7 ");
+      return;
+    }
+    const consumed = formatPct(data.summary.totalConsumedPct);
+    const bits = [
+      `${periodLabel} \xB7 ${pick(`\u51C0\u8017 ${consumed}`, `\u6DE8\u8017 ${consumed}`, `-${consumed}`)}`
+    ];
+    if (data.summary.totalTurns > 0) {
+      bits.push(pick(`${data.summary.totalTurns} \u8F6E`, `${data.summary.totalTurns} \u8F2A`, `${data.summary.totalTurns}t`));
+    }
+    summaryMeta.textContent = bits.join(" \xB7 ");
+  }
+  function defaultSummaryText(data) {
+    const vis = computeVisibleContext(data);
+    const parts = [];
+    if (vis.mixedTiers && vis.tierBreakdown.length > 0) {
+      if (vis.totalTurns > 0) {
+        const reuseBits = [];
+        if (vis.continuedTurns > 0) {
+          reuseBits.push(pick(`\u7EED\u63A5 ${vis.continuedTurns}`, `\u7E8C\u63A5 ${vis.continuedTurns}`, `${vis.continuedTurns} cont.`));
+        }
+        if (vis.coldTurns > 0) {
+          reuseBits.push(pick(`\u51B7\u542F ${vis.coldTurns}`, `\u51B7\u555F ${vis.coldTurns}`, `${vis.coldTurns} cold`));
+        }
+        if (vis.fallbackColdTurns > 0) {
+          reuseBits.push(pick(`\u56DE\u9000 ${vis.fallbackColdTurns}`, `\u56DE\u9000 ${vis.fallbackColdTurns}`, `${vis.fallbackColdTurns} fallback`));
+        }
+        const turnsLabel = pick(`${vis.totalTurns} \u8F6E`, `${vis.totalTurns} \u8F2A`, `${vis.totalTurns} turns`);
+        parts.push(reuseBits.length ? `${turnsLabel}\uFF08${reuseBits.join(" / ")}\uFF09` : turnsLabel);
+      }
+      parts.push(formatTierSplit(vis.tierBreakdown, " \xB7 "));
+      if (vis.metric === "turns") {
+        if (data.period === "weekly" && vis.peakHourTurns) {
+          parts.push(pick(
+            `\u9AD8\u5CF0\u65F6\u6BB5 ${vis.peakHourTurns.label}\uFF08${vis.peakHourTurns.turns} \u8F6E\uFF09`,
+            `\u9AD8\u5CF0\u6642\u6BB5 ${vis.peakHourTurns.label}\uFF08${vis.peakHourTurns.turns} \u8F2A\uFF09`,
+            `Peak hour ${vis.peakHourTurns.label} (${vis.peakHourTurns.turns} turns)`
+          ));
+        } else if (vis.peakPeriodTurns) {
+          parts.push(pick(
+            `\u5CF0\u503C ${vis.peakPeriodTurns.label}\uFF08${vis.peakPeriodTurns.turns} \u8F6E\uFF09`,
+            `\u5CF0\u503C ${vis.peakPeriodTurns.label}\uFF08${vis.peakPeriodTurns.turns} \u8F2A\uFF09`,
+            `Peak ${vis.peakPeriodTurns.label} (${vis.peakPeriodTurns.turns} turns)`
+          ));
+        }
+      } else {
+        parts.push(pick("\u6DF7\u6863 % \u4EC5\u4F9B\u53C2\u8003", "\u6DF7\u6A94 % \u50C5\u4F9B\u53C3\u8003", "Mixed-tier % reference only"));
+      }
+    } else {
+      const consumed = formatPct(vis.totalConsumedPct);
+      parts.push(pick(`\u7A97\u53E3\u51C0\u8017 ${consumed}`, `\u8996\u7A97\u6DE8\u8017 ${consumed}`, `Window delta ${consumed}`));
+      if (vis.totalTurns > 0) {
+        const reuseBits = [];
+        if (vis.continuedTurns > 0) {
+          reuseBits.push(pick(`\u7EED\u63A5 ${vis.continuedTurns}`, `\u7E8C\u63A5 ${vis.continuedTurns}`, `${vis.continuedTurns} cont.`));
+        }
+        if (vis.coldTurns > 0) {
+          reuseBits.push(pick(`\u51B7\u542F ${vis.coldTurns}`, `\u51B7\u555F ${vis.coldTurns}`, `${vis.coldTurns} cold`));
+        }
+        if (vis.fallbackColdTurns > 0) {
+          reuseBits.push(pick(`\u56DE\u9000 ${vis.fallbackColdTurns}`, `\u56DE\u9000 ${vis.fallbackColdTurns}`, `${vis.fallbackColdTurns} fallback`));
+        }
+        const turnsLabel = pick(`${vis.totalTurns} \u8F6E`, `${vis.totalTurns} \u8F2A`, `${vis.totalTurns} turns`);
+        parts.push(reuseBits.length ? `${turnsLabel}\uFF08${reuseBits.join(" / ")}\uFF09` : turnsLabel);
+      }
+      if (vis.metric === "turns") {
+        if (data.period === "weekly" && vis.peakHourTurns) {
+          parts.push(pick(
+            `\u9AD8\u5CF0\u65F6\u6BB5 ${vis.peakHourTurns.label}\uFF08${vis.peakHourTurns.turns} \u8F6E\uFF09`,
+            `\u9AD8\u5CF0\u6642\u6BB5 ${vis.peakHourTurns.label}\uFF08${vis.peakHourTurns.turns} \u8F2A\uFF09`,
+            `Peak hour ${vis.peakHourTurns.label} (${vis.peakHourTurns.turns} turns)`
+          ));
+        } else if (vis.peakPeriodTurns) {
+          parts.push(pick(
+            `\u5CF0\u503C ${vis.peakPeriodTurns.label}\uFF08${vis.peakPeriodTurns.turns} \u8F6E\uFF09`,
+            `\u5CF0\u503C ${vis.peakPeriodTurns.label}\uFF08${vis.peakPeriodTurns.turns} \u8F2A\uFF09`,
+            `Peak ${vis.peakPeriodTurns.label} (${vis.peakPeriodTurns.turns} turns)`
+          ));
+        }
+      } else if (data.period === "weekly" && vis.peakHourPct) {
+        parts.push(pick(
+          `\u9AD8\u5CF0\u65F6\u6BB5 ${vis.peakHourPct.label}\uFF08+${formatPct(vis.peakHourPct.deltaPct)}\uFF09`,
+          `\u9AD8\u5CF0\u6642\u6BB5 ${vis.peakHourPct.label}\uFF08+${formatPct(vis.peakHourPct.deltaPct)}\uFF09`,
+          `Peak hour ${vis.peakHourPct.label} (+${formatPct(vis.peakHourPct.deltaPct)})`
+        ));
+      } else if (vis.peakPeriodPct) {
+        parts.push(pick(
+          `\u5CF0\u503C ${vis.peakPeriodPct.label}\uFF08+${formatPct(vis.peakPeriodPct.deltaPct)}\uFF09`,
+          `\u5CF0\u503C ${vis.peakPeriodPct.label}\uFF08+${formatPct(vis.peakPeriodPct.deltaPct)}\uFF09`,
+          `Peak ${vis.peakPeriodPct.label} (+${formatPct(vis.peakPeriodPct.deltaPct)})`
+        ));
+      }
+    }
+    if (data.summary.resetCount > 0) {
+      parts.push(pick(
+        `\u6355\u83B7\u91CD\u7F6E ${data.summary.resetCount} \u6B21`,
+        `\u6355\u7372\u91CD\u7F6E ${data.summary.resetCount} \u6B21`,
+        `${data.summary.resetCount} reset(s)`
+      ));
+    }
+    return parts.join(" \xB7 ");
+  }
+  function formatPointDetail(series, point) {
+    const showRemaining = barMode !== "used";
+    const mainVal = showRemaining ? pick(`\u5269\u4F59 ${formatPct(point.remainingPct)}`, `\u5269\u9918 ${formatPct(point.remainingPct)}`, `${formatPct(point.remainingPct)} left`) : pick(`\u5DF2\u7528 ${formatPct(point.usedPct)}`, `\u5DF2\u7528 ${formatPct(point.usedPct)}`, `${formatPct(point.usedPct)} used`);
+    const accountLabel = series.plan ? `${series.label} [${series.plan}]` : series.label;
+    const bits = [formatDateTimeShort(point.ts), accountLabel, mainVal];
+    if (point.reset) {
+      bits.push(pick("\u7A97\u53E3\u5DF2\u91CD\u7F6E", "\u8996\u7A97\u5DF2\u91CD\u7F6E", "Window reset"));
+    } else if (point.deltaPct !== null) {
+      bits.push(pick(`\u53D8\u5316 ${formatDeltaPct(point.deltaPct)}`, `\u8B8A\u5316 ${formatDeltaPct(point.deltaPct)}`, `delta ${formatDeltaPct(point.deltaPct)}`));
+    }
+    if (point.sessionReuse && point.sessionReuse !== "none") {
+      const reuseName = point.sessionReuse === "continued" ? pick("\u540C\u4F1A\u8BDD\u7EED\u63A5", "\u540C\u5DE5\u4F5C\u968E\u6BB5\u7E8C\u63A5", "continued") : point.sessionReuse === "cold" ? pick("\u51B7\u542F\u52A8", "\u51B7\u555F\u52D5", "cold") : pick("\u56DE\u9000\u51B7\u542F", "\u56DE\u9000\u51B7\u555F", "fallback-cold");
+      bits.push(reuseName);
+    } else if (point.turns && point.turns > 1) {
+      bits.push(pick(`${point.turns} \u8F6E\u5408\u5E76`, `${point.turns} \u8F2A\u5408\u4F75`, `${point.turns} turns`));
+    }
+    if (point.model) bits.push(point.model);
+    return bits.join(" \xB7 ");
+  }
+  function formatResetDetail(marker) {
+    const kindLabel = marker.source === "observed" ? pick("\u5B9E\u9645\u6355\u83B7\u91CD\u7F6E", "\u5BE6\u969B\u6355\u7372\u91CD\u7F6E", "Observed reset") : pick("\u9884\u8BA1\u91CD\u7F6E\u65F6\u95F4", "\u9810\u8A08\u91CD\u7F6E\u6642\u9593", "Scheduled reset");
+    return `${formatDateTimeShort(marker.ts)} \xB7 ${marker.accountLabel} \xB7 ${kindLabel}`;
+  }
+  function applyWheelZoom(data, deltaY, cursorRatio) {
+    const fullStart = data.windowStartMs;
+    const fullEnd = Math.max(fullStart + 1, data.windowEndMs);
+    const fullSpan = fullEnd - fullStart;
+    const minSpan = Math.min(
+      fullSpan,
+      data.period === "weekly" ? MIN_ZOOM_SPAN_WEEKLY_MS : MIN_ZOOM_SPAN_5H_MS
+    );
+    const vp = currentViewport(data);
+    const curSpan = vp.endMs - vp.startMs;
+    const factor = deltaY < 0 ? WHEEL_ZOOM_IN_FACTOR : 1 / WHEEL_ZOOM_IN_FACTOR;
+    const nextSpan = Math.min(Math.max(curSpan * factor, minSpan), fullSpan);
+    if (Math.abs(nextSpan - curSpan) < 1) return;
+    const r = Math.min(Math.max(cursorRatio, 0), 1);
+    const anchorTs = vp.startMs + r * curSpan;
+    let nextStart = anchorTs - r * nextSpan;
+    let nextEnd = nextStart + nextSpan;
+    if (nextStart < fullStart) {
+      nextStart = fullStart;
+      nextEnd = Math.min(fullEnd, nextStart + nextSpan);
+    }
+    if (nextEnd > fullEnd) {
+      nextEnd = fullEnd;
+      nextStart = Math.max(fullStart, nextEnd - nextSpan);
+    }
+    viewStartMs = nextStart;
+    viewEndMs = nextEnd;
+    paintMainChartViewport(data);
+  }
+  function updateRangeHeader(data) {
+    const vp = currentViewport(data);
+    rangeText.textContent = vp.isZoomed ? formatWindowRange(vp.startMs, vp.endMs, data.period) : formatWindowRange(data.windowStartMs, data.windowEndMs, data.period);
+    rangeBadge.textContent = vp.isZoomed ? pick("\u5DF2\u7F29\u653E", "\u5DF2\u7E2E\u653E", "Zoomed") : data.windowIndex === 0 ? pick(`\u6700\u65B0\u7A97\u53E3 \xB7 1/${data.totalWindows}`, `\u6700\u65B0\u8996\u7A97 \xB7 1/${data.totalWindows}`, `Latest \xB7 1/${data.totalWindows}`) : pick(
+      `\u524D ${data.windowIndex} \u5468\u671F \xB7 ${data.windowIndex + 1}/${data.totalWindows}`,
+      `\u524D ${data.windowIndex} \u9031\u671F \xB7 ${data.windowIndex + 1}/${data.totalWindows}`,
+      `-${data.windowIndex} \xB7 ${data.windowIndex + 1}/${data.totalWindows}`
+    );
+  }
+  function paintMainChartViewport(data) {
+    chartRenderAbort?.abort();
+    chartRenderAbort = new AbortController();
+    const chartSignal = chartRenderAbort.signal;
+    const vp = currentViewport(data);
+    chartHost.classList.toggle("is-zoomed", vp.isZoomed);
+    updateRangeHeader(data);
+    updateControls(data);
+    chartHost.replaceChildren(renderMainChart(data, chartSignal));
+  }
+  function renderMainChart(data, localSignal) {
+    const W = MAIN_CHART_W;
+    const H = MAIN_CHART_H;
+    const padL = MAIN_PAD_L;
+    const padR = MAIN_PAD_R;
+    const padT = MAIN_PAD_T;
+    const padB = MAIN_PAD_B;
+    const plotW = MAIN_PLOT_W;
+    const plotH = H - padT - padB;
+    const vp = currentViewport(data);
+    const viewSpanMs = Math.max(1, vp.endMs - vp.startMs);
+    const showRemaining = barMode !== "used";
+    const visibleSeries = data.series.filter((s) => !hiddenTags.has(s.accountTag));
+    const visibleTagSet = new Set(visibleSeries.map((s) => s.accountTag));
+    const { yMin, yMax } = computeYDomain(visibleSeries, showRemaining, yScaleMode, vp.startMs, vp.endMs);
+    const ySpan = Math.max(1e-4, yMax - yMin);
+    const xOf = (ts) => padL + (ts - vp.startMs) / viewSpanMs * plotW;
+    const yOf = (pt) => {
+      const pct = Math.min(Math.max(showRemaining ? pt.remainingPct : pt.usedPct, 0), 100);
+      return padT + (1 - (pct - yMin) / ySpan) * plotH;
+    };
+    const clipId = `ggw-qh-clip-${++clipSeq}`;
+    const svg = svgEl(doc, "svg", {
+      viewBox: `0 0 ${W} ${H}`,
+      class: vp.isZoomed ? "ggw-qh-svg is-zoomed" : "ggw-qh-svg",
+      role: "img",
+      "aria-label": pick("\u989D\u5EA6\u53D8\u5316\u6298\u7EBF\u56FE", "\u984D\u5EA6\u8B8A\u5316\u6298\u7DDA\u5716", "Quota trajectory line chart")
+    });
+    const defs = svgEl(doc, "defs");
+    const clipPath = svgEl(doc, "clipPath", { id: clipId });
+    clipPath.append(svgEl(doc, "rect", {
+      x: padL - 2,
+      y: padT - 6,
+      width: plotW + 4,
+      height: plotH + 12
+    }));
+    defs.append(clipPath);
+    svg.append(defs);
+    const unitCaption = svgEl(doc, "text", {
+      x: padL,
+      y: 12,
+      "text-anchor": "start",
+      class: "ggw-qh-unit-caption"
+    });
+    const yRangeHint = yScaleMode === "auto" ? ` \xB7 ${formatAxisPct(yMin, ySpan)}\u2013${formatAxisPct(yMax, ySpan)}` : "";
+    unitCaption.textContent = (showRemaining ? pick("\u5269\u4F59\u989D\u5EA6 % \xB7 \u5411\u4E0B\u6D88\u8017", "\u5269\u9918\u984D\u5EA6 % \xB7 \u5411\u4E0B\u6D88\u8017", "Remaining % \xB7 drops on use") : pick("\u5DF2\u7528\u989D\u5EA6 % \xB7 \u5411\u4E0A\u7D2F\u8BA1", "\u5DF2\u7528\u984D\u5EA6 % \xB7 \u5411\u4E0A\u7D2F\u8A08", "Used % \xB7 rises on use")) + yRangeHint;
+    svg.append(unitCaption);
+    const zoomHint = svgEl(doc, "text", {
+      x: W - padR,
+      y: 12,
+      "text-anchor": "end",
+      class: "ggw-qh-zoom-hint"
+    });
+    zoomHint.textContent = vp.isZoomed ? pick("\u6EDA\u8F6E\u7F29\u653E \xB7 \u62D6\u62FD\u5E73\u79FB \xB7 \u53CC\u51FB\u8FD8\u539F", "\u6EFE\u8F2A\u7E2E\u653E \xB7 \u62D6\u66F3\u5E73\u79FB \xB7 \u96D9\u64CA\u9084\u539F", "Wheel zoom \xB7 drag pan \xB7 dbl-click reset") : pick("\u6EDA\u8F6E\u7F29\u653E\u5C40\u90E8", "\u6EFE\u8F2A\u7E2E\u653E\u5C40\u90E8", "Wheel to zoom");
+    svg.append(zoomHint);
+    for (const ratio of [0, 0.25, 0.5, 0.75, 1]) {
+      const y = padT + (1 - ratio) * plotH;
+      const isMajor = ratio === 0 || ratio === 0.5 || ratio === 1;
+      svg.append(svgEl(doc, "line", {
+        x1: padL,
+        x2: W - padR,
+        y1: y.toFixed(1),
+        y2: y.toFixed(1),
+        class: isMajor ? "ggw-qh-grid" : "ggw-qh-grid-minor"
+      }));
+      if (isMajor) {
+        const val = yMin + ratio * ySpan;
+        const label = svgEl(doc, "text", {
+          x: padL - 6,
+          y: (y + 3.5).toFixed(1),
+          "text-anchor": "end",
+          class: "ggw-qh-axis"
+        });
+        label.textContent = formatAxisPct(val, ySpan);
+        svg.append(label);
+      }
+    }
+    const tickCount = 5;
+    for (let i = 0; i < tickCount; i += 1) {
+      const ratio = i / (tickCount - 1);
+      const ts = vp.startMs + ratio * viewSpanMs;
+      const x = padL + ratio * plotW;
+      const textAnchor = i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle";
+      const label = svgEl(doc, "text", {
+        x: x.toFixed(1),
+        y: H - 7,
+        "text-anchor": textAnchor,
+        class: "ggw-qh-axis"
+      });
+      label.textContent = formatAxisTick(ts, data.period, viewSpanMs);
+      svg.append(label);
+    }
+    let nowX;
+    if (data.nowMs > vp.startMs + viewSpanMs * 0.01 && data.nowMs < vp.endMs - viewSpanMs * 0.01) {
+      nowX = xOf(data.nowMs);
+      svg.append(svgEl(doc, "line", {
+        x1: nowX.toFixed(1),
+        x2: nowX.toFixed(1),
+        y1: padT,
+        y2: padT + plotH,
+        class: "ggw-qh-now-line"
+      }));
+      const nowLabel = svgEl(doc, "text", {
+        x: nowX.toFixed(1),
+        y: padT - 6,
+        "text-anchor": nowX > W - padR - 30 ? "end" : nowX < padL + 30 ? "start" : "middle",
+        class: "ggw-qh-now-label"
+      });
+      nowLabel.textContent = pick("\u73B0\u5728", "\u73FE\u5728", "Now");
+      svg.append(nowLabel);
+    }
+    const multiAccount = data.series.length > 1;
+    let lastLabelX = -100;
+    let staggerLevel = 0;
+    for (const marker of data.resetMarkers) {
+      if (!visibleTagSet.has(marker.accountTag)) continue;
+      if (marker.ts < vp.startMs || marker.ts > vp.endMs) continue;
+      const x = xOf(marker.ts);
+      const strokeColor = multiAccount ? seriesColorVar(marker.colorIndex) : marker.source === "observed" ? "var(--ok)" : "var(--ink-dim)";
+      const g = svgEl(doc, "g", { class: "ggw-qh-reset-group" });
+      const line = svgEl(doc, "line", {
+        x1: x.toFixed(1),
+        x2: x.toFixed(1),
+        y1: padT - 3,
+        y2: padT + plotH,
+        stroke: strokeColor,
+        class: marker.source === "observed" ? "ggw-qh-reset-line is-observed" : "ggw-qh-reset-line"
+      });
+      g.append(line);
+      const dot = svgEl(doc, "circle", {
+        cx: x.toFixed(1),
+        cy: padT - 3,
+        r: marker.source === "observed" ? 3 : 2.5,
+        fill: strokeColor
+      });
+      g.append(dot);
+      const nearNow = nowX !== void 0 && Math.abs(x - nowX) < 38;
+      const closeToPrev = x - lastLabelX < 52;
+      if (!closeToPrev) staggerLevel = 0;
+      else staggerLevel += 1;
+      if (!nearNow && staggerLevel < 2) {
+        const anchor = x > W - padR - 42 ? "end" : x < padL + 42 ? "start" : "middle";
+        const labelY = padT - 8 - staggerLevel * 10;
+        const tagText = svgEl(doc, "text", {
+          x: x.toFixed(1),
+          y: labelY.toFixed(1),
+          "text-anchor": anchor,
+          fill: strokeColor,
+          class: "ggw-qh-reset-label"
+        });
+        tagText.textContent = marker.source === "observed" ? pick("\u91CD\u7F6E", "\u91CD\u7F6E", "Reset") : `${formatTimeShort(marker.ts)} ${pick("\u91CD\u7F6E", "\u91CD\u7F6E", "reset")}`;
+        g.append(tagText);
+        lastLabelX = x;
+      }
+      const hit = svgEl(doc, "rect", {
+        x: (x - 5).toFixed(1),
+        y: padT - 8,
+        width: 10,
+        height: plotH + 8,
+        fill: "transparent",
+        class: "ggw-qh-hit"
+      });
+      const detail = formatResetDetail(marker);
+      const titleNode = svgEl(doc, "title");
+      titleNode.textContent = detail;
+      hit.append(titleNode);
+      hit.addEventListener("mouseenter", () => {
+        inspector.textContent = detail;
+      }, { signal: localSignal });
+      hit.addEventListener("mouseleave", () => {
+        inspector.textContent = defaultSummaryText(data);
+      }, { signal: localSignal });
+      g.append(hit);
+      svg.append(g);
+    }
+    const plotGroup = svgEl(doc, "g", { "clip-path": `url(#${clipId})` });
+    const singleVisible = visibleSeries.length === 1;
+    for (const s of visibleSeries) {
+      if (!s.points.length) continue;
+      const color = seriesColorVar(s.colorIndex);
+      const coords = s.points.map((pt) => ({ x: xOf(pt.ts), y: yOf(pt), pt }));
+      if (singleVisible && coords.length >= 2) {
+        const baseY = padT + plotH;
+        let runStart = 0;
+        const emitAreaRun = (startIdx, endIdx) => {
+          if (endIdx - startIdx < 1) return;
+          const run = coords.slice(startIdx, endIdx + 1);
+          const d = [
+            `M ${run[0].x.toFixed(1)} ${baseY.toFixed(1)}`,
+            ...run.map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`),
+            `L ${run[run.length - 1].x.toFixed(1)} ${baseY.toFixed(1)}`,
+            "Z"
+          ].join(" ");
+          plotGroup.append(svgEl(doc, "path", {
+            d,
+            fill: color,
+            class: "ggw-qh-area"
+          }));
+        };
+        for (let i = 1; i < coords.length; i += 1) {
+          if (coords[i].pt.reset) {
+            emitAreaRun(runStart, i - 1);
+            runStart = i;
+          }
+        }
+        emitAreaRun(runStart, coords.length - 1);
+      }
+      for (let i = 1; i < coords.length; i += 1) {
+        const prev = coords[i - 1];
+        const curr = coords[i];
+        if (curr.pt.ts < vp.startMs && prev.pt.ts < vp.startMs) continue;
+        if (curr.pt.ts > vp.endMs && prev.pt.ts > vp.endMs) continue;
+        plotGroup.append(svgEl(doc, "line", {
+          x1: prev.x.toFixed(1),
+          y1: prev.y.toFixed(1),
+          x2: curr.x.toFixed(1),
+          y2: curr.y.toFixed(1),
+          stroke: color,
+          class: curr.pt.reset ? "ggw-qh-line-reset-jump" : "ggw-qh-line"
+        }));
+      }
+      const inViewCount = coords.filter((c) => c.pt.ts >= vp.startMs && c.pt.ts <= vp.endMs).length;
+      const nodeRadius = inViewCount > 48 ? 2.2 : 3.2;
+      for (const c of coords) {
+        if (c.pt.ts < vp.startMs || c.pt.ts > vp.endMs) continue;
+        const dot = svgEl(doc, "circle", {
+          cx: c.x.toFixed(1),
+          cy: c.y.toFixed(1),
+          r: c.pt.reset ? nodeRadius + 0.8 : nodeRadius,
+          stroke: color,
+          class: c.pt.reset ? "ggw-qh-node is-reset" : "ggw-qh-node"
+        });
+        plotGroup.append(dot);
+        const hit = svgEl(doc, "circle", {
+          cx: c.x.toFixed(1),
+          cy: c.y.toFixed(1),
+          r: 7,
+          fill: "transparent",
+          tabindex: 0,
+          class: "ggw-qh-hit"
+        });
+        const detail = formatPointDetail(s, c.pt);
+        const titleNode = svgEl(doc, "title");
+        titleNode.textContent = detail;
+        hit.append(titleNode);
+        const show = () => {
+          dot.classList.add("is-active");
+          inspector.textContent = detail;
+        };
+        const hide = () => {
+          dot.classList.remove("is-active");
+          inspector.textContent = defaultSummaryText(data);
+        };
+        hit.addEventListener("mouseenter", show, { signal: localSignal });
+        hit.addEventListener("focus", show, { signal: localSignal });
+        hit.addEventListener("mouseleave", hide, { signal: localSignal });
+        hit.addEventListener("blur", hide, { signal: localSignal });
+        plotGroup.append(hit);
+      }
+    }
+    svg.append(plotGroup);
+    return svg;
+  }
+  function formatBucketDetail(title, bucket, metric, stacked, mixedTiers, activeSegs) {
+    if (stacked && activeSegs.length > 0) {
+      const pieces = activeSegs.map((seg) => {
+        const tag = seg.plan ? `${seg.accountLabel}[${seg.plan}]` : seg.accountLabel;
+        if (metric === "turns") {
+          const pctNote = seg.deltaPct > 0 ? `(-${formatPct(seg.deltaPct, 1)})` : "";
+          return `${tag} ${pick(`${seg.turns}\u8F6E`, `${seg.turns}\u8F2A`, `${seg.turns}t`)}${pctNote}`;
+        }
+        const turnsNote = seg.turns > 0 ? `(${pick(`${seg.turns}\u8F6E`, `${seg.turns}\u8F2A`, `${seg.turns}t`)})` : "";
+        return `${tag} +${formatPct(seg.deltaPct, 1)}${turnsNote}`;
+      }).join(" \xB7 ");
+      if (metric === "turns") {
+        return `${title} \xB7 ${bucket.label} \xB7 ${pick(`\u5171 ${bucket.turns} \u8F6E`, `\u5171 ${bucket.turns} \u8F2A`, `${bucket.turns} turns`)}\uFF08${pieces}\uFF09`;
+      }
+      if (mixedTiers) {
+        return `${title} \xB7 ${bucket.label} \xB7 ${pieces}`;
+      }
+      return `${title} \xB7 ${bucket.label} \xB7 ${pick(`\u5171 +${formatPct(bucket.deltaPct)}`, `\u5171 +${formatPct(bucket.deltaPct)}`, `+${formatPct(bucket.deltaPct)}`)}\uFF08${pieces}\uFF09`;
+    }
+    if (metric === "turns") {
+      const pctSuffix = bucket.deltaPct > 0 ? ` \xB7 +${formatPct(bucket.deltaPct)}` : "";
+      return `${title} \xB7 ${bucket.label} \xB7 ${pick(`${bucket.turns} \u8F6E`, `${bucket.turns} \u8F2A`, `${bucket.turns} turns`)}${pctSuffix}`;
+    }
+    return `${title} \xB7 ${bucket.label} \xB7 +${formatPct(bucket.deltaPct)}${bucket.turns > 0 ? ` \xB7 ${pick(`${bucket.turns} \u8F6E`, `${bucket.turns} \u8F2A`, `${bucket.turns} turns`)}` : ""}`;
+  }
+  function renderBucketMiniChart(opts) {
+    const wrap = ui.h("div", "ggw-qh-sub");
+    const subHead = ui.h("div", "ggw-qh-sub-head");
+    subHead.append(
+      ui.h("span", "ggw-qh-sub-title", opts.title),
+      ui.h("span", "ggw-qh-sub-meta", opts.meta)
+    );
+    wrap.append(subHead);
+    const W = opts.wide ? 600 : 320;
+    const H = opts.wide ? 96 : 92;
+    const padL = opts.wide ? 12 : 16;
+    const padR = opts.wide ? 12 : 16;
+    const padT = opts.showBarValues ? 18 : 10;
+    const padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const count = Math.max(1, opts.buckets.length);
+    const valOf = (b) => opts.metric === "turns" ? b.turns : b.deltaPct;
+    const maxVal = Math.max(...opts.buckets.map(valOf), 1e-4);
+    const slotW = plotW / count;
+    const gap = Math.min(4, slotW * 0.28);
+    const maxBarW = opts.wide ? 28 : 20;
+    const barW = Math.max(3, Math.min(maxBarW, slotW - gap));
+    const svg = svgEl(doc, "svg", {
+      viewBox: `0 0 ${W} ${H}`,
+      class: "ggw-qh-mini-svg",
+      role: "img",
+      "aria-label": opts.title
+    });
+    svg.append(svgEl(doc, "line", {
+      x1: padL,
+      x2: W - padR,
+      y1: (padT + plotH).toFixed(1),
+      y2: (padT + plotH).toFixed(1),
+      class: "ggw-qh-grid"
+    }));
+    let lastLabelX = -100;
+    const minLabelGap = opts.wide ? 48 : 36;
+    for (let i = 0; i < opts.buckets.length; i += 1) {
+      const b = opts.buckets[i];
+      const cx = padL + (i + 0.5) * slotW;
+      const x = cx - barW / 2;
+      const totalVal = valOf(b);
+      const isPeak = opts.metric === "turns" ? Boolean(b.isTurnsPeak) : Boolean(b.isPeak);
+      const activeSegs = opts.stacked && b.segments?.length ? b.segments.filter((s) => (opts.metric === "turns" ? s.turns : s.deltaPct) > 0) : [];
+      const detail = formatBucketDetail(opts.title, b, opts.metric, opts.stacked, opts.mixedTiers, activeSegs);
+      let barTopY = padT + plotH - 1.5;
+      if (totalVal <= 0) {
+        const stub = svgEl(doc, "rect", {
+          x: x.toFixed(1),
+          y: barTopY.toFixed(1),
+          width: barW.toFixed(1),
+          height: "1.5",
+          rx: Math.min(3, barW / 2).toFixed(1),
+          class: "ggw-qh-bar is-zero"
+        });
+        const titleNode = svgEl(doc, "title");
+        titleNode.textContent = detail;
+        stub.append(titleNode);
+        stub.addEventListener("mouseenter", () => {
+          inspector.textContent = detail;
+        }, { signal: opts.localSignal });
+        stub.addEventListener("mouseleave", () => {
+          inspector.textContent = defaultSummaryText(opts.data);
+        }, { signal: opts.localSignal });
+        svg.append(stub);
+      } else if (activeSegs.length > 0) {
+        const totalH = Math.max(4, totalVal / maxVal * plotH);
+        barTopY = padT + plotH - totalH;
+        const g = svgEl(doc, "g", {
+          class: isPeak ? "ggw-qh-bar-stack is-peak" : "ggw-qh-bar-stack"
+        });
+        let cursorY = padT + plotH;
+        for (let sIdx = 0; sIdx < activeSegs.length; sIdx += 1) {
+          const seg = activeSegs[sIdx];
+          const segVal = opts.metric === "turns" ? seg.turns : seg.deltaPct;
+          const isTop = sIdx === activeSegs.length - 1;
+          const rawH = segVal / totalVal * totalH;
+          const segH = isTop ? Math.max(1, cursorY - barTopY) : Math.max(1, rawH);
+          const segY = isTop ? barTopY : cursorY - segH;
+          g.append(svgEl(doc, "rect", {
+            x: x.toFixed(1),
+            y: segY.toFixed(1),
+            width: barW.toFixed(1),
+            height: segH.toFixed(1),
+            ...isTop ? { rx: Math.min(2.5, barW / 2).toFixed(1) } : {},
+            fill: seriesColorVar(seg.colorIndex),
+            "data-account": seg.accountTag,
+            class: "ggw-qh-bar-seg"
+          }));
+          cursorY = segY;
+        }
+        const hit = svgEl(doc, "rect", {
+          x: (x - 1).toFixed(1),
+          y: padT.toFixed(1),
+          width: (barW + 2).toFixed(1),
+          height: plotH.toFixed(1),
+          fill: "transparent",
+          class: "ggw-qh-hit"
+        });
+        const titleNode = svgEl(doc, "title");
+        titleNode.textContent = detail;
+        hit.append(titleNode);
+        hit.addEventListener("mouseenter", () => {
+          inspector.textContent = detail;
+        }, { signal: opts.localSignal });
+        hit.addEventListener("mouseleave", () => {
+          inspector.textContent = defaultSummaryText(opts.data);
+        }, { signal: opts.localSignal });
+        g.append(hit);
+        svg.append(g);
+      } else {
+        const h = Math.max(4, totalVal / maxVal * plotH);
+        barTopY = padT + plotH - h;
+        const rect = svgEl(doc, "rect", {
+          x: x.toFixed(1),
+          y: barTopY.toFixed(1),
+          width: barW.toFixed(1),
+          height: h.toFixed(1),
+          rx: Math.min(3, barW / 2).toFixed(1),
+          class: isPeak ? "ggw-qh-bar is-peak" : "ggw-qh-bar"
+        });
+        const titleNode = svgEl(doc, "title");
+        titleNode.textContent = detail;
+        rect.append(titleNode);
+        rect.addEventListener("mouseenter", () => {
+          inspector.textContent = detail;
+        }, { signal: opts.localSignal });
+        rect.addEventListener("mouseleave", () => {
+          inspector.textContent = defaultSummaryText(opts.data);
+        }, { signal: opts.localSignal });
+        svg.append(rect);
+      }
+      const showTopValue = opts.showBarValues && totalVal > 0 && !(opts.metric === "pct" && opts.mixedTiers);
+      if (showTopValue) {
+        const valText = svgEl(doc, "text", {
+          x: cx.toFixed(1),
+          y: (barTopY - 4).toFixed(1),
+          "text-anchor": "middle",
+          class: isPeak ? "ggw-qh-bar-val is-peak" : "ggw-qh-bar-val"
+        });
+        valText.textContent = opts.metric === "turns" ? pick(`${b.turns}\u8F6E`, `${b.turns}\u8F2A`, `${b.turns}t`) : `+${formatPct(b.deltaPct, 1)}`;
+        svg.append(valText);
+      }
+      if (!opts.boundaryTicks) {
+        const wantsLabel = i % opts.labelStep === 0 || i === opts.buckets.length - 1;
+        if (wantsLabel && cx - lastLabelX >= minLabelGap) {
+          const lbl = svgEl(doc, "text", {
+            x: cx.toFixed(1),
+            y: H - 6,
+            "text-anchor": "middle",
+            class: "ggw-qh-mini-axis"
+          });
+          lbl.textContent = b.label;
+          svg.append(lbl);
+          lastLabelX = cx;
+        }
+      }
+    }
+    if (opts.boundaryTicks && opts.boundaryTicks.length >= 2) {
+      const tickN = opts.boundaryTicks.length;
+      for (let i = 0; i < tickN; i += 1) {
+        const ratio = i / (tickN - 1);
+        const x = padL + ratio * plotW;
+        const lbl = svgEl(doc, "text", {
+          x: x.toFixed(1),
+          y: H - 6,
+          "text-anchor": i === 0 ? "start" : i === tickN - 1 ? "end" : "middle",
+          class: "ggw-qh-mini-axis"
+        });
+        lbl.textContent = opts.boundaryTicks[i];
+        svg.append(lbl);
+      }
+    }
+    wrap.append(svg);
+    return wrap;
+  }
+  function paint(data) {
+    renderAbort?.abort();
+    renderAbort = new AbortController();
+    const localSignal = renderAbort.signal;
+    if (data.accountId !== lastAccountScope) {
+      lastAccountScope = data.accountId;
+      subMetricOverride = null;
+    }
+    const windowKey = `${data.period}:${data.accountId}:${data.windowStartMs}:${data.windowEndMs}`;
+    if (windowKey !== lastWindowKey) {
+      endDrag();
+      lastWindowKey = windowKey;
+      viewStartMs = data.windowStartMs;
+      viewEndMs = data.windowEndMs;
+    }
+    lastData = data;
+    card.hidden = false;
+    updateSummaryMeta(data);
+    if (!card.open) {
+      needsBodyPaint = true;
+      updateControls(data);
+      return;
+    }
+    needsBodyPaint = false;
+    updateControls(data);
+    const activeTags = new Set(data.series.map((s) => s.accountTag));
+    for (const tag of [...hiddenTags]) {
+      if (!activeTags.has(tag)) hiddenTags.delete(tag);
+    }
+    if (!data.series.length) {
+      nav.hidden = !data.hasAnyData;
+      legend.hidden = true;
+      chartHost.hidden = true;
+      inspector.hidden = true;
+      subBar.hidden = true;
+      subChartsHost.hidden = true;
+      emptyNote.hidden = false;
+      emptyNote.classList.remove("bad");
+      if (!data.enabled && !data.hasAnyData) {
+        emptyNote.textContent = pick(
+          "\u5728\u4E0B\u65B9\u300C\u6A21\u578B\u8F93\u5165\u4E0E\u8BA1\u4EF7\u300D\u5F00\u542F\u300C\u672C\u5730\u989D\u5EA6\u5FEB\u7167\u5BF9\u7167\u300D\u540E\uFF0C\u6B64\u5904\u5C06\u81EA\u52A8\u8BB0\u5F55\u5E76\u7ED8\u5236 5 \u5C0F\u65F6 / \u5468\u989D\u5EA6\u53D8\u5316\u66F2\u7EBF\u4E0E\u9AD8\u5CF0\u65F6\u6BB5\u3002",
+          "\u5728\u4E0B\u65B9\u300C\u6A21\u578B\u8F38\u5165\u8207\u8A08\u50F9\u300D\u958B\u555F\u300C\u672C\u6A5F\u984D\u5EA6\u5FEB\u7167\u5C0D\u7167\u300D\u5F8C\uFF0C\u6B64\u8655\u5C07\u81EA\u52D5\u8A18\u9304\u4E26\u7E6A\u88FD 5 \u5C0F\u6642\uFF0F\u9031\u984D\u5EA6\u8B8A\u5316\u66F2\u7DDA\u8207\u9AD8\u5CF0\u6642\u6BB5\u3002",
+          'Enable "Local quota delta telemetry" under Model Settings to record and plot 5-hour / weekly quota curves and peak usage hours.'
+        );
+      } else if (data.hasAnyData) {
+        emptyNote.textContent = pick(
+          "\u5F53\u524D\u7B5B\u9009\u8D26\u53F7\u6682\u65E0\u8BE5\u5468\u671F\u7684\u672C\u5730\u5FEB\u7167\u8BB0\u5F55\uFF1B\u53EF\u5207\u6362\u56DE\u300C\u5168\u90E8\u8D26\u53F7\u300D\u6216\u7B49\u5F85\u4E0B\u4E00\u8F6E\u5BF9\u8BDD\u81EA\u52A8\u91C7\u6837\u3002",
+          "\u76EE\u524D\u7BE9\u9078\u5E33\u865F\u66AB\u7121\u8A72\u9031\u671F\u7684\u672C\u6A5F\u5FEB\u7167\u7D00\u9304\uFF1B\u53EF\u5207\u63DB\u56DE\u300C\u5168\u90E8\u5E33\u865F\u300D\u6216\u7B49\u5F85\u4E0B\u4E00\u8F2A\u5C0D\u8A71\u81EA\u52D5\u63A1\u6A23\u3002",
+          "No local snapshots yet for the selected account in this window; switch back to All accounts or run a turn."
+        );
+      } else {
+        emptyNote.textContent = pick(
+          "\u5DF2\u5F00\u542F\u672C\u5730\u989D\u5EA6\u5FEB\u7167\u5BF9\u7167\uFF1B\u70B9\u51FB\u4E0A\u65B9\u300C\u67E5\u8BE2\u989D\u5EA6\u300D\u6216\u8FDB\u884C\u4E00\u6B21\u5BF9\u8BDD\u540E\u5C06\u5F00\u59CB\u751F\u6210\u66F2\u7EBF\u3002",
+          "\u5DF2\u958B\u555F\u672C\u6A5F\u984D\u5EA6\u5FEB\u7167\u5C0D\u7167\uFF1B\u9EDE\u64CA\u4E0A\u65B9\u300C\u67E5\u8A62\u984D\u5EA6\u300D\u6216\u9032\u884C\u4E00\u6B21\u5C0D\u8A71\u5F8C\u5C07\u958B\u59CB\u7522\u751F\u66F2\u7DDA\u3002",
+          "Local quota telemetry is enabled; query quota or run a turn to begin plotting."
+        );
+      }
+      return;
+    }
+    nav.hidden = false;
+    legend.hidden = false;
+    chartHost.hidden = false;
+    inspector.hidden = false;
+    subBar.hidden = false;
+    subChartsHost.hidden = false;
+    emptyNote.hidden = true;
+    updateRangeHeader(data);
+    legend.replaceChildren();
+    const canToggle = data.series.length > 1;
+    const showRemaining = barMode !== "used";
+    for (const s of data.series) {
+      const chip = ui.h("button", hiddenTags.has(s.accountTag) ? "ggw-qh-leg-item is-muted" : "ggw-qh-leg-item");
+      chip.type = "button";
+      chip.disabled = !canToggle;
+      const swatch = ui.h("span", "ggw-qh-swatch");
+      swatch.style.background = seriesColorVar(s.colorIndex);
+      const nameSpan = ui.h("span", "ggw-qh-leg-name", s.label);
+      const levelText = showRemaining ? pick(`\u5269 ${formatPct(s.latestRemainingPct, 1)}`, `\u5269 ${formatPct(s.latestRemainingPct, 1)}`, `${formatPct(s.latestRemainingPct, 1)}`) : pick(`\u7528 ${formatPct(s.latestUsedPct, 1)}`, `\u7528 ${formatPct(s.latestUsedPct, 1)}`, `${formatPct(s.latestUsedPct, 1)}`);
+      const changeText = s.windowConsumedPct > 0 ? showRemaining ? ` (-${formatPct(s.windowConsumedPct, 1)})` : ` (+${formatPct(s.windowConsumedPct, 1)})` : "";
+      const deltaSpan = ui.h("span", "ggw-qh-leg-delta", `${levelText}${changeText}`);
+      chip.append(swatch, nameSpan);
+      if (s.plan) {
+        const planCls = /ultra|neon/i.test(s.plan) ? "ggw-qh-plan is-ultra" : "ggw-qh-plan";
+        chip.append(ui.h("span", planCls, s.plan));
+      }
+      chip.append(deltaSpan);
+      if (canToggle) {
+        chip.title = hiddenTags.has(s.accountTag) ? pick("\u70B9\u51FB\u663E\u793A\u8BE5\u8D26\u53F7\u66F2\u7EBF", "\u9EDE\u64CA\u986F\u793A\u8A72\u5E33\u865F\u66F2\u7DDA", "Click to show this account curve") : pick("\u70B9\u51FB\u9690\u85CF\u8BE5\u8D26\u53F7\u66F2\u7EBF", "\u9EDE\u64CA\u96B1\u85CF\u8A72\u5E33\u865F\u66F2\u7DDA", "Click to hide this account curve");
+        chip.addEventListener("click", () => {
+          if (hiddenTags.has(s.accountTag)) {
+            hiddenTags.delete(s.accountTag);
+          } else if (data.series.length - hiddenTags.size > 1) {
+            hiddenTags.add(s.accountTag);
+          }
+          paint(data);
+        }, { signal: localSignal });
+      }
+      legend.append(chip);
+    }
+    if (data.resetMarkers.length > 0) {
+      const resetCue = ui.h("span", "ggw-qh-leg-reset");
+      resetCue.append(ui.h("span", "ggw-qh-reset-swatch"), ui.h("span", "", pick("\u91CD\u7F6E\u70B9", "\u91CD\u7F6E\u9EDE", "Reset")));
+      legend.append(resetCue);
+    }
+    paintMainChartViewport(data);
+    const vis = computeVisibleContext(data);
+    inspector.textContent = defaultSummaryText(data);
+    subTurnsBtn.classList.toggle("is-active", vis.metric === "turns");
+    subTurnsBtn.setAttribute("aria-checked", vis.metric === "turns" ? "true" : "false");
+    subPctBtn.classList.toggle("is-active", vis.metric === "pct");
+    subPctBtn.setAttribute("aria-checked", vis.metric === "pct" ? "true" : "false");
+    subHint.classList.toggle("is-warn", vis.mixedTiers && vis.metric === "pct");
+    subHint.textContent = vis.mixedTiers ? vis.metric === "turns" ? pick("\u6DF7\u6863\u81EA\u52A8\u6309\u8F6E\u6570\u7EDF\u8BA1 \xB7 \u8DE8\u5957\u9910\u7B49\u6743", "\u6DF7\u6A94\u81EA\u52D5\u6309\u8F2A\u6578\u7D71\u8A08 \xB7 \u8DE8\u65B9\u6848\u7B49\u6B0A", "Mixed tiers \xB7 equal-weight turns") : pick("\u5404\u8D26\u53F7\u5206\u8272\u5806\u53E0 \xB7 \u4E0D\u540C\u5957\u9910 % \u53E3\u5F84\u4E0D\u540C", "\u5404\u5E33\u865F\u5206\u8272\u5806\u758A \xB7 \u4E0D\u540C\u65B9\u6848 % \u53E3\u5F91\u4E0D\u540C", "Stacked by account \xB7 tier % scales differ") : vis.multiVisible ? vis.metric === "turns" ? pick("\u5404\u8D26\u53F7\u5206\u8272\u5806\u53E0 \xB7 \u6309\u8C03\u7528\u8F6E\u6570", "\u5404\u5E33\u865F\u5206\u8272\u5806\u758A \xB7 \u6309\u547C\u53EB\u8F2A\u6578", "Stacked by account \xB7 turns") : pick("\u5404\u8D26\u53F7\u5206\u8272\u5806\u53E0 \xB7 \u6309\u989D\u5EA6\u6D88\u8017 %", "\u5404\u5E33\u865F\u5206\u8272\u5806\u758A \xB7 \u6309\u984D\u5EA6\u6D88\u8017 %", "Stacked by account \xB7 quota %") : pick("\u65F6\u6BB5\u5206\u5E03\u53E3\u5F84", "\u6642\u6BB5\u5206\u4F48\u53E3\u5F91", "Breakdown metric");
+    subChartsHost.replaceChildren();
+    subChartsHost.classList.toggle("is-two", data.period === "weekly");
+    const mixedPctMeta = pick("\u6DF7\u6863\u5206\u8272 \xB7 \u60AC\u505C\u770B\u660E\u7EC6", "\u6DF7\u6A94\u5206\u8272 \xB7 \u61F8\u505C\u770B\u660E\u7D30", "Mixed tiers \xB7 hover for details");
+    if (data.period === "fiveHour") {
+      const peakMeta = vis.metric === "turns" ? vis.peakPeriodTurns ? pick(
+        `\u5CF0\u503C ${vis.peakPeriodTurns.label} \xB7 ${vis.peakPeriodTurns.turns} \u8F6E`,
+        `\u5CF0\u503C ${vis.peakPeriodTurns.label} \xB7 ${vis.peakPeriodTurns.turns} \u8F2A`,
+        `Peak ${vis.peakPeriodTurns.label} \xB7 ${vis.peakPeriodTurns.turns} turns`
+      ) : pick("\u6682\u65E0\u8C03\u7528\u8F6E\u6570", "\u66AB\u7121\u547C\u53EB\u8F2A\u6578", "No turns yet") : vis.mixedTiers ? mixedPctMeta : vis.peakPeriodPct ? pick(
+        `\u5CF0\u503C ${vis.peakPeriodPct.label} \xB7 +${formatPct(vis.peakPeriodPct.deltaPct)}`,
+        `\u5CF0\u503C ${vis.peakPeriodPct.label} \xB7 +${formatPct(vis.peakPeriodPct.deltaPct)}`,
+        `Peak ${vis.peakPeriodPct.label} \xB7 +${formatPct(vis.peakPeriodPct.deltaPct)}`
+      ) : pick("\u6682\u65E0\u589E\u91CF\u6D88\u8017", "\u66AB\u7121\u589E\u91CF\u6D88\u8017", "No delta yet");
+      const span = Math.max(1, data.windowEndMs - data.windowStartMs);
+      const boundaryTicks = Array.from(
+        { length: 6 },
+        (_, idx) => formatTimeShort(data.windowStartMs + idx / 5 * span)
+      );
+      subChartsHost.append(renderBucketMiniChart({
+        title: vis.metric === "turns" ? pick("30 \u5206\u949F\u8C03\u7528\u6D3B\u8DC3", "30 \u5206\u9418\u547C\u53EB\u6D3B\u8E8D", "30-min Turn Activity") : pick("30 \u5206\u949F\u5206\u6BB5\u6D88\u8017", "30 \u5206\u9418\u5206\u6BB5\u6D88\u8017", "30-min Slot Consumption"),
+        meta: peakMeta,
+        buckets: vis.periodBuckets,
+        metric: vis.metric,
+        stacked: vis.multiVisible,
+        mixedTiers: vis.mixedTiers,
+        labelStep: 2,
+        wide: true,
+        boundaryTicks,
+        showBarValues: true,
+        data,
+        localSignal
+      }));
+    } else {
+      const dayPeakMeta = vis.metric === "turns" ? vis.peakPeriodTurns ? pick(
+        `\u6700\u9AD8 ${vis.peakPeriodTurns.label} \xB7 ${vis.peakPeriodTurns.turns} \u8F6E`,
+        `\u6700\u9AD8 ${vis.peakPeriodTurns.label} \xB7 ${vis.peakPeriodTurns.turns} \u8F2A`,
+        `Top ${vis.peakPeriodTurns.label} \xB7 ${vis.peakPeriodTurns.turns} turns`
+      ) : pick("\u6682\u65E0\u8C03\u7528\u8F6E\u6570", "\u66AB\u7121\u547C\u53EB\u8F2A\u6578", "No daily turns") : vis.mixedTiers ? mixedPctMeta : vis.peakPeriodPct ? pick(
+        `\u6700\u9AD8 ${vis.peakPeriodPct.label} \xB7 +${formatPct(vis.peakPeriodPct.deltaPct)}`,
+        `\u6700\u9AD8 ${vis.peakPeriodPct.label} \xB7 +${formatPct(vis.peakPeriodPct.deltaPct)}`,
+        `Top ${vis.peakPeriodPct.label} \xB7 +${formatPct(vis.peakPeriodPct.deltaPct)}`
+      ) : pick("\u6682\u65E0\u65E5\u6D88\u8017", "\u66AB\u7121\u65E5\u6D88\u8017", "No daily delta");
+      subChartsHost.append(renderBucketMiniChart({
+        title: vis.metric === "turns" ? pick("\u6BCF\u65E5\u8C03\u7528\u8F6E\u6570", "\u6BCF\u65E5\u547C\u53EB\u8F2A\u6578", "Daily Turns") : pick("\u6BCF\u65E5\u6D88\u8017\u53D8\u5316", "\u6BCF\u65E5\u6D88\u8017\u8B8A\u5316", "Daily Consumption"),
+        meta: dayPeakMeta,
+        buckets: vis.periodBuckets,
+        metric: vis.metric,
+        stacked: vis.multiVisible,
+        mixedTiers: vis.mixedTiers,
+        labelStep: 1,
+        wide: false,
+        showBarValues: true,
+        data,
+        localSignal
+      }));
+      const hourPeakMeta = vis.metric === "turns" ? vis.peakHourTurns ? pick(
+        `\u9AD8\u5CF0 ${vis.peakHourTurns.label} \xB7 ${vis.peakHourTurns.turns} \u8F6E`,
+        `\u9AD8\u5CF0 ${vis.peakHourTurns.label} \xB7 ${vis.peakHourTurns.turns} \u8F2A`,
+        `Peak ${vis.peakHourTurns.label} \xB7 ${vis.peakHourTurns.turns} turns`
+      ) : pick("\u6682\u65E0\u65F6\u6BB5\u5206\u5E03", "\u66AB\u7121\u6642\u6BB5\u5206\u4F48", "No hourly data") : vis.mixedTiers ? mixedPctMeta : vis.peakHourPct ? pick(
+        `\u9AD8\u5CF0 ${vis.peakHourPct.label} \xB7 +${formatPct(vis.peakHourPct.deltaPct)}`,
+        `\u9AD8\u5CF0 ${vis.peakHourPct.label} \xB7 +${formatPct(vis.peakHourPct.deltaPct)}`,
+        `Peak ${vis.peakHourPct.label} \xB7 +${formatPct(vis.peakHourPct.deltaPct)}`
+      ) : pick("\u6682\u65E0\u65F6\u6BB5\u5206\u5E03", "\u66AB\u7121\u6642\u6BB5\u5206\u4F48", "No hourly data");
+      subChartsHost.append(renderBucketMiniChart({
+        title: pick("24 \u5C0F\u65F6\u6D3B\u8DC3\u5206\u5E03", "24 \u5C0F\u6642\u6D3B\u8E8D\u5206\u4F48", "24h Peak Hours"),
+        meta: hourPeakMeta,
+        buckets: vis.hourlyBuckets,
+        metric: vis.metric,
+        stacked: vis.multiVisible,
+        mixedTiers: vis.mixedTiers,
+        labelStep: 4,
+        wide: false,
+        data,
+        localSignal
+      }));
+    }
+  }
+  return {
+    element: card,
+    setBarMode(mode) {
+      if (barMode === mode) return;
+      barMode = mode;
+      if (lastData) paint(lastData);
+    },
+    setLoading(nextBusy) {
+      busy = nextBusy;
+      updateControls(lastData);
+    },
+    render(data) {
+      paint(data);
+    },
+    renderError(message) {
+      card.hidden = false;
+      summaryMeta.textContent = pick("\u52A0\u8F7D\u5931\u8D25", "\u8F09\u5165\u5931\u6557", "Error");
+      nav.hidden = true;
+      legend.hidden = true;
+      chartHost.hidden = true;
+      inspector.hidden = true;
+      subBar.hidden = true;
+      subChartsHost.hidden = true;
+      emptyNote.hidden = false;
+      emptyNote.classList.add("bad");
+      emptyNote.textContent = message;
+    }
+  };
+}
+
 // src/webui/client.ts
 var isZh = (ctx) => ctx.language === "zh" || ctx.language === "zh-Hant";
+function isPageHidden() {
+  return typeof document !== "undefined" && document.hidden === true;
+}
+function onWindowActivate(callback, signal, minGapMs = 5e3) {
+  let lastRun = 0;
+  const trigger = () => {
+    if (signal.aborted || isPageHidden()) return;
+    const now = Date.now();
+    if (now - lastRun < minGapMs) return;
+    lastRun = now;
+    callback();
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", trigger, { signal });
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", trigger, { signal });
+  }
+}
 function setPanelTitle(root, title) {
   const heading = root.closest("details.connection-section")?.querySelector(":scope > summary h3");
   if (heading && heading.textContent !== title) {
@@ -1627,10 +3152,14 @@ var authPanel = {
       }
     };
     subscribePanelSync(onPanelSync, signal);
-    await refresh();
+    onWindowActivate(() => {
+      void refresh();
+    }, signal, 5e3);
     ctx.interval(() => {
+      if (!state?.pending || isPageHidden()) return;
       void refresh();
     }, 2e3);
+    void refresh();
   }
 };
 var quotaPanel = {
@@ -1649,6 +3178,9 @@ var quotaPanel = {
     let currentQuotaEndpoint = "";
     let lastSnapshot;
     let savingRoutes = false;
+    let historyPeriod = "fiveHour";
+    let historyWindowIndex = 0;
+    let historyReqSeq = 0;
     const customRoutesSection = ui.h("div", "ggw-section");
     customRoutesSection.hidden = true;
     const routesDesc = ui.h("div", "sh-desc");
@@ -1686,6 +3218,7 @@ var quotaPanel = {
       options: [{ value: "all", label: t("\u5168\u90E8\u8D26\u53F7", "All accounts") }],
       onChange: (value) => {
         selectedAccountId = value || "all";
+        historyWindowIndex = 0;
         void fetchQuota(true);
       }
     });
@@ -1708,9 +3241,28 @@ var quotaPanel = {
     const planPill = ui.pill(t("\u672A\u67E5\u8BE2", "Idle"), "plain");
     topBar.append(accountSelect, queryBtn, toggleBarModeBtn, toggleMaskBtn, planPill);
     const cardsBox = ui.h("div", "ggw-quota-cards");
+    const historyView = createQuotaHistoryView({
+      ui,
+      signal,
+      language: ctx.language === "zh-Hant" ? "zh-Hant" : zh ? "zh" : "en",
+      initialBarMode: quotaBarMode,
+      storageKey: name,
+      onPeriodChange: (nextPeriod) => {
+        historyPeriod = nextPeriod;
+        historyWindowIndex = 0;
+        void fetchQuotaHistory();
+      },
+      onNavigate: (delta) => {
+        historyWindowIndex = Math.max(0, historyWindowIndex + delta);
+        void fetchQuotaHistory();
+      },
+      onRefresh: () => {
+        void fetchQuotaHistory();
+      }
+    });
     const footnote = ui.h("div", "sh-desc");
     const message = ui.msgline();
-    quotaSection.append(topBar, cardsBox, footnote, message);
+    quotaSection.append(topBar, cardsBox, historyView.element, footnote, message);
     root.append(customRoutesSection, quotaSection);
     function applyRoutesView(routes) {
       currentProtocol = routes.protocol;
@@ -1724,6 +3276,7 @@ var quotaPanel = {
       );
       customRoutesSection.hidden = isRobin;
       quotaSection.hidden = !isRobin && (isOfficial || !currentQuotaEndpoint);
+      if (!isRobin) historyView.element.hidden = true;
       if (!isRobin) {
         routesDesc.textContent = isOfficial ? t("\u5F53\u524D\u4F7F\u7528 Google \u5B98\u65B9 Gemini API\uFF08generativelanguage.googleapis.com\uFF09\uFF0C\u8BF7\u6C42\u4F1A\u81EA\u52A8\u6309\u5B98\u65B9 v1beta \u534F\u8BAE\u53D1\u9001\uFF08\u542B 2.5 / 3.x \u601D\u8003\u914D\u7F6E\u4E0E\u5DE5\u5177\u8C03\u7528\u7B7E\u540D\u517C\u5BB9\uFF09\uFF0C\u65E0\u9700\u624B\u52A8\u914D\u7F6E\u81EA\u5B9A\u4E49\u8DEF\u7531\uFF1B\u989D\u5EA6\u4E0E\u8BA1\u8D39\u8BF7\u5728 Google AI Studio / Cloud Console \u67E5\u770B\u3002", "Using official Google Gemini API (generativelanguage.googleapis.com) with native v1beta streaming, thinkingConfig normalization, and thoughtSignature handling. Check usage and billing in Google AI Studio or Cloud Console.") : isRpc ? t("\u914D\u7F6E\u81EA\u5EFA RPC \u7F51\u5173\u7684\u751F\u6210\u3001\u4E0A\u4F20\u3001\u4F1A\u8BDD\u6E05\u7406\u4E0E\u53EF\u9009\u989D\u5EA6\u67E5\u8BE2\u8DEF\u7531\uFF08\u7559\u7A7A\u5219\u4F7F\u7528\u9ED8\u8BA4\u503C\uFF09\u3002", "Customize generation, upload, cleanup, and optional quota routes for your RPC gateway.") : t("\u6309\u9700\u8986\u76D6\u81EA\u5EFA Web2API Gemini \u7F51\u5173\u7684\u6D41\u5F0F\u751F\u6210\u3001\u9644\u4EF6\u4E0A\u4F20\u6216\u989D\u5EA6\u67E5\u8BE2\u8DEF\u7531\uFF08\u7559\u7A7A\u5219\u4F7F\u7528 Gemini \u9ED8\u8BA4\u8DEF\u7531\uFF09\u3002", "Override self-hosted Web2API Gemini generation, upload, or optional quota routes (leave blank for defaults).");
         genRouteField.hidden = isOfficial;
@@ -1785,6 +3338,8 @@ var quotaPanel = {
     let loading = false;
     let waitingForAuth = false;
     let autoQueryDone = false;
+    let liveQuotaLoaded = false;
+    let cachedQuotaSeq = 0;
     function updateBarModeButton() {
       toggleBarModeBtn.hidden = lastSnapshot?.supported === false;
       toggleBarModeBtn.disabled = loading;
@@ -1803,6 +3358,7 @@ var quotaPanel = {
       emailsMasked = labels.emailsMasked;
       quotaBarMode = labels.quotaBarMode === "used" ? "used" : "remaining";
       accountRouting = labels.accountRouting;
+      historyView.setBarMode(quotaBarMode);
       if (!lastSnapshot) {
         updateBarModeButton();
         updateMaskButton();
@@ -1852,6 +3408,7 @@ var quotaPanel = {
         const res = await ctx.invoke("set-mask", [{ name, masked: !emailsMasked }]);
         if (signal.aborted) return;
         applyLabelsToSnapshot(res);
+        void fetchQuotaHistory();
         broadcastPanelSync({ kind: "mask", instanceName: name, source: "quota" });
       } catch (err) {
         if (!signal.aborted) {
@@ -1999,7 +3556,7 @@ var quotaPanel = {
       }
       return card;
     }
-    function renderSnapshot(snap) {
+    function renderSnapshot(snap, fromCache = false) {
       lastSnapshot = snap;
       if (typeof snap.emailsMasked === "boolean") {
         emailsMasked = snap.emailsMasked;
@@ -2007,6 +3564,7 @@ var quotaPanel = {
       if (snap.quotaBarMode === "used" || snap.quotaBarMode === "remaining") {
         quotaBarMode = snap.quotaBarMode;
       }
+      historyView.setBarMode(quotaBarMode);
       if (snap.accountRouting) {
         accountRouting = snap.accountRouting;
       }
@@ -2023,7 +3581,7 @@ var quotaPanel = {
         return;
       }
       waitingForAuth = false;
-      autoQueryDone = true;
+      if (!fromCache) autoQueryDone = true;
       if (!snap.supported) {
         planPill.textContent = t("\u4E0D\u9002\u7528", "N/A");
         planPill.className = "pill plain";
@@ -2067,10 +3625,44 @@ var quotaPanel = {
           fetchedAt: snap.fetchedAt
         }, false, "failover", false, 1, t("\u5F53\u524D\u7F51\u5173\u7AEF\u70B9", "Gateway endpoint")));
       }
-      footnote.textContent = t(
+      footnote.textContent = fromCache ? t(
+        `\u5DF2\u663E\u793A\u7F13\u5B58\uFF08${new Date(snap.fetchedAt).toLocaleTimeString()}\uFF09\xB7 \u6B63\u5728\u540E\u53F0\u540C\u6B65\u6700\u65B0\u989D\u5EA6\u2026`,
+        `Cached (${new Date(snap.fetchedAt).toLocaleTimeString()}) \xB7 Syncing live quota\u2026`
+      ) : t(
         `\u67E5\u8BE2\u4E8E ${new Date(snap.fetchedAt).toLocaleTimeString()}`,
         `Checked at ${new Date(snap.fetchedAt).toLocaleTimeString()}`
       );
+    }
+    function snapshotStamp(snap) {
+      if (!snap) return "";
+      const accts = (snap.accounts ?? []).map((a) => `${a.accountId}:${a.fetchedAt}:${a.windows.map((w) => `${w.id}=${w.exactUsedPercent ?? w.usedPercent}`).join(",")}`).join("|");
+      const topWins = snap.windows.map((w) => `${w.id}=${w.exactUsedPercent ?? w.usedPercent}`).join(",");
+      return `${snap.fetchedAt}|${topWins}|${accts}`;
+    }
+    async function fetchCachedQuota(updateIfNewer = false) {
+      if (signal.aborted || currentProtocol !== "robin" && !currentQuotaEndpoint) return;
+      const seq = ++cachedQuotaSeq;
+      try {
+        const args = {
+          name,
+          accountId: selectedAccountId && selectedAccountId !== "all" ? selectedAccountId : "all"
+        };
+        const cached = await ctx.invoke("cached-quota", [args]);
+        if (signal.aborted || seq !== cachedQuotaSeq || !cached) return;
+        if (!updateIfNewer) {
+          if (liveQuotaLoaded || lastSnapshot) return;
+          renderSnapshot(cached, true);
+          return;
+        }
+        if (snapshotStamp(cached) !== snapshotStamp(lastSnapshot)) {
+          liveQuotaLoaded = true;
+          renderSnapshot(cached, false);
+          if (currentProtocol === "robin") {
+            void fetchQuotaHistory();
+          }
+        }
+      } catch {
+      }
     }
     async function fetchQuota(userInitiated) {
       if (loading || signal.aborted) return;
@@ -2092,11 +3684,15 @@ var quotaPanel = {
         }
         const snap = await ctx.invoke("query", [args]);
         if (signal.aborted) return;
+        liveQuotaLoaded = true;
         message.textContent = "";
         message.classList.remove("bad");
         renderSnapshot(snap);
         if (!snap.authRequired) {
           broadcastPanelSync({ kind: "quota", instanceName: name, source: "quota" });
+        }
+        if (currentProtocol === "robin") {
+          void fetchQuotaHistory();
         }
       } catch (err) {
         if (signal.aborted) return;
@@ -2115,14 +3711,49 @@ var quotaPanel = {
         updateMaskButton();
       }
     }
+    async function fetchQuotaHistory() {
+      if (signal.aborted || currentProtocol !== "robin") {
+        historyView.element.hidden = true;
+        return;
+      }
+      const seq = ++historyReqSeq;
+      historyView.setLoading(true);
+      try {
+        const res = await ctx.invoke("quota-history", [{
+          name,
+          period: historyPeriod,
+          accountId: selectedAccountId,
+          windowIndex: historyWindowIndex,
+          tzOffsetMinutes: (/* @__PURE__ */ new Date()).getTimezoneOffset()
+        }]);
+        if (signal.aborted || seq !== historyReqSeq || currentProtocol !== "robin") return;
+        historyWindowIndex = res.windowIndex;
+        historyView.setBarMode(quotaBarMode);
+        historyView.render(res);
+      } catch (err) {
+        if (signal.aborted || seq !== historyReqSeq) return;
+        historyView.renderError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!signal.aborted && seq === historyReqSeq) {
+          historyView.setLoading(false);
+        }
+      }
+    }
     const onPanelSync = (ev) => {
       if (ev.instanceName !== name) return;
       if (ev.kind === "gateway") {
         void loadRoutesState().then((routes) => {
-          if (routes?.protocol === "robin") void fetchQuota(false);
+          if (routes?.protocol === "robin") {
+            void fetchQuota(false);
+            void fetchQuotaHistory();
+          }
         });
       } else if (ev.kind === "mask" && ev.source !== "quota") {
-        void syncLabelsFromServer();
+        void syncLabelsFromServer().then(() => {
+          if (currentProtocol === "robin") void fetchQuotaHistory();
+        });
+      } else if (ev.kind === "telemetry") {
+        if (currentProtocol === "robin") void fetchQuotaHistory();
       } else if (ev.kind === "routing") {
         accountRouting = ev.routing;
         if (lastSnapshot) {
@@ -2133,13 +3764,33 @@ var quotaPanel = {
       }
     };
     subscribePanelSync(onPanelSync, signal);
-    const initialRoutes = await loadRoutesState();
-    if (!initialRoutes || initialRoutes.protocol === "robin" || initialRoutes.quotaEndpoint.trim()) {
-      await fetchQuota(false);
-    }
+    onWindowActivate(() => {
+      if (currentProtocol === "robin") {
+        void fetchCachedQuota(true);
+        void fetchQuotaHistory();
+      }
+    }, signal, 5e3);
     ctx.interval(() => {
-      if (currentProtocol === "robin" && waitingForAuth && !autoQueryDone) void fetchQuota(false);
+      if (currentProtocol === "robin" && waitingForAuth && !autoQueryDone && !isPageHidden()) {
+        void fetchQuota(false);
+      }
     }, 3e3);
+    ctx.interval(() => {
+      if (currentProtocol === "robin" && !loading && !waitingForAuth && !isPageHidden()) {
+        void fetchCachedQuota(true);
+      }
+    }, 5e3);
+    void (async () => {
+      const initialRoutes = await loadRoutesState();
+      if (signal.aborted) return;
+      if (!initialRoutes || initialRoutes.protocol === "robin" || initialRoutes.quotaEndpoint.trim()) {
+        void fetchCachedQuota();
+        if (currentProtocol === "robin") {
+          void fetchQuotaHistory();
+        }
+        void fetchQuota(false);
+      }
+    })();
   }
 };
 var gatewayPanel = {
@@ -2320,8 +3971,16 @@ var gatewayPanel = {
       summaryBox.replaceChildren(row);
     }
     async function load() {
-      const state = await ctx.invoke("state", [{ name }]);
-      if (!signal.aborted) fill(state);
+      if (signal.aborted) return;
+      try {
+        const state = await ctx.invoke("state", [{ name }]);
+        if (!signal.aborted) fill(state);
+      } catch (err) {
+        if (!signal.aborted) {
+          message.textContent = err instanceof Error ? err.message : String(err);
+          message.classList.add("bad");
+        }
+      }
     }
     async function applyPreset(preset) {
       if (saving || signal.aborted) return;
@@ -2438,7 +4097,7 @@ var gatewayPanel = {
         testBtn.disabled = false;
       }
     }
-    await load();
+    void load();
   }
 };
 var client_default = {

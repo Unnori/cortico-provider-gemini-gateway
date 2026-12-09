@@ -297,6 +297,7 @@ function makeSettings(overrides: Partial<ModelSettings> = {}): ModelSettings {
     mirrorSubscriptionSpend: false,
     estimateRobinTokens: true,
     robinStatefulSession: false,
+    robinQuotaTelemetry: false,
     definitions: [{
       models: ['gemini-robin-fast'],
       currency: 'USD',
@@ -316,6 +317,7 @@ interface MountFixture {
   hostImageSwitch: FakeElement;
   controller: AbortController;
   intervals: Array<() => void>;
+  intervalMs: number[];
   hostChanges: boolean[];
   dispose: () => void;
 }
@@ -327,6 +329,7 @@ async function mountPanel(
     initialHostModel?: string;
     language?: 'zh' | 'en' | 'zh-Hant';
     instanceName?: string;
+    waitInitialRefresh?: boolean;
   } = {},
 ): Promise<MountFixture> {
   // Dynamically load model-panel.ts so root tsconfig (without DOM lib) stays clean while Vite transforms TS.
@@ -373,6 +376,7 @@ async function mountPanel(
 
   const controller = new AbortController();
   const intervals: Array<() => void> = [];
+  const intervalMs: number[] = [];
   const ctx = {
     pageId: 'providers',
     panelId: 'model-settings',
@@ -383,13 +387,18 @@ async function mountPanel(
     ui: createMockUi(),
     invoke,
     guardLeave: () => {},
-    interval: (fn: () => void) => {
+    interval: (fn: () => void, ms: number) => {
       intervals.push(fn);
+      intervalMs.push(ms);
       return { dispose: () => {} };
     },
   };
 
   await modelSettingsPanel.mount(ctx);
+  if (opts.waitInitialRefresh !== false) {
+    await Promise.resolve();
+    await Promise.resolve();
+  }
 
   return {
     flow,
@@ -398,6 +407,7 @@ async function mountPanel(
     hostImageSwitch,
     controller,
     intervals,
+    intervalMs,
     hostChanges,
     dispose: () => controller.abort(),
   };
@@ -852,17 +862,20 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(box.hidden).toBe(true);
   });
 
-  it('renders grouped Robin switches with uniform controls and dispatches robin-session-save cleanly', async () => {
+  it('renders grouped Robin switches with uniform controls and dispatches robin-session-save and quota-telemetry-save cleanly', async () => {
     let stateful = false;
+    let telemetry = false;
     let estimate = true;
     let mirror = false;
     const invoke = vi.fn(async (method: string, args?: unknown[]) => {
       const req = (args?.[0] ?? {}) as { enabled?: boolean };
       if (method === 'robin-session-save') stateful = Boolean(req.enabled);
+      if (method === 'quota-telemetry-save') telemetry = Boolean(req.enabled);
       if (method === 'pricing-estimate') estimate = Boolean(req.enabled);
       if (method === 'pricing-mirror') mirror = Boolean(req.enabled);
       return makeSettings({
         robinStatefulSession: stateful,
+        robinQuotaTelemetry: telemetry,
         estimateRobinTokens: estimate,
         mirrorSubscriptionSpend: mirror,
       });
@@ -874,13 +887,14 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     const list = fx.root.querySelector('.ggw-option-list');
     expect(list).toBeTruthy();
     const rows = list!.querySelectorAll('.ggw-option-row');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
 
     const switches = list!.querySelectorAll('input.connection-switch');
-    expect(switches).toHaveLength(3);
+    expect(switches).toHaveLength(4);
     expect(switches[0].checked).toBe(false);
-    expect(switches[1].checked).toBe(true);
-    expect(switches[2].checked).toBe(false);
+    expect(switches[1].checked).toBe(false);
+    expect(switches[2].checked).toBe(true);
+    expect(switches[3].checked).toBe(false);
 
     // Zero Unicode emoji in Robin option hints
     expect(list!.querySelectorAll('.ggw-option-desc').every(el => !el.textContent.includes('⚠'))).toBe(true);
@@ -896,5 +910,37 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
       enabled: true,
     }]);
     expect(fx.root.querySelectorAll('.ggw-option-list input.connection-switch')[0].checked).toBe(true);
+
+    // Toggle Local quota delta telemetry ON -> invokes quota-telemetry-save
+    const nextSwitches = fx.root.querySelectorAll('.ggw-option-list input.connection-switch');
+    nextSwitches[1].checked = true;
+    nextSwitches[1].dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 15));
+
+    expect(invoke).toHaveBeenCalledWith('quota-telemetry-save', [{
+      name: 'gemini-main',
+      model: 'gemini-robin-fast',
+      enabled: true,
+    }]);
+    expect(fx.root.querySelectorAll('.ggw-option-list input.connection-switch')[1].checked).toBe(true);
+  });
+
+  it('returns from mount() immediately without blocking on initial pricing-state and uses low-frequency 30s fallback polling', async () => {
+    let resolveInitial!: (settings: ModelSettings) => void;
+    const invoke = vi.fn((_method: string) => new Promise<ModelSettings>(resolve => {
+      resolveInitial = resolve;
+    }));
+
+    const fx = await mountPanel(invoke, { initialHostImageChecked: true, waitInitialRefresh: false });
+    cleanups.push(fx.dispose);
+
+    // mount() resolved while initial pricing-state RPC is still in flight.
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0][0]).toBe('pricing-state');
+    expect(fx.intervalMs).toEqual([30_000]);
+
+    resolveInitial(makeSettings({ model: 'gemini-4-neon' }));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(fx.root.querySelector('.ggw-model-label')?.textContent).toContain('gemini-4-neon');
   });
 });

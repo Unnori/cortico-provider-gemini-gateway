@@ -110,6 +110,14 @@ export interface GatewayClientOptions {
     confirmedChange?: boolean,
   ) => void;
   onRobinTransientError?: (info: { accountId?: string; detail: string; action: 'failover' | 'retry' | 'fail' }) => void;
+  onRobinAttemptSettled?: (info: {
+    accountId?: string;
+    model: string;
+    elapsedMs: number;
+    completed: boolean;
+    aborted: boolean;
+    robinRouting: RobinAttemptRouting;
+  }) => void;
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
@@ -815,11 +823,15 @@ export class GatewayClient {
       }
     }
 
+    let canDeliverIdleWithoutCid = false;
     if (!continuationVerified) {
-      throw new RobinContinuationFallbackError(
-        'missing-cid',
-        'Robin continuation stream ended without confirming conversationId',
-      );
+      if (strict || !streamSummary?.endedByIdleTimeout || latestCid !== undefined) {
+        throw new RobinContinuationFallbackError(
+          'missing-cid',
+          'Robin continuation stream ended without confirming conversationId',
+        );
+      }
+      canDeliverIdleWithoutCid = true;
     }
 
     if (!received && !(acceptRoutedOutput && hasUpstreamCompletion())) {
@@ -873,6 +885,26 @@ export class GatewayClient {
       tail.unshift({ text: heldCannedText });
       emittedVisibleTextCount += 1;
       heldCannedText = '';
+    }
+    if (canDeliverIdleWithoutCid) {
+      if (
+        hadPendingToolMarkup
+        || incompleteToolCall
+        || (emittedToolCallCount === 0 && emittedVisibleTextCount === 0)
+      ) {
+        throw new RobinContinuationFallbackError(
+          'missing-cid',
+          'Robin continuation stream ended without confirming conversationId',
+        );
+      }
+      continuationVerified = true;
+      for (const buffered of preVerifyBuffer) {
+        if (buffered.hasParts) onMeta({ observed: true });
+        yieldedAnyChunk = true;
+        yield buffered.chunk;
+      }
+      preVerifyBuffer.length = 0;
+      if (tail.length) onMeta({ observed: true });
     }
 
     const confirmedComplete = Boolean(
@@ -1044,6 +1076,7 @@ export class GatewayClient {
       let transportFailovers = 0;
       let downgradeFailovers = 0;
       let singleAccountTransientRetries = 0;
+      let singleAccountTransportRetries = 0;
 
       for (let accountIndex = 0; accountIndex < accountCandidates.length; accountIndex++) {
         const accountId = accountCandidates[accountIndex];
@@ -1069,7 +1102,7 @@ export class GatewayClient {
         let forceColdForAccount = false;
         let fallbackFromReason: string | undefined;
 
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 4; attempt++) {
           signal.throwIfAborted();
           let headers: Headers;
           try {
@@ -1345,7 +1378,7 @@ export class GatewayClient {
                 failoverToNext = true;
                 break;
               }
-              if (!isTimeoutTransient && accountIndex === 0 && singleAccountTransientRetries < 1) {
+              if (!isTimeoutTransient && accountIndex === 0 && singleAccountTransientRetries + singleAccountTransportRetries < 1) {
                 singleAccountTransientRetries += 1;
                 this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'retry' });
                 await sleepAbortable(this.options.robinTransientRetryDelayMs ?? 500, signal);
@@ -1390,6 +1423,20 @@ export class GatewayClient {
                 failoverToNext = true;
                 break;
               }
+              if (
+                isPreOutput502
+                && !observed
+                && transportOnly
+                && backup === -1
+                && accountIndex === 0
+                && singleAccountTransientRetries + singleAccountTransportRetries < 1
+              ) {
+                singleAccountTransportRetries += 1;
+                this.options.onRobinTransientError?.({ accountId, detail: error.message, action: 'retry' });
+                await sleepAbortable(this.options.robinTransientRetryDelayMs ?? 500, signal);
+                forceRefresh = false;
+                continue;
+              }
               if (isPreOutput504 || isPreOutput502) throw error;
             }
             throw error;
@@ -1399,14 +1446,30 @@ export class GatewayClient {
             }
             await this.cleanup(conversations, headers);
             if (started !== undefined) {
+              const robinRouting = useRobinGrpc
+                ? (readRouting?.() ?? { requestedModel: input.model, verification: 'unconfirmed' })
+                : undefined;
+              const elapsedMs = Date.now() - started;
               options.onAttempt?.({
                 startedAt: new Date(started).toISOString(),
-                elapsedMs: Date.now() - started,
+                elapsedMs,
                 status,
                 requestId,
                 completed,
-                ...(useRobinGrpc ? { robinRouting: readRouting?.() ?? { requestedModel: input.model, verification: 'unconfirmed' } } : {}),
+                ...(robinRouting ? { robinRouting } : {}),
               });
+              if (useRobinGrpc && robinRouting) {
+                try {
+                  this.options.onRobinAttemptSettled?.({
+                    accountId,
+                    model: input.model,
+                    elapsedMs,
+                    completed,
+                    aborted: signal.aborted,
+                    robinRouting,
+                  });
+                } catch {}
+              }
             }
           }
         }

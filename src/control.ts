@@ -197,11 +197,13 @@ export class GatewayControl {
   private readonly observedRouting = new Map<string, RecordedRobinRouting>();
   // Preferences from delivered generations are separate from auth, terms, and rate-limit cooldowns.
   private readonly deliveredRoutes = new Map<string, { lastAccount: string; lastChanged: boolean; changedUntil: Map<string, number> }>();
+  private readonly quotaListeners = new Set<(accountId: string | undefined, snapshot: QuotaSnapshot) => void>();
   private rrCursor = 0;
   private emailsMasked = true;
   private quotaBarMode: QuotaBarMode = 'remaining';
   private activeProxyUrl?: string;
   private cachedProxyFetch?: { proxyUrl?: string; fn: typeof fetch };
+  private lastNonOAuthQuota?: { key: string; snapshot: QuotaSnapshot };
 
   private static emptyOAuthConfig() {
     return {
@@ -271,6 +273,21 @@ export class GatewayControl {
     return this.emailsMasked;
   }
 
+  onQuotaSnapshot(listener: (accountId: string | undefined, snapshot: QuotaSnapshot) => void): () => void {
+    this.quotaListeners.add(listener);
+    return () => {
+      this.quotaListeners.delete(listener);
+    };
+  }
+
+  private emitQuotaSnapshot(accountId: string | undefined, snapshot: QuotaSnapshot): void {
+    for (const listener of this.quotaListeners) {
+      try {
+        listener(accountId, snapshot);
+      } catch {}
+    }
+  }
+
   setEmailsMasked(masked: boolean): boolean {
     this.emailsMasked = Boolean(masked);
     return this.emailsMasked;
@@ -288,11 +305,18 @@ export class GatewayControl {
 
   listAccountOptions(): AccountQuotaOption[] {
     const ordered = orderPrimaryFirst(this.auth.listAccounts({ revealEmail: !this.emailsMasked }));
-    return ordered.map(acct => ({
-      id: acct.id,
-      ...(acct.email ? { email: acct.email } : {}),
-      isPrimary: acct.isPrimary,
-    }));
+    return ordered.map(acct => {
+      const rt = this.accountRuntime.get(acct.id);
+      const plan = rt?.plan?.plan ?? rt?.quota?.plan ?? (this.isAccountUltra(acct.id) ? 'Ultra' : undefined);
+      const userTier = rt?.plan?.userTier ?? rt?.quota?.userTier;
+      return {
+        id: acct.id,
+        ...(acct.email ? { email: acct.email } : {}),
+        isPrimary: acct.isPrimary,
+        ...(plan ? { plan } : {}),
+        ...(userTier ? { userTier } : {}),
+      };
+    });
   }
 
   authEnabled(entry: LLMProviderEntry): boolean {
@@ -1053,6 +1077,11 @@ export class GatewayControl {
           expiresAt: Date.now() + ROBIN_STATUS_TTL_MS,
         };
       }
+      this.lastNonOAuthQuota = {
+        key: `${config.protocol}|${config.baseUrl}|${config.quotaEndpoint ?? ''}`,
+        snapshot,
+      };
+      this.emitQuotaSnapshot(undefined, snapshot);
       return { ...snapshot, quotaBarMode: this.quotaBarMode };
     }
 
@@ -1118,6 +1147,7 @@ export class GatewayControl {
         rt.quota = snap;
         rt.quotaError = undefined;
         rt.authInvalid = undefined;
+        this.emitQuotaSnapshot(acct.id, snap);
         if (snap.plan || snap.userTier) {
           rt.plan = {
             plan: snap.plan,
@@ -1178,6 +1208,89 @@ export class GatewayControl {
     if (orderedAccounts.length === 1 && results.length === 1 && results[0].error) {
       throw new Error(results[0].error);
     }
+
+    const head = results.find(r => r.isPrimary && !r.error) ?? results.find(r => !r.error) ?? results[0];
+    return {
+      supported: true,
+      ...(head.plan ? { plan: head.plan } : {}),
+      ...(head.userTier ? { userTier: head.userTier } : {}),
+      windows: head.windows,
+      ...(head.creditsRemaining !== undefined ? { creditsRemaining: head.creditsRemaining } : {}),
+      ...(head.useOverageAiCredits !== undefined ? { useOverageAiCredits: head.useOverageAiCredits } : {}),
+      fetchedAt: head.fetchedAt,
+      selectedAccountId: wantsSingle ? targetAccountId : 'all',
+      totalAccounts: orderedAccounts.length,
+      emailsMasked: this.emailsMasked,
+      quotaBarMode: this.quotaBarMode,
+      accountRouting: config.accountRouting,
+      accountOptions,
+      accounts: results,
+    };
+  }
+
+  cachedQuotaSnapshot(
+    entry: LLMProviderEntry,
+    targetAccountId?: string,
+  ): QuotaSnapshot | null {
+    const config = configuration(entry);
+    const useOAuth = this.authEnabled(entry);
+    if (!useOAuth) {
+      const cacheKey = `${config.protocol}|${config.baseUrl}|${config.quotaEndpoint ?? ''}`;
+      if (!this.lastNonOAuthQuota || this.lastNonOAuthQuota.key !== cacheKey) return null;
+      return { ...this.lastNonOAuthQuota.snapshot, quotaBarMode: this.quotaBarMode };
+    }
+
+    const orderedAccounts = config.accountRouting === 'failover'
+      ? orderPrimaryFirst(this.auth.listAccounts({ revealEmail: !this.emailsMasked }))
+      : this.auth.listAccounts({ revealEmail: !this.emailsMasked });
+    if (orderedAccounts.length === 0) return null;
+
+    const accountOptions: AccountQuotaOption[] = orderedAccounts.map(acct => ({
+      id: acct.id,
+      ...(acct.email ? { email: acct.email } : {}),
+      isPrimary: acct.isPrimary,
+    }));
+
+    const wantsSingle = Boolean(targetAccountId && targetAccountId !== 'all');
+    const targets = wantsSingle
+      ? orderedAccounts.filter(acct => acct.id === targetAccountId)
+      : orderedAccounts;
+    if (targets.length === 0) return null;
+
+    const results: AccountQuotaSnapshot[] = [];
+    for (const acct of targets) {
+      const rt = this.accountRuntime.get(acct.id);
+      const invalid = this.activeAuthInvalid(acct.id, rt, acct.expiresAt);
+      if (invalid && !wantsSingle) {
+        results.push({
+          accountId: acct.id,
+          ...(acct.email ? { email: acct.email } : {}),
+          isPrimary: acct.isPrimary,
+          ...(rt?.plan?.plan ? { plan: rt.plan.plan } : {}),
+          ...(rt?.plan?.userTier ? { userTier: rt.plan.userTier } : {}),
+          windows: [],
+          fetchedAt: new Date(invalid.since).toISOString(),
+          error: invalid.reason,
+        });
+        continue;
+      }
+      const snap = rt?.quota;
+      if (!snap) continue;
+      const cd = this.activeCooldown(rt);
+      results.push({
+        accountId: acct.id,
+        ...(acct.email ? { email: acct.email } : {}),
+        isPrimary: acct.isPrimary,
+        ...(snap.plan ? { plan: snap.plan } : {}),
+        ...(snap.userTier ? { userTier: snap.userTier } : {}),
+        windows: snap.windows,
+        ...(snap.creditsRemaining !== undefined ? { creditsRemaining: snap.creditsRemaining } : {}),
+        ...(snap.useOverageAiCredits !== undefined ? { useOverageAiCredits: snap.useOverageAiCredits } : {}),
+        ...(cd ? { cooldownUntil: cd.until, ...(cd.reason ? { cooldownReason: cd.reason } : {}) } : {}),
+        fetchedAt: snap.fetchedAt,
+      });
+    }
+    if (results.length === 0) return null;
 
     const head = results.find(r => r.isPrimary && !r.error) ?? results.find(r => !r.error) ?? results[0];
     return {

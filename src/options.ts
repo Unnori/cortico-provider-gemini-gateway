@@ -36,6 +36,8 @@ export interface GatewayConfiguration extends GatewayClientOptions {
   mirrorSubscriptionSpend?: boolean;
   estimateRobinTokens?: boolean;
   robinStatefulSession?: boolean;
+  robinQuotaTelemetry?: boolean;
+  robinQuotaSettleDelayMs?: number;
 }
 
 export function option(entry: LLMProviderEntry, key: string): string | undefined {
@@ -120,6 +122,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     'robinToolIdleTimeoutMs',
     'robinEndTurnIdleTimeoutMs',
     'robinTransientRetryDelayMs',
+    'robinQuotaSettleDelayMs',
   ] as const;
   const robinTimeouts: Partial<Record<(typeof robinTimeoutKeys)[number], number>> = {};
   for (const key of robinTimeoutKeys) {
@@ -160,6 +163,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     mirrorSubscriptionSpend: boolOpt('mirrorSubscriptionSpend'),
     estimateRobinTokens: boolOpt('estimateRobinTokens'),
     robinStatefulSession: boolOpt('robinStatefulSession'),
+    robinQuotaTelemetry: boolOpt('robinQuotaTelemetry'),
     robinIdleShadow: boolOpt('robinIdleShadow'),
     ...robinTimeouts,
   };

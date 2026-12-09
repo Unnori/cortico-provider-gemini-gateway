@@ -938,4 +938,149 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+
+  it('catches "having trouble [with that] right now" transient canned errors without catching quoted prose', () => {
+    const transients = [
+      "I'm having trouble right now. Would you like to try something else?",
+      "I'm having trouble with that right now. Would you like to try something else?",
+      "I'm having trouble with that right now. Can I try something else for you?",
+      "I'm having trouble with that right now. Please try again.",
+      "I'm having trouble completing your request right now. Please try again.",
+      "Sorry, I'm having trouble with that right now. Please try again.",
+      'I am having a hard time right now. Could you try again?',
+    ];
+    for (const text of transients) {
+      expect(classifyRobinCannedRejection(text)).toBe('transient-error');
+      expect(shouldHoldRobinCannedCandidate(text)).toBe(true);
+    }
+    expect(shouldHoldRobinCannedCandidate("I'm having trouble with")).toBe(true);
+    // Genuine replies discussing or quoting the phrase pass through cleanly.
+    expect(classifyRobinCannedRejection(
+      "I'm having trouble with that right now. Would you like to try something else? 这句是上游返回的瞬时错误。",
+    )).toBeNull();
+    expect(classifyRobinCannedRejection(
+      "I'm having trouble with that right now. Please try again.\n\n上面是报错示例。",
+    )).toBeNull();
+    expect(shouldHoldRobinCannedCandidate(
+      "I'm having trouble with that right now. Please try again.\n\n上面是报错示例。",
+    )).toBe(false);
+  });
+
+  it('retries a sole healthy account once on pre-output transport 502 without cooling it, shares single-retry budget, and never retries 504', async () => {
+    let scenario: '502-then-ok' | '502-twice' | '503-then-502' | '504-once' = '502-then-ok';
+    let attempt = 0;
+    const sessions: http2.ServerHttp2Session[] = [];
+    const server = http2.createServer();
+    server.on('session', s => sessions.push(s));
+    server.on('stream', stream => {
+      stream.on('error', () => {});
+      attempt += 1;
+      const cur = attempt;
+      stream.resume();
+      stream.on('end', () => {
+        stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+        if (scenario === '502-then-ok') {
+          if (cur === 1) {
+            // Bare pre-output EOF 502 (no frames emitted).
+            stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+            stream.end();
+            return;
+          }
+          stream.write(frameGrpcMessage(encodeProcessQueryResponse({
+            text: 'Recovered on solo retry',
+            attribution: 'Used 4 Neon model',
+            completed: true,
+          })));
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+          stream.end();
+          return;
+        }
+        if (scenario === '502-twice') {
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+          stream.end();
+          return;
+        }
+        if (scenario === '503-then-502') {
+          if (cur === 1) {
+            stream.write(frameGrpcMessage(encodeProcessQueryResponse({
+              text: "I'm having trouble with that right now. Would you like to try something else?",
+              attribution: 'Used 4 Neon model',
+              completed: true,
+            })));
+          }
+          stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+          stream.end();
+          return;
+        }
+        // 504-once: gRPC DEADLINE_EXCEEDED (status 4)
+        stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '4', 'grpc-message': 'deadline' }));
+        stream.end();
+      });
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const failures: Array<{ id: string; status: number | null }> = [];
+      const transientEvents: string[] = [];
+      const makeClient = () => new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        acceptRoutedOutput: true,
+        robinTransientRetryDelayMs: 0,
+        onRobinTransientError: ev => transientEvents.push(ev.action),
+        auth: {
+          accessToken: async () => 'solo',
+          accessTokenFor: async () => 'solo',
+          selectAccounts: () => ['solo'],
+          onAccountFailure: (id, status) => failures.push({ id, status }),
+        },
+      });
+
+      // 1) Sole account pre-output 502 recovers on single retry without cooling the account.
+      scenario = '502-then-ok';
+      attempt = 0;
+      const okChunks = await consume(makeClient().stream({
+        model: 'gemini-4-neon',
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      }));
+      expect(attempt).toBe(2);
+      expect(failures).toEqual([]);
+      expect(transientEvents).toEqual(['retry']);
+      expect(okChunks.flatMap(c => c.candidates?.[0]?.content?.parts ?? []).map(p => p.text ?? '').join('')).toBe('Recovered on solo retry');
+
+      // 2) Persistent pre-output 502 caps strictly at 1 retry (2 attempts total).
+      scenario = '502-twice';
+      attempt = 0;
+      await expect(consume(makeClient().stream({
+        model: 'gemini-4-neon',
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      }))).rejects.toMatchObject({ status: 502 });
+      expect(attempt).toBe(2);
+
+      // 3) 503 canned retry + pre-output 502 share the single retry budget (2 attempts total, never 3).
+      scenario = '503-then-502';
+      attempt = 0;
+      await expect(consume(makeClient().stream({
+        model: 'gemini-4-neon',
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      }))).rejects.toMatchObject({ status: 502 });
+      expect(attempt).toBe(2);
+
+      // 4) Pre-output 504 (upstream deadline) never retries on a sole account.
+      scenario = '504-once';
+      attempt = 0;
+      await expect(consume(makeClient().stream({
+        model: 'gemini-4-neon',
+        contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      }))).rejects.toMatchObject({ status: 504 });
+      expect(attempt).toBe(1);
+    } finally {
+      for (const s of sessions) {
+        try { s.destroy(); } catch { /* ignore */ }
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
 });

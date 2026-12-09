@@ -15,6 +15,8 @@ export interface QuotaWindow {
   title?: string;
   usedPercent: number;
   remainingPercent: number;
+  /** High-precision (0.0001%) fraction used when telemetry tracks single-turn deltas. */
+  exactUsedPercent?: number;
   resetsAt?: string;
 }
 
@@ -22,6 +24,8 @@ export interface AccountQuotaOption {
   id: string;
   email?: string;
   isPrimary: boolean;
+  plan?: string;
+  userTier?: string;
 }
 
 export interface AccountQuotaSnapshot {
@@ -117,6 +121,10 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function round4(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
 export function parseQuotaResponse(raw: unknown, endpoint?: string, fetchedAt = new Date().toISOString()): QuotaSnapshot {
   const root = record(raw);
   if (!root) throw new Error('Quota endpoint returned non-object JSON');
@@ -145,6 +153,7 @@ export function parseQuotaResponse(raw: unknown, endpoint?: string, fetchedAt = 
       const fraction = Math.min(Math.max(pctUsedRaw, 0), 1);
       const usedPercent = round1(fraction * 100);
       const remainingPercent = round1((1 - fraction) * 100);
+      const exactUsedPercent = round4(fraction * 100);
       const resetsAt = typeof gxu.windowRefreshesAt === 'string' && gxu.windowRefreshesAt ? gxu.windowRefreshesAt : undefined;
       const title = typeof gxu.title === 'string' && gxu.title ? gxu.title : undefined;
       windows.push({
@@ -153,6 +162,7 @@ export function parseQuotaResponse(raw: unknown, endpoint?: string, fetchedAt = 
         ...(title ? { title } : {}),
         usedPercent,
         remainingPercent,
+        exactUsedPercent,
         ...(resetsAt ? { resetsAt } : {}),
       });
     }

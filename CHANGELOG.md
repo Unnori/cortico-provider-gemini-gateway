@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.18 · 本地额度快照可视化、WebUI 零阻塞秒开与 Robin 稳态修复
+
+📊 新增高精度本地额度快照与多账号叠画趋势图，全面消除 WebUI 面板首帧阻塞，并合入社区 PR [#13](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/13) 与择优吸收 PR [#14](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/14) 通用稳态修复（致谢 [@rtmhjx](https://github.com/rtmhjx)）：
+- **本地额度快照对照与交互式曲线（`options.robinQuotaTelemetry`，默认关闭）**：
+  - 仅记录脱敏 `accountTag`、`0.0001%` 精度周/5 小时用量变化、续接状态与套餐档位（零密钥、零对话内容），落盘至端点目录 `robin-quota-telemetry.jsonl` 并自动轮转裁剪。
+  - WebUI 额度面板新增默认折叠的「额度变化曲线」卡：支持 5 小时 / 周周期切换与左右翻窗、多账号叠画与重置点标记、自适应纵轴与滚轮缩放/持久容器连续拖拽平移、每轮结束后 5 秒防抖自动刷新。
+  - 自动识别混档账号池（如 Pro + Ultra）：图例展示套餐微徽标、汇总按套餐分列，底部柱状图提供「轮数 / 额度 %」切换（混档多账号默认等权轮数，单账号默认真实 `%`，多账号均按账号分色堆叠）。
+- **WebUI 秒开与资源收敛**：
+  - 全部 4 个 WebUI 面板改为零阻塞 `mount()`，额度面板先秒开渲染服务端内存缓存快照再后台静默刷新；收敛 OAuth/模型面板空闲高频轮询；进程级缓存 `ModelCatalog` 与 `RobinQuotaTelemetry`；前端产物升级内容哈希命名（`dist/webui-<hash>.js/.css`）彻底消除旧缓存串扰。
+- **Robin 稳态与状态化续接加固**：
+  - 确定性转义修复（`escape-repair`）保留续接游标并准确传播嵌套 `arguments` 修复策略（PR [#13](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/13)）。
+  - 择优吸收 PR [#14](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/14) 通用修复：补齐 `"I'm having trouble [with that] right now..."` 瞬时罐头错识别；单账号无输出前 502 共享单次重试且不误冷却；非 `strict` 续接流 `idle` 收束缺尾部 `cid` 时直接交付完整输出并失效旧游标；协议提示锚定 ASCII `|`；32 MiB 线流超限报错补齐字节数诊断。
+  - 将有状态续接本地空闲 TTL（`ROBIN_SESSION_IDLE_TTL_MS`）从 `15` 分钟放宽至 `30` 分钟，进一步配合上游隐式前缀缓存。
+
 ## 0.2.17 · Robin 状态化续接游标宽限、`sheet` 毒词两层规避与实验性 50ms 截断测试开关
 
 🩹 修复 Robin 无痕同会话增量续接（Beta）在大上下文与含 `sheet` 工具/正文场景下难以捕获 `(cid, r2)` 游标的两处核心根因（合入社区 PR [#12](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/12) by [@rtmhjx](https://github.com/rtmhjx)），并补充仅供排查复现的隐藏测试开关：

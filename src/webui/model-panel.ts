@@ -1,7 +1,7 @@
 import type { WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 import type { HistoryMediaMode } from '../options.ts';
 import type { InputKind, ModelSettings } from './model-settings.ts';
-import { subscribePanelSync } from './panel-sync.ts';
+import { broadcastPanelSync, subscribePanelSync } from './panel-sync.ts';
 
 function formatObservedTime(iso: string | undefined): { short: string; full: string } | undefined {
   if (!iso) return undefined;
@@ -117,6 +117,17 @@ export const modelSettingsPanel: WebUiPanel = {
       : zhHant
         ? '前綴與歷史嚴格只追加時復用無痕會話以命中熱快取省額，不留網頁紀錄；漂移、過期、切號或 5h ≤ 10% 時自動冷重建。'
         : '前缀与历史严格只追加时复用无痕会话以命中热缓存省额，不留网页记录；漂移、过期、切号或 5h ≤ 10% 时自动冷重建。';
+    const telemetryTitle = en
+      ? 'Local quota delta telemetry'
+      : zhHant
+        ? '本機額度快照對照'
+        : '本地额度快照对照';
+    const telemetryBadgeText = en ? 'Local' : zhHant ? '本機' : '本地';
+    const telemetryHint = en
+      ? 'Logs post-turn GetUsageInfo percentage deltas with session reuse state in stateDir; excludes keys, emails, and prompts.'
+      : zhHant
+        ? '回合結束後於 stateDir 非同步記錄 GetUsageInfo 百分比變化與續接對照，不含密鑰、信箱與提示詞。'
+        : '回合结束后在 stateDir 异步记录 GetUsageInfo 百分比变化与续接对照，不含密钥、邮箱与提示词。';
 
     const advanced = ui.h('details', 'ggw-details pricing-rules');
     const raw = ui.textarea({ rows: 10, cls: 'mono' });
@@ -585,6 +596,7 @@ export const modelSettingsPanel: WebUiPanel = {
         typeof next.mirrorSubscriptionSpend === 'boolean'
         || typeof next.estimateRobinTokens === 'boolean'
         || typeof next.robinStatefulSession === 'boolean'
+        || typeof next.robinQuotaTelemetry === 'boolean'
       ) {
         const optionList = ui.h('div', 'ggw-option-list');
 
@@ -593,7 +605,7 @@ export const modelSettingsPanel: WebUiPanel = {
           desc: string;
           badge?: { text: string; tone?: '' | 'primary' | 'warn' };
           checked: boolean;
-          method: 'robin-session-save' | 'pricing-estimate' | 'pricing-mirror';
+          method: 'robin-session-save' | 'quota-telemetry-save' | 'pricing-estimate' | 'pricing-mirror';
         }) => {
           const row = ui.h('div', 'ggw-option-row');
           const main = ui.h('div', 'ggw-option-main');
@@ -624,6 +636,15 @@ export const modelSettingsPanel: WebUiPanel = {
             badge: { text: statefulBadgeText, tone: 'primary' },
             checked: next.robinStatefulSession,
             method: 'robin-session-save',
+          });
+        }
+        if (typeof next.robinQuotaTelemetry === 'boolean') {
+          addOptionRow({
+            title: telemetryTitle,
+            desc: telemetryHint,
+            badge: { text: telemetryBadgeText },
+            checked: next.robinQuotaTelemetry,
+            method: 'quota-telemetry-save',
           });
         }
         if (typeof next.estimateRobinTokens === 'boolean') {
@@ -823,7 +844,7 @@ export const modelSettingsPanel: WebUiPanel = {
     }
 
     async function saveSwitch(
-      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate' | 'robin-session-save',
+      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate' | 'robin-session-save' | 'quota-telemetry-save',
       toggle: HTMLInputElement,
       args: Record<string, unknown> = {},
     ) {
@@ -845,6 +866,9 @@ export const modelSettingsPanel: WebUiPanel = {
           if (seq === mutationSeq) {
             fingerprint = '';
             paint(next, { skipPricingFields: jsonDirty || rateDirty });
+            if (method === 'quota-telemetry-save') {
+              broadcastPanelSync({ kind: 'telemetry', instanceName: name, enabled: next.robinQuotaTelemetry === true });
+            }
             status.textContent = en ? 'Connection draft updated (click Save below)' : '已更新端点草稿（请点击页面底部「保存」生效）';
             status.classList.remove('bad');
           }
@@ -937,10 +961,30 @@ export const modelSettingsPanel: WebUiPanel = {
       }
     }, ctx.signal);
 
+    let lastActivateRefresh = 0;
+    const refreshOnActivate = () => {
+      if (ctx.signal.aborted || (typeof document !== 'undefined' && document.hidden)) return;
+      const now = Date.now();
+      if (now - lastActivateRefresh < 5_000) return;
+      lastActivateRefresh = now;
+      void refresh();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', refreshOnActivate, { signal: ctx.signal });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', refreshOnActivate, { signal: ctx.signal });
+    }
+
     raw.addEventListener('input', () => { jsonDirty = true; }, { signal: ctx.signal });
     ctx.guardLeave(() => (jsonDirty || rateDirty ? (en ? 'Unapplied model setting changes' : '模型计价修改尚未应用') : null));
     bindHostControls();
-    await refresh();
-    ctx.interval(() => { void refresh(); }, 1000);
+    // Return mount() immediately after skeleton & host-control binding; hydrate initial pricing-state asynchronously.
+    void refresh();
+    // Low-frequency idle safety fallback (30s, skipped when hidden); interactive changes sync immediately via events & panel-sync.
+    ctx.interval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void refresh();
+    }, 30_000);
   },
 };

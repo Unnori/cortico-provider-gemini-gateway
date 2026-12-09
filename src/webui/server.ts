@@ -18,6 +18,7 @@ import {
   type GatewayPresetId,
 } from '../options.ts';
 import type { AccountQuotaOption, QuotaBarMode, QuotaSnapshot } from '../quota.ts';
+import type { QuotaHistoryPeriod, QuotaHistoryResponse } from '../quota-history.ts';
 import { planTierRank } from '../robin-models.ts';
 import type { GatewayProtocol } from '../shim.ts';
 import { httpUrl, isTestFastCutArmed, record, setTestFastCutArmed } from '../state.ts';
@@ -51,7 +52,7 @@ export interface AuthAccountItem {
   weeklyResetsAt?: string;
 }
 
-function preservedConnectionOptions(
+export function preservedConnectionOptions(
   rawOptions: Record<string, unknown> | undefined,
   opts?: { clearCredentials?: boolean },
 ): Record<string, unknown> {
@@ -65,7 +66,7 @@ function preservedConnectionOptions(
       if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
     }
   }
-  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow', 'robinStatefulSession'] as const) {
+  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow', 'robinStatefulSession', 'robinQuotaTelemetry'] as const) {
     if (typeof rawOptions[key] === 'boolean') preserved[key] = rawOptions[key];
   }
   return preserved;
@@ -299,7 +300,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
     panels: [
       { id: 'gateway', title: en ? 'Connection & Mode' : '连接模式与自动地址', defaultOpen: true },
       { id: 'auth', title: en ? 'Browser OAuth' : '浏览器 OAuth 认证', defaultOpen: true },
-      { id: 'quota', title: en ? 'Quota & Usage' : '额度查询', defaultOpen: true },
+      { id: 'quota', title: en ? 'Quota & Usage' : '额度查询', defaultOpen: true, getMethods: ['quota-history', 'cached-quota'] },
       blocks.model,
       {
         id: MODEL_SETTINGS_PANEL,
@@ -312,6 +313,8 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
     invoke: async (panel, method, args): Promise<
       | AuthPanelStatus
       | QuotaSnapshot
+      | null
+      | QuotaHistoryResponse
       | QuotaAccountLabels
       | CustomRoutesState
       | GatewayPanelState
@@ -409,6 +412,19 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const options: Record<string, unknown> = { ...entry.options };
           if (enabled) options.robinStatefulSession = true;
           else delete options.robinStatefulSession;
+          const next: LLMProviderEntry = { ...entry, options };
+          configuration(next);
+          host.save(name, next);
+          return settingsFor(next);
+        }
+        if (method === 'quota-telemetry-save') {
+          const enabled = raw.enabled;
+          if (configuration(entry).protocol !== 'robin' || typeof enabled !== 'boolean') {
+            throw new Error(en ? 'Invalid Robin quota telemetry setting' : '无效的本地额度快照记录设置');
+          }
+          const options: Record<string, unknown> = { ...entry.options };
+          if (enabled) options.robinQuotaTelemetry = true;
+          else delete options.robinQuotaTelemetry;
           const next: LLMProviderEntry = { ...entry, options };
           configuration(next);
           host.save(name, next);
@@ -703,6 +719,27 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
         if (method === 'query') {
           const accountId = typeof raw.accountId === 'string' && raw.accountId.trim() ? raw.accountId.trim() : undefined;
           return control.queryQuota(undefined, accountId);
+        }
+        if (method === 'cached-quota') {
+          const accountId = typeof raw.accountId === 'string' && raw.accountId.trim() ? raw.accountId.trim() : undefined;
+          return control.cachedQuota(accountId);
+        }
+        if (method === 'quota-history') {
+          const period: QuotaHistoryPeriod = raw.period === 'weekly' ? 'weekly' : 'fiveHour';
+          const accountId = typeof raw.accountId === 'string' && raw.accountId.trim() ? raw.accountId.trim() : 'all';
+          const windowIndex = typeof raw.windowIndex === 'number' && Number.isFinite(raw.windowIndex)
+            ? Math.max(0, Math.trunc(raw.windowIndex))
+            : 0;
+          const tzOffsetMinutes = typeof raw.tzOffsetMinutes === 'number' && Number.isFinite(raw.tzOffsetMinutes)
+            ? Math.trunc(raw.tzOffsetMinutes)
+            : undefined;
+          return control.queryQuotaHistory({
+            period,
+            accountId,
+            windowIndex,
+            tzOffsetMinutes,
+            language: host.language,
+          });
         }
         if (method === 'account-labels') {
           return {

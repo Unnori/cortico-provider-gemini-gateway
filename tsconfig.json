@@ -11,5 +11,13 @@
     "noEmit": true
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
-  "exclude": ["node_modules", "dist", "src/webui/client.ts", "src/webui/model-panel.ts"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/webui/client.ts",
+    "src/webui/model-panel.ts",
+    "src/webui/quota-chart.ts",
+    "src/webui/icons.ts",
+    "src/webui/icons-data.ts"
+  ]
 }

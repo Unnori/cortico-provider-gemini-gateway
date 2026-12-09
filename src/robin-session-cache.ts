@@ -9,7 +9,7 @@ import type { GeminiRequest } from './shim.ts';
 import { record } from './state.ts';
 
 export const ROBIN_SESSION_MAX_ENTRIES = 16;
-export const ROBIN_SESSION_IDLE_TTL_MS = 15 * 60_000;
+export const ROBIN_SESSION_IDLE_TTL_MS = 30 * 60_000;
 export const ROBIN_SESSION_MAX_DEPTH = 25;
 export const ROBIN_SESSION_MAX_IMAGES = 4;
 

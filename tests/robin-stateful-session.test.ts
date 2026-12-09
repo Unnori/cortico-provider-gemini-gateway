@@ -33,6 +33,7 @@ import {
   varintField,
 } from '../src/robin-grpc.ts';
 import {
+  ROBIN_SESSION_IDLE_TTL_MS,
   ROBIN_SESSION_MAX_DEPTH,
   ROBIN_SESSION_MAX_IMAGES,
   RobinSessionCache,
@@ -114,6 +115,7 @@ interface MockTurnHandler {
     status?: number;
     grpcStatus?: number;
     frames?: Buffer[];
+    keepOpen?: boolean;
   };
 }
 
@@ -128,9 +130,13 @@ async function withMockRobinServer(
 ): Promise<void> {
   const requests: ParsedWireRequest[] = [];
   const authHeaders: string[] = [];
+  const openStreams = new Set<http2.ServerHttp2Stream>();
   let callIndex = 0;
   const server = http2.createServer();
   server.on('stream', (stream, headers) => {
+    openStreams.add(stream);
+    stream.on('close', () => openStreams.delete(stream));
+    stream.on('error', () => {});
     const chunks: Buffer[] = [];
     stream.on('data', chunk => chunks.push(Buffer.from(chunk)));
     stream.on('end', () => {
@@ -142,6 +148,7 @@ async function withMockRobinServer(
       const grpcStatus = result.grpcStatus ?? 0;
       stream.respond({ ':status': httpStatus, 'content-type': 'application/grpc' }, { waitForTrailers: true });
       for (const frame of result.frames ?? []) stream.write(frame);
+      if (result.keepOpen) return;
       stream.on('wantTrailers', () => {
         stream.sendTrailers({ 'grpc-status': String(grpcStatus) });
       });
@@ -156,6 +163,9 @@ async function withMockRobinServer(
   try {
     await fn({ baseUrl, connectHttp2, requests, authHeaders });
   } finally {
+    for (const s of openStreams) {
+      try { s.destroy(); } catch {}
+    }
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 }
@@ -803,8 +813,42 @@ describe('Robin stateful temporary-session continuation', () => {
   });
 
   it('hardens long tool chains: skips cursor commit on malformed JSON repair, enforces 25-turn depth cap, and rotates cold at 4 cumulative images', async () => {
+    expect(ROBIN_SESSION_IDLE_TTL_MS).toBe(30 * 60_000);
     expect(ROBIN_SESSION_MAX_DEPTH).toBe(25);
     expect(ROBIN_SESSION_MAX_IMAGES).toBe(4);
+
+    // 0) Default 30m idle TTL keeps cursor warm at 25m and expires cleanly past 30m.
+    const ttlCache = new RobinSessionCache();
+    const baseNow = 1_700_000_000_000;
+    ttlCache.commit({
+      sessionKey: 'ttl-check',
+      accountId: 'acct-a',
+      continuation: { conversationId: 'c_ttl', turnResponseId: 'r_ttl', choiceId: 'rc_ttl' },
+      model: 'gemini-4-neon',
+      thinkingLevel: 2,
+      systemHash: 'sys',
+      toolsHash: 'tools',
+      dialogHashes: ['u1'],
+      expectedAssistantHash: 'a1',
+      previousDepth: 0,
+      previousImages: 0,
+      turnImages: 0,
+      now: baseNow,
+    });
+    const ttlDesc = {
+      sessionKey: 'ttl-check',
+      systemHash: 'sys',
+      toolsHash: 'tools',
+      dialogHashes: ['u1', 'a1', 'u2'],
+      buildDeltaRequest: () => ({ model: 'gemini-4-neon', contents: [{ role: 'user' as const, parts: [{ text: 'hi' }] }] }),
+      fullContextEstTokens: 1000,
+      fullContextBytes: 4000,
+    };
+    expect(ttlCache.plan(ttlDesc, 'acct-a', 'gemini-4-neon', 2, { now: baseNow + 25 * 60_000 }).mode).toBe('continue');
+    expect(ttlCache.plan(ttlDesc, 'acct-a', 'gemini-4-neon', 2, { now: baseNow + 30 * 60_000 + 1_000 })).toMatchObject({
+      mode: 'cold',
+      reason: 'ttl-expired',
+    });
 
     // 1) Malformed tool-call JSON auto-repaired by ToolCallStream must NOT advance/commit cursor.
     const repairedCalls: string[] = [];
@@ -1380,5 +1424,200 @@ describe('Robin stateful temporary-session continuation', () => {
       }
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it('delivers complete continuation tool calls on idle timeout without trailing cid while invalidating cursor, and still falls back on unclosed tools or canned errors', async () => {
+    const tools: Request['tools'] = [{
+      type: 'function',
+      name: 'pet_say',
+      description: 'Say text',
+      parameters: { type: 'object', properties: { text: { type: 'string' } } },
+    }];
+
+    // A) Complete <tool_call> on continuation stalls into idle without trailing cid -> delivered directly, cursor invalidated!
+    await withMockRobinServer((req, _headers, idx) => {
+      if (idx === 0) {
+        return {
+          frames: [encodeRobinResponseFrame({
+            text: 'Turn 1 ok.',
+            cid: 'c_idle_1',
+            r2: 'r_idle_1',
+            rc: 'rc_idle_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          })],
+        };
+      }
+      if (idx === 1) {
+        // Stalls open after emitting complete <tool_call> without cid or completed flag.
+        return {
+          keepOpen: true,
+          frames: [encodeRobinResponseFrame({
+            text: '<tool_call>{"name":"pet_say","args":{"text":"hello from idle"}}</tool_call>',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: false,
+          })],
+        };
+      }
+      return {
+        frames: [encodeRobinResponseFrame({
+          text: 'Cold turn 3 ok.',
+          cid: req.continuation?.cid ?? 'c_idle_3',
+          r2: 'r_idle_3',
+          rc: 'rc_idle_3',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        })],
+      };
+    }, async ({ baseUrl, connectHttp2, requests }) => {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinStatefulSession: true,
+        robinToolIdleTimeoutMs: 60,
+        robinTextIdleTimeoutMs: 60,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [message('user', 'Turn 1')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Call pet_say'));
+
+      const r2 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      // Delivered directly on the single continuation request without cold replay!
+      expect(requests).toHaveLength(2);
+      expect(requests[1].continuation).toEqual({ cid: 'c_idle_1', r2: 'r_idle_1', rc: 'rc_idle_1' });
+      const call = r2.response.output.find(item => item.type === 'function_call')!;
+      expect(call).toBeDefined();
+      expect(JSON.parse((call as { arguments: string }).arguments)).toEqual({ text: 'hello from idle' });
+      // Cursor was invalidated cleanly so Turn 3 rebuilds cold.
+      expect(client.sessionCache.size).toBe(0);
+      ctx.push(...responseRecords(r2.response, r2.origin), functionResult(call.call_id, 'ok'));
+      await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests[2].continuation).toBeUndefined();
+    });
+
+    // B) Unclosed <tool_call> on idle without cid STILL triggers cold fallback instead of delivering broken markup!
+    await withMockRobinServer((req, _headers, idx) => {
+      if (idx === 0) {
+        return {
+          frames: [encodeRobinResponseFrame({
+            text: 'Turn 1 ok.',
+            cid: 'c_unclosed_1',
+            r2: 'r_unclosed_1',
+            rc: 'rc_unclosed_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          })],
+        };
+      }
+      if (idx === 1) {
+        return {
+          keepOpen: true,
+          frames: [encodeRobinResponseFrame({
+            text: '<tool_call>{"name":"pet_say","args":{"text":"cut off',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: false,
+          })],
+        };
+      }
+      return {
+        frames: [encodeRobinResponseFrame({
+          text: '<tool_call>{"name":"pet_say","args":{"text":"cold recovered"}}</tool_call>',
+          cid: req.continuation?.cid ?? 'c_unclosed_cold',
+          r2: 'r_unclosed_cold',
+          rc: 'rc_unclosed_cold',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        })],
+      };
+    }, async ({ baseUrl, connectHttp2, requests }) => {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinStatefulSession: true,
+        robinOpenToolIdleTimeoutMs: 60,
+        robinToolIdleTimeoutMs: 60,
+        robinTextIdleTimeoutMs: 60,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [message('user', 'Turn 1')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Call pet_say'));
+
+      const r2 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests).toHaveLength(3);
+      expect(requests[1].continuation).toBeDefined();
+      expect(requests[2].continuation).toBeUndefined();
+      const call = r2.response.output.find(item => item.type === 'function_call')!;
+      expect(JSON.parse((call as { arguments: string }).arguments)).toEqual({ text: 'cold recovered' });
+    });
+
+    // C) Canned transient error on idle without cid MUST throw 503 transient error (never delivered as assistant text!).
+    await withMockRobinServer((_req, _headers, idx) => {
+      if (idx === 0) {
+        return {
+          frames: [encodeRobinResponseFrame({
+            text: 'Turn 1 ok.',
+            cid: 'c_canned_1',
+            r2: 'r_canned_1',
+            rc: 'rc_canned_1',
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: true,
+          })],
+        };
+      }
+      if (idx === 1) {
+        return {
+          keepOpen: true,
+          frames: [encodeRobinResponseFrame({
+            text: "I'm having trouble with that right now. Would you like to try something else?",
+            attribution: 'Used 4 Neon model',
+            resolvedModeCategory: 3,
+            completed: false,
+          })],
+        };
+      }
+      return {
+        frames: [encodeRobinResponseFrame({
+          text: 'Recovered after 503 retry.',
+          cid: 'c_canned_2',
+          r2: 'r_canned_2',
+          rc: 'rc_canned_2',
+          attribution: 'Used 4 Neon model',
+          resolvedModeCategory: 3,
+          completed: true,
+        })],
+      };
+    }, async ({ baseUrl, connectHttp2, requests }) => {
+      const client = new GatewayClient({
+        baseUrl,
+        protocol: 'robin',
+        generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinStatefulSession: true,
+        robinTransientRetryDelayMs: 0,
+        robinTextIdleTimeoutMs: 60,
+        connectHttp2,
+      });
+      const provider = new CustomGeminiProvider('robin', client, makeProviderHost() as never, () => () => true);
+      const ctx: ContextRecord[] = [message('user', 'Turn 1')];
+      const r1 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      ctx.push(...responseRecords(r1.response, r1.origin), message('user', 'Turn 2'));
+
+      const r2 = await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests).toHaveLength(3);
+      expect(JSON.stringify(r2.response.output)).toContain('Recovered after 503 retry.');
+      expect(JSON.stringify(r2.response.output)).not.toContain('having trouble with that right now');
+    });
   });
 });

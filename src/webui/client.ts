@@ -1,11 +1,13 @@
 import type { WebUiClientBundle, WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 import type { AccountRoutingMode, AuthMode } from '../options.ts';
 import type { AccountQuotaSnapshot, QuotaBarMode, QuotaSnapshot, QuotaWindow } from '../quota.ts';
+import type { QuotaHistoryPeriod, QuotaHistoryResponse } from '../quota-history.ts';
 import { maskEmail } from '../redact.ts';
 import { robinTierContextHint } from '../robin-tier.ts';
 import type { GatewayProtocol } from '../shim.ts';
 import { modelSettingsPanel } from './model-panel.ts';
 import { broadcastPanelSync, subscribePanelSync, type PanelSyncEvent } from './panel-sync.ts';
+import { createQuotaHistoryView } from './quota-chart.ts';
 import type {
   AuthAccountItem,
   AuthPanelStatus,
@@ -17,6 +19,27 @@ import type {
 import './style.css';
 
 const isZh = (ctx: WebUiPanelContext) => ctx.language === 'zh' || ctx.language === 'zh-Hant';
+
+function isPageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true;
+}
+
+function onWindowActivate(callback: () => void, signal: AbortSignal, minGapMs = 5_000): void {
+  let lastRun = 0;
+  const trigger = () => {
+    if (signal.aborted || isPageHidden()) return;
+    const now = Date.now();
+    if (now - lastRun < minGapMs) return;
+    lastRun = now;
+    callback();
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', trigger, { signal });
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', trigger, { signal });
+  }
+}
 
 function setPanelTitle(root: HTMLElement, title: string): void {
   const heading = root.closest('details.connection-section')?.querySelector(':scope > summary h3');
@@ -984,8 +1007,14 @@ const authPanel: WebUiPanel = {
     };
     subscribePanelSync(onPanelSync, signal);
 
-    await refresh();
-    ctx.interval(() => { void refresh(); }, 2000);
+    onWindowActivate(() => { void refresh(); }, signal, 5_000);
+    // Keep 2s polling strictly while awaiting browser OAuth callback (state.pending === true).
+    ctx.interval(() => {
+      if (!state?.pending || isPageHidden()) return;
+      void refresh();
+    }, 2000);
+    // Return mount() immediately after skeleton assembly; hydrate auth state asynchronously.
+    void refresh();
   },
 };
 
@@ -1006,6 +1035,9 @@ const quotaPanel: WebUiPanel = {
     let currentQuotaEndpoint = '';
     let lastSnapshot: QuotaSnapshot | undefined;
     let savingRoutes = false;
+    let historyPeriod: QuotaHistoryPeriod = 'fiveHour';
+    let historyWindowIndex = 0;
+    let historyReqSeq = 0;
 
     // Custom routes section (shown in Web2API Gemini / Custom RPC modes)
     const customRoutesSection = ui.h('div', 'ggw-section');
@@ -1048,6 +1080,7 @@ const quotaPanel: WebUiPanel = {
       options: [{ value: 'all', label: t('全部账号', 'All accounts') }],
       onChange: value => {
         selectedAccountId = value || 'all';
+        historyWindowIndex = 0;
         void fetchQuota(true);
       },
     });
@@ -1072,9 +1105,28 @@ const quotaPanel: WebUiPanel = {
     topBar.append(accountSelect, queryBtn, toggleBarModeBtn, toggleMaskBtn, planPill);
 
     const cardsBox = ui.h('div', 'ggw-quota-cards');
+    const historyView = createQuotaHistoryView({
+      ui,
+      signal,
+      language: ctx.language === 'zh-Hant' ? 'zh-Hant' : zh ? 'zh' : 'en',
+      initialBarMode: quotaBarMode,
+      storageKey: name,
+      onPeriodChange: nextPeriod => {
+        historyPeriod = nextPeriod;
+        historyWindowIndex = 0;
+        void fetchQuotaHistory();
+      },
+      onNavigate: delta => {
+        historyWindowIndex = Math.max(0, historyWindowIndex + delta);
+        void fetchQuotaHistory();
+      },
+      onRefresh: () => {
+        void fetchQuotaHistory();
+      },
+    });
     const footnote = ui.h('div', 'sh-desc');
     const message = ui.msgline();
-    quotaSection.append(topBar, cardsBox, footnote, message);
+    quotaSection.append(topBar, cardsBox, historyView.element, footnote, message);
     root.append(customRoutesSection, quotaSection);
 
     function applyRoutesView(routes: CustomRoutesState) {
@@ -1097,6 +1149,7 @@ const quotaPanel: WebUiPanel = {
 
       customRoutesSection.hidden = isRobin;
       quotaSection.hidden = !isRobin && (isOfficial || !currentQuotaEndpoint);
+      if (!isRobin) historyView.element.hidden = true;
 
       if (!isRobin) {
         routesDesc.textContent = isOfficial
@@ -1170,6 +1223,8 @@ const quotaPanel: WebUiPanel = {
     let loading = false;
     let waitingForAuth = false;
     let autoQueryDone = false;
+    let liveQuotaLoaded = false;
+    let cachedQuotaSeq = 0;
 
     function updateBarModeButton() {
       toggleBarModeBtn.hidden = lastSnapshot?.supported === false;
@@ -1199,6 +1254,7 @@ const quotaPanel: WebUiPanel = {
       emailsMasked = labels.emailsMasked;
       quotaBarMode = labels.quotaBarMode === 'used' ? 'used' : 'remaining';
       accountRouting = labels.accountRouting;
+      historyView.setBarMode(quotaBarMode);
       if (!lastSnapshot) {
         updateBarModeButton();
         updateMaskButton();
@@ -1250,6 +1306,7 @@ const quotaPanel: WebUiPanel = {
         const res = await ctx.invoke<QuotaAccountLabels>('set-mask', [{ name, masked: !emailsMasked }]);
         if (signal.aborted) return;
         applyLabelsToSnapshot(res);
+        void fetchQuotaHistory();
         broadcastPanelSync({ kind: 'mask', instanceName: name, source: 'quota' });
       } catch (err) {
         if (!signal.aborted) {
@@ -1424,7 +1481,7 @@ const quotaPanel: WebUiPanel = {
       return card;
     }
 
-    function renderSnapshot(snap: QuotaSnapshot) {
+    function renderSnapshot(snap: QuotaSnapshot, fromCache = false) {
       lastSnapshot = snap;
       if (typeof snap.emailsMasked === 'boolean') {
         emailsMasked = snap.emailsMasked;
@@ -1432,6 +1489,7 @@ const quotaPanel: WebUiPanel = {
       if (snap.quotaBarMode === 'used' || snap.quotaBarMode === 'remaining') {
         quotaBarMode = snap.quotaBarMode;
       }
+      historyView.setBarMode(quotaBarMode);
       if (snap.accountRouting) {
         accountRouting = snap.accountRouting;
       }
@@ -1449,7 +1507,7 @@ const quotaPanel: WebUiPanel = {
         return;
       }
       waitingForAuth = false;
-      autoQueryDone = true;
+      if (!fromCache) autoQueryDone = true;
       if (!snap.supported) {
         planPill.textContent = t('不适用', 'N/A');
         planPill.className = 'pill plain';
@@ -1508,10 +1566,51 @@ const quotaPanel: WebUiPanel = {
         }, false, 'failover', false, 1, t('当前网关端点', 'Gateway endpoint')));
       }
 
-      footnote.textContent = t(
-        `查询于 ${new Date(snap.fetchedAt).toLocaleTimeString()}`,
-        `Checked at ${new Date(snap.fetchedAt).toLocaleTimeString()}`,
-      );
+      footnote.textContent = fromCache
+        ? t(
+            `已显示缓存（${new Date(snap.fetchedAt).toLocaleTimeString()}）· 正在后台同步最新额度…`,
+            `Cached (${new Date(snap.fetchedAt).toLocaleTimeString()}) · Syncing live quota…`,
+          )
+        : t(
+            `查询于 ${new Date(snap.fetchedAt).toLocaleTimeString()}`,
+            `Checked at ${new Date(snap.fetchedAt).toLocaleTimeString()}`,
+          );
+    }
+
+    function snapshotStamp(snap: QuotaSnapshot | undefined): string {
+      if (!snap) return '';
+      const accts = (snap.accounts ?? [])
+        .map(a => `${a.accountId}:${a.fetchedAt}:${a.windows.map(w => `${w.id}=${w.exactUsedPercent ?? w.usedPercent}`).join(',')}`)
+        .join('|');
+      const topWins = snap.windows.map(w => `${w.id}=${w.exactUsedPercent ?? w.usedPercent}`).join(',');
+      return `${snap.fetchedAt}|${topWins}|${accts}`;
+    }
+
+    async function fetchCachedQuota(updateIfNewer = false) {
+      if (signal.aborted || (currentProtocol !== 'robin' && !currentQuotaEndpoint)) return;
+      const seq = ++cachedQuotaSeq;
+      try {
+        const args: Record<string, unknown> = {
+          name,
+          accountId: selectedAccountId && selectedAccountId !== 'all' ? selectedAccountId : 'all',
+        };
+        const cached = await ctx.invoke<QuotaSnapshot | null>('cached-quota', [args]);
+        if (signal.aborted || seq !== cachedQuotaSeq || !cached) return;
+        if (!updateIfNewer) {
+          if (liveQuotaLoaded || lastSnapshot) return;
+          renderSnapshot(cached, true);
+          return;
+        }
+        if (snapshotStamp(cached) !== snapshotStamp(lastSnapshot)) {
+          liveQuotaLoaded = true;
+          renderSnapshot(cached, false);
+          if (currentProtocol === 'robin') {
+            void fetchQuotaHistory();
+          }
+        }
+      } catch {
+        // Ignore cache miss/errors; live background fetchQuota handles normal display.
+      }
     }
 
     async function fetchQuota(userInitiated: boolean) {
@@ -1534,11 +1633,15 @@ const quotaPanel: WebUiPanel = {
         }
         const snap = await ctx.invoke<QuotaSnapshot>('query', [args]);
         if (signal.aborted) return;
+        liveQuotaLoaded = true;
         message.textContent = '';
         message.classList.remove('bad');
         renderSnapshot(snap);
         if (!snap.authRequired) {
           broadcastPanelSync({ kind: 'quota', instanceName: name, source: 'quota' });
+        }
+        if (currentProtocol === 'robin') {
+          void fetchQuotaHistory();
         }
       } catch (err) {
         if (signal.aborted) return;
@@ -1559,14 +1662,50 @@ const quotaPanel: WebUiPanel = {
       }
     }
 
+    async function fetchQuotaHistory() {
+      if (signal.aborted || currentProtocol !== 'robin') {
+        historyView.element.hidden = true;
+        return;
+      }
+      const seq = ++historyReqSeq;
+      historyView.setLoading(true);
+      try {
+        const res = await ctx.invoke<QuotaHistoryResponse>('quota-history', [{
+          name,
+          period: historyPeriod,
+          accountId: selectedAccountId,
+          windowIndex: historyWindowIndex,
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        }]);
+        if (signal.aborted || seq !== historyReqSeq || currentProtocol !== 'robin') return;
+        historyWindowIndex = res.windowIndex;
+        historyView.setBarMode(quotaBarMode);
+        historyView.render(res);
+      } catch (err) {
+        if (signal.aborted || seq !== historyReqSeq) return;
+        historyView.renderError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!signal.aborted && seq === historyReqSeq) {
+          historyView.setLoading(false);
+        }
+      }
+    }
+
     const onPanelSync = (ev: PanelSyncEvent) => {
       if (ev.instanceName !== name) return;
       if (ev.kind === 'gateway') {
         void loadRoutesState().then(routes => {
-          if (routes?.protocol === 'robin') void fetchQuota(false);
+          if (routes?.protocol === 'robin') {
+            void fetchQuota(false);
+            void fetchQuotaHistory();
+          }
         });
       } else if (ev.kind === 'mask' && ev.source !== 'quota') {
-        void syncLabelsFromServer();
+        void syncLabelsFromServer().then(() => {
+          if (currentProtocol === 'robin') void fetchQuotaHistory();
+        });
+      } else if (ev.kind === 'telemetry') {
+        if (currentProtocol === 'robin') void fetchQuotaHistory();
       } else if (ev.kind === 'routing') {
         accountRouting = ev.routing;
         if (lastSnapshot) {
@@ -1578,14 +1717,39 @@ const quotaPanel: WebUiPanel = {
     };
     subscribePanelSync(onPanelSync, signal);
 
-    const initialRoutes = await loadRoutesState();
-    if (!initialRoutes || initialRoutes.protocol === 'robin' || initialRoutes.quotaEndpoint.trim()) {
-      await fetchQuota(false);
-    }
-    // Only poll local auth status while waiting for sign-in; never auto-retry failed upstream quota calls.
+    onWindowActivate(() => {
+      if (currentProtocol === 'robin') {
+        void fetchCachedQuota(true);
+        void fetchQuotaHistory();
+      }
+    }, signal, 5_000);
+
+    // Only poll local auth readiness while waiting for sign-in; never auto-retry failed upstream quota calls.
     ctx.interval(() => {
-      if (currentProtocol === 'robin' && waitingForAuth && !autoQueryDone) void fetchQuota(false);
+      if (currentProtocol === 'robin' && waitingForAuth && !autoQueryDone && !isPageHidden()) {
+        void fetchQuota(false);
+      }
     }, 3000);
+
+    // Sync local server-cached quota every 5s (zero upstream network) so post-turn 5s auto-refreshes appear automatically.
+    ctx.interval(() => {
+      if (currentProtocol === 'robin' && !loading && !waitingForAuth && !isPageHidden()) {
+        void fetchCachedQuota(true);
+      }
+    }, 5_000);
+
+    // Return mount() immediately after skeleton setup; hydrate routes, cached snapshot, local chart, and live quota asynchronously.
+    void (async () => {
+      const initialRoutes = await loadRoutesState();
+      if (signal.aborted) return;
+      if (!initialRoutes || initialRoutes.protocol === 'robin' || initialRoutes.quotaEndpoint.trim()) {
+        void fetchCachedQuota();
+        if (currentProtocol === 'robin') {
+          void fetchQuotaHistory();
+        }
+        void fetchQuota(false);
+      }
+    })();
   },
 };
 
@@ -1792,8 +1956,16 @@ const gatewayPanel: WebUiPanel = {
     }
 
     async function load() {
-      const state = await ctx.invoke<GatewayPanelState>('state', [{ name }]);
-      if (!signal.aborted) fill(state);
+      if (signal.aborted) return;
+      try {
+        const state = await ctx.invoke<GatewayPanelState>('state', [{ name }]);
+        if (!signal.aborted) fill(state);
+      } catch (err) {
+        if (!signal.aborted) {
+          message.textContent = err instanceof Error ? err.message : String(err);
+          message.classList.add('bad');
+        }
+      }
     }
 
     async function applyPreset(preset: 'robin' | 'official' | 'gemini' | 'rpc') {
@@ -1921,7 +2093,8 @@ const gatewayPanel: WebUiPanel = {
       }
     }
 
-    await load();
+    // Return mount() immediately after skeleton build; fetch gateway state asynchronously.
+    void load();
   },
 };
 

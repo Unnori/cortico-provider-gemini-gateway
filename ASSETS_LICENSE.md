@@ -52,7 +52,18 @@
 
 ---
 
-## 四、联系与反馈
+## 四、内置第三方开源矢量图标（Phosphor Icons）
+
+本扩展 WebUI 面板内嵌了裁剪后的开源矢量图标（位于 `assets/icons/phosphor/`，并随包附带完整 MIT 许可原文 `assets/icons/phosphor/LICENSE.txt`）：
+
+- **图标库与版本**：Phosphor Icons（`@phosphor-icons/core@2.1.1`，`duotone` 字重）
+- **开源协议**：MIT License
+- **上游仓库**：[`https://github.com/phosphor-icons/core`](https://github.com/phosphor-icons/core)
+- **已引入图标**：`arrows-clockwise`、`calendar-dots`、`caret-left`、`caret-right`、`chart-line-up`、`clock-countdown`
+
+---
+
+## 五、联系与反馈
 
 如对素材权属有疑问、需要额外授权，或发现侵权与盗用行为，请通过仓库 Issue 或联系约稿人 **`@云纪`**（GitHub: [@Unnori](https://github.com/Unnori)）。
 
@@ -72,3 +83,5 @@ Source code in this repository follows its MIT package license (`package.json` /
    - Not all depicted characters are original OCs — for example, **Gemini Cat** is adapted from a widely known community fan-art design, and all underlying brand or fan-art elements remain with their respective original creators/owners. These images are used strictly for non-commercial open-source decoration without claiming exclusive copyright.
 3. **WeChat Tip QR Code (`d2f19471e015c047bdeaf020ac6a3ea8.jpg`)**:
    - Strictly for voluntary tipping to `@云纪` (anonymous tips and optional messages are both supported). Tampering or misuse is strictly prohibited (forks must remove personal tip QR codes).
+4. **Bundled Third-Party Open-Source Vector Icons (`assets/icons/phosphor/`)**:
+   - **Phosphor Icons** (`@phosphor-icons/core@2.1.1`, MIT License, `https://github.com/phosphor-icons/core`) — `duotone` subset: `arrows-clockwise`, `calendar-dots`, `caret-left`, `caret-right`, `chart-line-up`, `clock-countdown`. Full MIT license text is bundled in `assets/icons/phosphor/LICENSE.txt`.

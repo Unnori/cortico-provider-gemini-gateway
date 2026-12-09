@@ -690,6 +690,10 @@ function round1(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+function round4(value: number): number {
+  return Math.round(value * 10_000) / 10_000;
+}
+
 function classifyWindowId(label: string, groupType: number | undefined, index: number): { id: string; poolType: string } {
   const lower = label.toLowerCase();
   if (
@@ -740,6 +744,7 @@ export function decodeGrpcUsageInfo(bytes: Buffer, endpoint?: string, fetchedAt 
         : 0;
       const usedPercent = round1(fraction * 100);
       const remainingPercent = round1((1 - fraction) * 100);
+      const exactUsedPercent = round4(fraction * 100);
       const resetsAt = timeField ? decodeTimestamp(timeField.payload) : undefined;
       const { id, poolType } = classifyWindowId(title ?? '', groupType, idx++);
       windows.push({
@@ -748,6 +753,7 @@ export function decodeGrpcUsageInfo(bytes: Buffer, endpoint?: string, fetchedAt 
         ...(title ? { title } : {}),
         usedPercent,
         remainingPercent,
+        exactUsedPercent,
         ...(resetsAt ? { resetsAt } : {}),
       });
     }
@@ -1176,7 +1182,9 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     const receivedAt = shadow ? performance.now() : 0;
     receivedBytes += chunk.length;
     if (receivedBytes > MAX_WIRE_BYTES) {
-      fail(new GatewayError(502, 'generation', { detail: 'Robin gRPC response exceeded size budget' }));
+      fail(new GatewayError(502, 'generation', {
+        detail: `Robin gRPC response exceeded size budget (received=${receivedBytes} bytes, limit=${MAX_WIRE_BYTES} bytes)`,
+      }));
       return;
     }
     try {

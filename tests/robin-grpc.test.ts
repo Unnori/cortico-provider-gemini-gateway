@@ -149,8 +149,8 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     expect(quota.plan).toBe('Pro');
     expect(quota.userTier).toBe('TIER1');
     expect(quota.windows).toEqual([
-      { id: 'fiveHour', poolType: 'GXU_FIVE_HOURLY', title: '5-hour usage', usedPercent: 25, remainingPercent: 75, resetsAt: '2026-11-19T12:00:00.000Z' },
-      { id: 'weekly', poolType: 'GXU_WEEKLY', title: 'Weekly usage', usedPercent: 60, remainingPercent: 40, resetsAt: '2026-11-26T00:00:00.000Z' },
+      { id: 'fiveHour', poolType: 'GXU_FIVE_HOURLY', title: '5-hour usage', usedPercent: 25, remainingPercent: 75, exactUsedPercent: 25, resetsAt: '2026-11-19T12:00:00.000Z' },
+      { id: 'weekly', poolType: 'GXU_WEEKLY', title: 'Weekly usage', usedPercent: 60, remainingPercent: 40, exactUsedPercent: 60, resetsAt: '2026-11-26T00:00:00.000Z' },
     ]);
 
     // Recognizes Google's renamed "Current usage" (groupType=1) as fiveHour and sorts it before Weekly limit (groupType=2).
@@ -170,8 +170,8 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       lengthDelimited(3, currentGroup),
     ]));
     expect(renamedQuota.windows).toEqual([
-      { id: 'fiveHour', poolType: 'GXU_FIVE_HOURLY', title: 'Current usage', usedPercent: 1, remainingPercent: 99, resetsAt: '2026-11-20T20:00:00.000Z' },
-      { id: 'weekly', poolType: 'GXU_WEEKLY', title: 'Weekly limit', usedPercent: 2.2, remainingPercent: 97.8, resetsAt: '2026-11-25T08:00:00.000Z' },
+      { id: 'fiveHour', poolType: 'GXU_FIVE_HOURLY', title: 'Current usage', usedPercent: 1, remainingPercent: 99, exactUsedPercent: 1, resetsAt: '2026-11-20T20:00:00.000Z' },
+      { id: 'weekly', poolType: 'GXU_WEEKLY', title: 'Weekly limit', usedPercent: 2.2, remainingPercent: 97.8, exactUsedPercent: 2.2, resetsAt: '2026-11-25T08:00:00.000Z' },
     ]);
   });
 

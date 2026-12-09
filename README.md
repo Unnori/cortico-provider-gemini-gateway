@@ -66,7 +66,7 @@
 | **Web2API 自建反代** | 接入 `gemini-web2api-go` 或兼容反代 | 反代 Key（支持多种 Header 预设） | ✅ | ⚠️ |
 | **自定义 RPC** | 自写网关与定制路由 / 鉴权格式 | API Key 或自定义 OAuth / Secret 映射 | ⚠️ | ⚠️ |
 
-- **四种账号调度 + 双窗口额度条**：支持主备故障转移（`failover`）、轮询（`round-robin`）、周额度余量优先（`least-used`）与 5 小时窗口余量优先（`least-used-5h`），在 WebUI 中以跟随宿主主题的 5h / 周双窗口进度条实时展示，支持「剩余 / 已用」一键互切。
+- **四种账号调度、双窗口额度条与本地趋势曲线**：支持主备故障转移（`failover`）、轮询（`round-robin`）、周额度余量优先（`least-used`）与 5 小时窗口余量优先（`least-used-5h`），在 WebUI 中以跟随宿主主题的 5h / 周双窗口进度条实时展示（每轮结束 5 秒后自动静默刷新）；开启 `robinQuotaTelemetry` 后可在默认折叠的曲线面板中查看多账号叠画趋势、重置点、自适应纵轴/滚轮缩放与混档（Pro / Ultra）等权轮数堆叠分布。
 - **原生多模态与历史附件瘦身**：覆盖图片（含 GIF/HEIC）、音频（MP3/WAV/OGG/M4A/FLAC）、视频（MP4/WebM/MOV）与 PDF/文本；同批次工具续轮自动复用 10 分钟 SHA-256 上传缓存，新增 `options.historyMedia` 与 WebUI 分段开关（Web2API / RPC 默认仅发本轮且跳过历史读盘，官方 API 默认保留历史并附带 18 MB 内联防爆兜底），同时剥离旧思考链与 Schema 冗余样板。
 - **官方接口自动对齐**：切到官方 Gemini API 时不附带非官方 `temporary_chat` 字段，自动区分 Gemini 2.5 `thinkingBudget` 与 Gemini 3/4 `thinkingLevel`，并在多轮工具调用间缓存透传 `thoughtSignature`。
 
@@ -82,7 +82,7 @@
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.17`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
+   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.18`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
 3. 安装完成后重启 Coopanion，在 **模型供应商 → 新建** 中选中本扩展。
 4. 在 WebUI 连接配置页 **第一步** 点选目标模式，再按面板引导完成第二步鉴权与 **「测试连接」**：
    - **Robin 模式**：粘入你自己准备好的桌面 OAuth 客户端 JSON，点击 **「保存 OAuth 配置」** 后点击 **「打开浏览器认证」**。
@@ -112,7 +112,7 @@
 
 - **按需开启、零网页历史污染（`robinStatefulSession: true`）**：默认关闭，可在 WebUI 第 3 步「模型输入与计价」面板勾选开启。开启后继续保持 `temporaryChat: true` 无痕模式，通过 `field 4` 游标复用同一临时会话的服务端热缓存，不往 Gemini 网页左侧写入历史记录，也不读写 Google 跨对话云端黑箱记忆。
 - **单向镜像同步（Cortico 本地唯一真相源）**：并非双向同步——完整对话与记忆 100% 留在 Cortico 本地与 Git 工作区，服务端临时会话只是纯内存游标驱动的只读加速缓存。每轮请求在附件裁剪前计算系统前缀、工具表与历史消息哈希：严格只追加时仅传增量尾部（覆盖单回合工具循环与跨回合 `external_event_frame`）；一旦发生上下文交接、清空、重载前缀、切模或跨渠道切换，网关立刻丢弃旧游标并按本地完整上下文无缝冷重建。
-- **长工具链抗漂移与自愈护栏**：首帧校验 `conversationId` 一致性，若服务端提前回收临时会话静默开新号，立刻零泄露中止并同号冷重发；流截断、过滤边界行或触发畸形 JSON 修复的轮次不推进游标；内置 `15` 分钟空闲 TTL、`25` 轮连续深度上限与累计 `4` 张图片自动冷轮转（防格式漂移与视觉上下文膨胀），有工具声明时在增量末尾附极短 `<tool_call>` 锚定句，且持续按完整逻辑上下文估算回报 `promptTokenCount` 保住宿主自动交接。
+- **长工具链抗漂移与自愈护栏**：首帧校验 `conversationId` 一致性，若服务端提前回收临时会话静默开新号，立刻零泄露中止并同号冷重发；流截断、过滤边界行或触发畸形 JSON 修复的轮次不推进游标；内置 `30` 分钟空闲 TTL、`25` 轮连续深度上限与累计 `4` 张图片自动冷轮转（防格式漂移与视觉上下文膨胀），有工具声明时在增量末尾附极短 `<tool_call>` 锚定句，且持续按完整逻辑上下文估算回报 `promptTokenCount` 保住宿主自动交接。
 - **多账号健康粘性**：多号池开启后，同一会话在当前账号健康时会保持粘性绑定以稳定命中热缓存；一旦触发冷却、降级、或已知额度偏低（`5h <= 10%` / `weekly <= 5%` 且未重置），自动解除粘性切换至健康备用号并冷重建继续对话。
 
 ### 官方 REST、Web2API 与自定义 RPC
@@ -163,7 +163,8 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 | `historyMedia` | `'auto'` | 历史附件发送策略：`'auto'`（官方 API 保留历史含 18 MB 兜底，Web2API / RPC / Robin 仅发本轮）、`'latest'` 或 `'all'` |
 | `strictModelRouting` | `false` | 按单账号授权目录选号，并在收到完成确认且核对模型归属后再交付可见内容 |
 | `acceptRoutedOutput` | `false` | 换模或归属不明时保留有效正文与闭合工具调用，配合分层空闲收流避免长悬停 |
-| `robinStatefulSession` | `false`（Beta） | 仅 Robin：启用无痕临时会话 `field 4` 增量续接与单向镜像前缀校验（含首帧 `cid` 门禁、25 轮/4 图冷轮转与健康账号粘性） |
+| `robinStatefulSession` | `false`（Beta） | 仅 Robin：启用无痕临时会话 `field 4` 增量续接与单向镜像前缀校验（含首帧 `cid` 门禁、30 分钟空闲 TTL、25 轮/4 图冷轮转与健康账号粘性） |
+| `robinQuotaTelemetry` | `false` | 仅 Robin：本地脱敏记录高精度 5h / 周额度变化快照（不含密钥与正文），驱动 WebUI 折叠式多账号额度曲线与混档轮数分布图 |
 | `robinIdleShadow` | `false` | 只读记录各窗口候选收尾时机与晚到帧分类统计 |
 | `robinFirstProgressTimeoutMs` / `robinTextIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinEndTurnIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` | 按模式自适 | Robin 首帧进展及分层空闲收流超时毫秒数覆写（非负数字，`0` 为关闭对应超时） |
 | `generationEndpoint` / `uploadEndpoint` / `deleteEndpoint` / `quotaEndpoint` | 按预设自动填充 | 自定义 RPC / 反代的四类接口路由，支持 `{model}` 与 `{conversationId}` 占位 |

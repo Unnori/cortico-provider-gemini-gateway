@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { ConfigGroup } from 'cortico/core/config-schema.ts';
 import type { Language } from 'cortico/core/language.ts';
 import type { LLMProviderEntry, ReasoningTier } from 'cortico/core/types.ts';
@@ -16,6 +17,16 @@ import { configuration, isOfficialGeminiBaseUrl, option, resolveHeaders } from '
 import { resolveProviderPrices } from './pricing.ts';
 import { isRobinTermsError } from './queue.ts';
 import type { QuotaSnapshot } from './quota.ts';
+import {
+  queryQuotaHistory,
+  type QuotaHistoryPeriod,
+  type QuotaHistoryResponse,
+} from './quota-history.ts';
+import {
+  DEFAULT_TELEMETRY_MIN_PROBE_INTERVAL_MS,
+  DEFAULT_TELEMETRY_SETTLE_DELAY_MS,
+  RobinQuotaTelemetry,
+} from './quota-telemetry.ts';
 import type { RobinTermsResult, RobinUserStatus } from './robin-grpc.ts';
 import {
   buildRobinListedModels,
@@ -28,8 +39,21 @@ import {
 import { acceptsGatewayMime } from './webui/model-settings.ts';
 import { gatewayWebUi } from './webui/server.ts';
 
+const MAX_CATALOG_CACHE = 32;
 const catalogs = new Map<string, ModelCatalog>();
+const processCatalogs = new Map<string, ModelCatalog>();
+const processTelemetries = new Map<string, { oauth: GatewayControl; telemetry: RobinQuotaTelemetry; unsubscribeQuota: () => void }>();
 const robinAccounts = new Map<string, GatewayControl>();
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 const catalogKey = (entry: LLMProviderEntry) => JSON.stringify([
   entry.baseUrl, entry.options?.modelsDevUrl, entry.options?.openRouterUrl, entry.options?.proxyUrl,
 ]);
@@ -105,6 +129,14 @@ export interface GatewayInstanceControl {
   status: () => ReturnType<GatewayControl['status']>;
   apiKeyStatus: () => ReturnType<GatewayControl['apiKeyStatus']>;
   queryQuota: (signal?: AbortSignal, accountId?: string) => Promise<QuotaSnapshot>;
+  cachedQuota: (accountId?: string) => QuotaSnapshot | null;
+  queryQuotaHistory: (opts?: {
+    period?: QuotaHistoryPeriod;
+    accountId?: string;
+    windowIndex?: number;
+    tzOffsetMinutes?: number;
+    language?: Language;
+  }) => QuotaHistoryResponse;
   queryUserStatus: (signal?: AbortSignal, force?: boolean, accountId?: string) => Promise<RobinUserStatus | null>;
   robinRouteSummary: (model: string) => RobinRouteSummary | undefined;
   acceptTerms: (language?: string, signal?: AbortSignal, accountId?: string) => Promise<RobinTermsResult>;
@@ -189,13 +221,20 @@ export const GEMINI_GATEWAY = {
     const headers = resolveHeaders(entry, host, true, oauth.oauthDir);
     const useOAuth = oauth.authEnabled(entry);
     const key = catalogKey(entry);
-    const constructCatalog = () => new ModelCatalog(host.stateDir, {
-      modelsDevUrl: option(entry, 'modelsDevUrl'), openRouterUrl: option(entry, 'openRouterUrl'),
-      fetch: createProxyFetchFor(options.proxyUrl),
-      warn: message => host.log.warn(message),
-    });
+    const processCatalogKey = JSON.stringify([resolve(host.stateDir), key]);
+    const constructCatalog = () => {
+      const existing = processCatalogs.get(processCatalogKey);
+      if (existing) return existing;
+      const created = new ModelCatalog(host.stateDir, {
+        modelsDevUrl: option(entry, 'modelsDevUrl'), openRouterUrl: option(entry, 'openRouterUrl'),
+        fetch: createProxyFetchFor(options.proxyUrl),
+        warn: message => host.log.warn(message),
+      });
+      setBoundedMap(processCatalogs, processCatalogKey, created, MAX_CATALOG_CACHE);
+      return created;
+    };
     const catalog = host.resource?.(`gemini-catalog:${key}`, constructCatalog) ?? constructCatalog();
-    catalogs.set(key, catalog);
+    setBoundedMap(catalogs, key, catalog, MAX_CATALOG_CACHE);
     if (options.protocol === 'robin') robinAccounts.set(accountKey(entry), oauth);
     const resolveModelMeta = (model: string): ModelMetadata | undefined =>
       lookupModelMetadata(catalog, oauth, current(), model);
@@ -210,6 +249,107 @@ export const GEMINI_GATEWAY = {
       await Promise.all(statusIds.map(id => oauth.queryUserStatus(cur, host, undefined, force, id).catch(() => null)));
     };
     const downgradeRefreshAt = new Map<string, number>();
+    const postTurnQuotaTimers = new Map<string, { timer?: ReturnType<typeof setTimeout>; controller?: AbortController }>();
+    let stopped = false;
+    const cancelPostTurnQuotaRefreshes = () => {
+      for (const slot of postTurnQuotaTimers.values()) {
+        if (slot.timer) clearTimeout(slot.timer);
+        slot.controller?.abort();
+      }
+      postTurnQuotaTimers.clear();
+    };
+    const schedulePostTurnQuotaRefresh = (accountId: string | undefined) => {
+      if (stopped) return;
+      const cur = current();
+      const curCfg = configuration(cur);
+      if (curCfg.protocol !== 'robin') return;
+      // When local quota telemetry is active, RobinQuotaTelemetry already runs the debounced post-turn queryQuota probe.
+      if (curCfg.robinQuotaTelemetry === true) return;
+      const useOAuthNow = oauth.authEnabled(cur);
+      if (useOAuthNow) {
+        if (!accountId) return;
+      } else if (!curCfg.quotaEndpoint) {
+        return;
+      }
+      const keyId = useOAuthNow ? accountId! : '__default__';
+      const delayMs = curCfg.robinQuotaSettleDelayMs ?? DEFAULT_TELEMETRY_SETTLE_DELAY_MS;
+      const existing = postTurnQuotaTimers.get(keyId);
+      if (existing?.timer) clearTimeout(existing.timer);
+      const slot: { timer?: ReturnType<typeof setTimeout>; controller?: AbortController } = {
+        controller: existing?.controller,
+      };
+      slot.timer = setTimeout(() => {
+        slot.timer = undefined;
+        if (stopped) return;
+        const liveEntry = current();
+        const liveCfg = configuration(liveEntry);
+        if (liveCfg.protocol !== 'robin' || liveCfg.robinQuotaTelemetry === true) return;
+        slot.controller?.abort();
+        const ctrl = new AbortController();
+        slot.controller = ctrl;
+        const target = oauth.authEnabled(liveEntry) ? accountId : undefined;
+        void oauth.queryQuota(liveEntry, host, ctrl.signal, target).catch(() => {}).finally(() => {
+          if (slot.controller === ctrl) slot.controller = undefined;
+        });
+      }, delayMs);
+      slot.timer.unref?.();
+      postTurnQuotaTimers.set(keyId, slot);
+    };
+    const telemetryKey = resolve(host.stateDir);
+    const telemetryRuntime = {
+      isEnabled: () => {
+        const curCfg = configuration(current());
+        return curCfg.protocol === 'robin' && curCfg.robinQuotaTelemetry === true;
+      },
+      fetchQuota: async (accountId: string | undefined, signal: AbortSignal) => {
+        const cur = current();
+        const curCfg = configuration(cur);
+        if (curCfg.protocol !== 'robin' || curCfg.robinQuotaTelemetry !== true) return undefined;
+        if (oauth.authEnabled(cur)) {
+          if (!accountId) return undefined;
+          return oauth.queryQuota(cur, host, signal, accountId);
+        }
+        return oauth.queryQuota(cur, host, signal);
+      },
+      onError: (error: unknown) => host.log.debug('Robin quota telemetry skipped', {
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    };
+    const configuredSettleMs = options.robinQuotaSettleDelayMs;
+    let telemetrySlot = processTelemetries.get(telemetryKey);
+    if (telemetrySlot && telemetrySlot.oauth !== oauth) {
+      telemetrySlot.unsubscribeQuota();
+      telemetrySlot.telemetry.dispose();
+      processTelemetries.delete(telemetryKey);
+      telemetrySlot = undefined;
+    }
+    if (!telemetrySlot) {
+      const created = new RobinQuotaTelemetry({
+        stateDir: host.stateDir,
+        ...(configuredSettleMs !== undefined ? {
+          settleDelayMs: configuredSettleMs,
+          minProbeIntervalMs: Math.min(configuredSettleMs, DEFAULT_TELEMETRY_MIN_PROBE_INTERVAL_MS),
+        } : {}),
+        ...telemetryRuntime,
+      });
+      const unsubscribeQuota = oauth.onQuotaSnapshot((accountId, snapshot) => {
+        created.recordExternalSnapshot(accountId, snapshot);
+      });
+      telemetrySlot = { oauth, telemetry: created, unsubscribeQuota };
+      if (processTelemetries.size >= MAX_CATALOG_CACHE) {
+        const oldestKey = processTelemetries.keys().next().value;
+        if (oldestKey !== undefined) {
+          const evicted = processTelemetries.get(oldestKey);
+          evicted?.unsubscribeQuota();
+          evicted?.telemetry.dispose();
+          processTelemetries.delete(oldestKey);
+        }
+      }
+      processTelemetries.set(telemetryKey, telemetrySlot);
+    } else {
+      telemetrySlot.telemetry.updateRuntime(telemetryRuntime);
+    }
+    const telemetry = telemetrySlot.telemetry;
     const gateway = new GatewayClient({
       ...options,
       get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
@@ -250,17 +390,6 @@ export const GEMINI_GATEWAY = {
           const curCfg = configuration(cur);
           if (curCfg.protocol === 'robin' && (!preserveHardStatus || !oauth.auth.listAccounts().some(a => a.id === accountId && a.termsStatus === 'required'))) {
             oauth.markAccountTermsAccepted(accountId);
-          }
-          if (
-            curCfg.protocol === 'robin'
-            && (curCfg.robinStatefulSession === true || curCfg.accountRouting === 'least-used' || curCfg.accountRouting === 'least-used-5h')
-            && oauth.auth.listAccounts().length > 1
-          ) {
-            const rt = oauth.getAccountRuntime(accountId);
-            const fetchedAtMs = rt.quotaFetchedAt ? Date.parse(rt.quotaFetchedAt) : 0;
-            if (!fetchedAtMs || Date.now() - fetchedAtMs > 2 * 60_000) {
-              void oauth.queryQuota(cur, host, undefined, accountId).catch(() => {});
-            }
           }
         },
         onAccountDowngrade: (accountId, detail) => {
@@ -367,6 +496,10 @@ export const GEMINI_GATEWAY = {
         }
       },
       onRobinTransientError: info => host.log.warn('Robin backend transient failure', info),
+      onRobinAttemptSettled: info => {
+        telemetry.recordTurn(info);
+        schedulePostTurnQuotaRefresh(info.accountId);
+      },
       onRobinIdleShadow: sample => host.log.info('Robin idle shadow', { ...sample }),
       onToolCallRepair: info => host.log.info('Repaired malformed tool_call JSON', info),
       onCleanupError: error => host.log.warn('Gemini gateway conversation cleanup failed', {
@@ -378,6 +511,21 @@ export const GEMINI_GATEWAY = {
       status: () => oauth.status(current()),
       apiKeyStatus: () => oauth.apiKeyStatus(current(), host),
       queryQuota: (signal, accountId) => oauth.queryQuota(current(), host, signal, accountId),
+      cachedQuota: accountId => oauth.cachedQuotaSnapshot(current(), accountId),
+      queryQuotaHistory: opts => {
+        const cur = current();
+        const curCfg = configuration(cur);
+        return queryQuotaHistory({
+          filePath: telemetry.filePath,
+          enabled: curCfg.protocol === 'robin' && curCfg.robinQuotaTelemetry === true,
+          period: opts?.period === 'weekly' ? 'weekly' : 'fiveHour',
+          accountId: opts?.accountId,
+          windowIndex: opts?.windowIndex,
+          tzOffsetMinutes: opts?.tzOffsetMinutes,
+          accounts: oauth.listAccountOptions(),
+          language: opts?.language,
+        });
+      },
       queryUserStatus: (signal, force, accountId) => oauth.queryUserStatus(current(), host, signal, force, accountId),
       robinRouteSummary: model => {
         const cur = current();
@@ -439,12 +587,24 @@ export const GEMINI_GATEWAY = {
       start: () => {
         const cur = current();
         const curCfg = configuration(cur);
-        if (curCfg.protocol === 'robin' && oauth.authEnabled(cur) && oauth.auth.listAccounts().length > 0) {
-          void refreshKeyRobinStatuses(cur, false);
+        if (curCfg.protocol === 'robin') {
+          if (oauth.authEnabled(cur) && oauth.auth.listAccounts().length > 0) {
+            void refreshKeyRobinStatuses(cur, false);
+          } else if (curCfg.robinQuotaTelemetry === true && curCfg.quotaEndpoint) {
+            void oauth.queryQuota(cur, host).catch(() => {});
+          }
         }
         return catalog.refresh();
       },
       stop: async () => {
+        stopped = true;
+        cancelPostTurnQuotaRefreshes();
+        const activeSlot = processTelemetries.get(telemetryKey);
+        if (activeSlot?.telemetry === telemetry) {
+          activeSlot.unsubscribeQuota();
+          activeSlot.telemetry.dispose();
+          processTelemetries.delete(telemetryKey);
+        }
         oauth.auth.cancelLogin();
       },
       listModels: async () => {
