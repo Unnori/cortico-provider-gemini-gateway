@@ -501,7 +501,9 @@ export const GEMINI_GATEWAY = {
         schedulePostTurnQuotaRefresh(info.accountId);
       },
       onRobinIdleShadow: sample => host.log.info('Robin idle shadow', { ...sample }),
-      onToolCallRepair: info => host.log.info('Repaired malformed tool_call JSON', info),
+      onToolCallRepair: info => (info.strategy === 'escape-repair'
+        ? host.log.debug('Repaired malformed tool_call JSON', info)
+        : host.log.warn('Repaired malformed tool_call JSON', info)),
       onCleanupError: error => host.log.warn('Gemini gateway conversation cleanup failed', {
         error: error instanceof Error ? error.message : String(error),
       }),
