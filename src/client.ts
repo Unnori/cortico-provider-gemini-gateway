@@ -38,20 +38,27 @@ import {
   type RobinSessionPlan,
 } from './robin-session-cache.ts';
 import {
+  areToolCallsEquivalent,
   classifyRobinCannedRejection,
+  computeUnemittedProseSuffix,
+  countToolCallDivergences,
   findLatestMediaBatchStart,
   findPlainTextResyncOffset,
   longestCommonPrefix,
+  resolveRobinStreamEnd,
   resolveRobinStreamTimeouts,
   RobinAttemptTracker,
   shouldHoldRobinCannedCandidate,
   type RobinAttemptRouting,
+  type RobinToolCallIntegrity,
+  type RobinToolCallTelemetry,
 } from './robin-stream-helpers.ts';
 import {
-  decodeGatewayEvent, restoreRobinPlainTextPoison, RobinPartFilter, toGeminiRequest, toRobinContinuationRequest,
-  toRobinRequest, toRpcRequest, ToolCallStream, unwrapRobinAutoLinks,
-  type GatewayEvent, type GatewayProtocol, type GeminiChunk, type GeminiPart, type GeminiRequest,
-  type ToolCallRepairStrategy, type UploadAttachment,
+  decodeGatewayEvent, normalizeRobinFrameText, parseToolCallsFromSnapshot,
+  restoreRobinPlainTextPoison, RobinPartFilter, toGeminiRequest, toRobinContinuationRequest,
+  toRobinRequest, toRpcRequest, ToolCallStream,
+  type FunctionCall, type GatewayEvent, type GatewayProtocol, type GeminiChunk, type GeminiPart,
+  type GeminiRequest, type ToolCallRepairStrategy, type ToolCallSnapshotResult, type UploadAttachment,
 } from './shim.ts';
 import { httpUrl, isTestFastCutArmed, record } from './state.ts';
 
@@ -61,6 +68,8 @@ export {
   resolveRobinStreamTimeouts,
   shouldHoldRobinCannedCandidate,
   type RobinAttemptRouting,
+  type RobinToolCallIntegrity,
+  type RobinToolCallTelemetry,
 };
 
 export interface GatewayAuthProvider {
@@ -119,6 +128,7 @@ export interface GatewayClientOptions {
     robinRouting: RobinAttemptRouting;
   }) => void;
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
+  onRobinToolCallTelemetry?: (info: RobinToolCallTelemetry) => void;
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
   robinFirstProgressTimeoutMs?: number;
@@ -211,6 +221,34 @@ class RobinContinuationFallbackError extends Error {
     this.name = 'RobinContinuationFallbackError';
     this.reason = reason;
   }
+}
+
+function findFirstToolMarkupOffset(text: string, fromIndex: number): number {
+  const start = Math.max(0, fromIndex);
+  const openIdx = text.indexOf('<tool_call>', start);
+  const closeIdx = text.indexOf('</tool_call>', start);
+  let earliest = Infinity;
+  if (openIdx >= 0) earliest = Math.min(earliest, openIdx);
+  if (closeIdx >= 0) earliest = Math.min(earliest, closeIdx);
+  const openTag = '<tool_call>';
+  for (let len = Math.min(openTag.length - 1, text.length - start); len > 0; len--) {
+    if (text.endsWith(openTag.slice(0, len))) {
+      earliest = Math.min(earliest, text.length - len);
+      break;
+    }
+  }
+  return earliest;
+}
+
+function hasTrailingOpenToolMarkup(text: string): boolean {
+  const lastOpen = text.lastIndexOf('<tool_call>');
+  const lastClose = text.lastIndexOf('</tool_call>');
+  if (lastOpen >= 0 && lastOpen > lastClose) return true;
+  const openTag = '<tool_call>';
+  for (let len = Math.min(openTag.length - 1, text.length); len > 0; len--) {
+    if (text.endsWith(openTag.slice(0, len))) return true;
+  }
+  return false;
 }
 
 export class GatewayClient {
@@ -559,22 +597,29 @@ export class GatewayClient {
     // valid JSON strings) preserves exact JSON structure and tool semantics, so it does not require
     // discarding the stateful session cursor. Structural `lenient-json` fallback still invalidates
     // the cursor (conservatively including any future non-escape strategy) so ambiguous recovery rotates cleanly to a cold replay.
+    // When outer streaming buffers tool calls until final-frame reconciliation (`acceptRoutedOutput || strict`),
+    // `onToolCallRepair` and `hadStructuralToolCallRepair` are evaluated solely from the authoritative final frame
+    // so transiently broken intermediate frames never poison the stateful session cursor.
+    const bufferToolsToFinalFrame = acceptRoutedOutput || strict;
+    const callStrategyMap = new WeakMap<FunctionCall, ToolCallRepairStrategy>();
     let hadStructuralToolCallRepair = false;
     const parser = new ToolCallStream({
-      onRepair: info => {
-        if (info.strategy !== 'escape-repair') hadStructuralToolCallRepair = true;
-        this.options.onToolCallRepair?.(info);
+      onParsedCall: entry => {
+        callStrategyMap.set(entry.call, entry.strategy);
       },
     });
     let filter = new RobinPartFilter();
     let incompleteToolCall = false;
+    let incrementalIncompleteToolCall = false;
     const filterParts = (parts: GeminiPart[]): GeminiPart[] => {
       if (!acceptRoutedOutput) return filter.feed(parts);
       const output: GeminiPart[] = [];
       for (const part of parts) {
         if (filter.isTruncated) break;
-        if (!part.thought && part.text?.startsWith('<tool_call>')) incompleteToolCall = true;
-        else output.push(...filter.feed([part]));
+        if (!part.thought && part.text?.startsWith('<tool_call>')) {
+          incompleteToolCall = true;
+          incrementalIncompleteToolCall = true;
+        } else output.push(...filter.feed([part]));
       }
       return output;
     };
@@ -588,9 +633,23 @@ export class GatewayClient {
     let emittedToolCallCount = 0;
     let emittedVisibleTextCount = 0;
     let emittedThoughtCount = 0;
+    let proseAfterLastEmittedCall = '';
+    let holdingPostToolParts = false;
     let yieldedAnyChunk = false;
     let truncatedEarly = false;
     let streamSummary: RobinGrpcStreamSummary | undefined;
+
+    let prefixMutationCount = 0;
+    let resyncCount = 0;
+    let deferToolsToFinalFrame = false;
+    let recoveredFromFinalFrame = false;
+    let finalFrameDivergenceCount = 0;
+    let toolCallIntegrity: RobinToolCallIntegrity = 'clean';
+    let nonStrictToolCallRepairs: Partial<Record<ToolCallRepairStrategy, number>> | undefined;
+    let finalTelemetry: RobinToolCallTelemetry | undefined;
+    const streamedCalls: FunctionCall[] = [];
+    const streamedCallStrategies: ToolCallRepairStrategy[] = [];
+    const incrementalHeldCalls: FunctionCall[] = [];
 
     const collectOutputParts = (filtered: readonly GeminiPart[], isTail: boolean): GeminiPart[] => {
       const out: GeminiPart[] = [];
@@ -653,6 +712,19 @@ export class GatewayClient {
             receipt.sessionReason = session.fallbackFrom ?? session.plan.reason;
             receipt.fullContextBytes = session.plan.fullContextBytes;
           }
+        }
+        if (
+          prefixMutationCount > 0
+          || resyncCount > 0
+          || finalFrameDivergenceCount > 0
+          || recoveredFromFinalFrame
+          || nonStrictToolCallRepairs
+        ) {
+          receipt.toolCallIntegrity = toolCallIntegrity;
+          if (finalFrameDivergenceCount > 0) receipt.toolCallDivergenceCount = finalFrameDivergenceCount;
+          if (resyncCount > 0) receipt.prefixResyncCount = resyncCount;
+          if (recoveredFromFinalFrame) receipt.recoveredFromFinalFrame = true;
+          if (nonStrictToolCallRepairs) receipt.toolCallRepairs = nonStrictToolCallRepairs;
         }
         return receipt;
       },
@@ -738,13 +810,18 @@ export class GatewayClient {
           throw new RobinDowngradeError(midMismatch.mismatch);
         }
       }
+      if (includeThoughts && typeof frame.thought === 'string' && frame.thought.length > 0) {
+        lastRawThought = frame.thought;
+      }
+      if (typeof frame.text === 'string' && frame.text.length > 0) {
+        lastRawText = frame.text;
+      }
       if (truncatedEarly) continue; // Ignore simulated follow-up turns while reading late routing evidence.
 
       const rawParts: GeminiPart[] = [];
       if (includeThoughts && typeof frame.thought === 'string' && frame.thought.length > 0) {
-        lastRawThought = frame.thought;
-        const normalizedThought = restoreRobinPlainTextPoison(
-          unwrapRobinAutoLinks(frame.thought),
+        const normalizedThought = normalizeRobinFrameText(
+          frame.thought,
           { holdTrailingPartial: !frame.completed },
         );
         if (normalizedThought.length > emittedThought.length) {
@@ -760,48 +837,136 @@ export class GatewayClient {
         }
       }
       if (typeof frame.text === 'string' && frame.text.length > 0) {
-        lastRawText = frame.text;
-        const normalizedText = restoreRobinPlainTextPoison(
-          unwrapRobinAutoLinks(frame.text),
+        const normalizedText = normalizeRobinFrameText(
+          frame.text,
           { holdTrailingPartial: !frame.completed },
         );
         if (normalizedText !== emittedText) {
-          if (normalizedText.startsWith(emittedText)) {
+          if (deferToolsToFinalFrame) {
+            if (!normalizedText.startsWith(emittedText)) {
+              prefixMutationCount += 1;
+            }
+            emittedText = normalizedText;
+          } else if (normalizedText.startsWith(emittedText)) {
             const delta = normalizedText.slice(emittedText.length);
             emittedText = normalizedText;
             if (delta) rawParts.push(...parser.feed(delta));
           } else if (emittedToolCallCount === 0 && emittedVisibleTextCount === 0 && heldCannedText.length > 0) {
+            prefixMutationCount += 1;
             parser.discardPending();
             heldCannedText = '';
             filter = new RobinPartFilter();
             emittedText = normalizedText;
             if (normalizedText) rawParts.push(...parser.feed(normalizedText));
           } else {
+            prefixMutationCount += 1;
+            resyncCount += 1;
             const commonPrefixLen = longestCommonPrefix(emittedText, normalizedText);
             const committedOffset = emittedText.length - parser.pendingRawLength;
-            if (
-              commonPrefixLen >= committedOffset
-              && (normalizedText.length >= emittedText.length || normalizedText.includes('</tool_call>') || frame.completed)
-            ) {
+            if (commonPrefixLen >= committedOffset) {
               parser.discardPending();
               const resynced = normalizedText.slice(committedOffset);
               emittedText = normalizedText;
               if (resynced) rawParts.push(...parser.feed(resynced));
+            } else if (parser.hasPendingToolMarkup) {
+              // Prefix mutated before an already-open `<tool_call>` (`commonPrefixLen < committedOffset`):
+              // never feed heuristic resync slices into active tool markup; resolve safely from final frame.
+              parser.discardPending();
+              deferToolsToFinalFrame = true;
+              emittedText = normalizedText;
             } else if (normalizedText.length > emittedText.length) {
               const resyncOffset = findPlainTextResyncOffset(emittedText, normalizedText, commonPrefixLen);
-              const delta = normalizedText.slice(resyncOffset);
+              const between = normalizedText.slice(commonPrefixLen, resyncOffset);
+              const firstToolInTail = findFirstToolMarkupOffset(normalizedText, resyncOffset);
+              if (between.includes('<tool_call>') || between.includes('</tool_call>')) {
+                deferToolsToFinalFrame = true;
+                emittedText = normalizedText;
+              } else if (firstToolInTail < Infinity) {
+                const safeProse = normalizedText.slice(resyncOffset, firstToolInTail);
+                if (safeProse) rawParts.push(...parser.feed(safeProse));
+                deferToolsToFinalFrame = true;
+                emittedText = normalizedText;
+              } else {
+                const delta = normalizedText.slice(resyncOffset);
+                emittedText = normalizedText;
+                if (delta) rawParts.push(...parser.feed(delta));
+              }
+            } else {
+              if (findFirstToolMarkupOffset(normalizedText, commonPrefixLen) < Infinity) {
+                deferToolsToFinalFrame = true;
+              }
               emittedText = normalizedText;
-              if (delta) rawParts.push(...parser.feed(delta));
             }
           }
         }
       }
 
-      const parts = collectOutputParts(filterParts(rawParts), false);
+      const filteredParts = filterParts(rawParts);
+      let parts: GeminiPart[];
+      if (bufferToolsToFinalFrame) {
+        const eagerParts: GeminiPart[] = [];
+        for (const part of filteredParts) {
+          if (part.thought) {
+            eagerParts.push(...collectOutputParts([part], false));
+            continue;
+          }
+          if (!holdingPostToolParts && !part.functionCall && !incompleteToolCall) {
+            eagerParts.push(...collectOutputParts([part], false));
+            continue;
+          }
+          if (!holdingPostToolParts && part.functionCall && heldCannedText) {
+            eagerParts.push({ text: heldCannedText });
+            emittedVisibleTextCount += 1;
+            proseAfterLastEmittedCall += heldCannedText;
+            heldCannedText = '';
+          }
+          holdingPostToolParts = true;
+          if (part.functionCall) incrementalHeldCalls.push(part.functionCall);
+        }
+        parts = eagerParts;
+      } else {
+        parts = collectOutputParts(filteredParts, false);
+        for (const part of parts) {
+          if (!part.functionCall) continue;
+          streamedCalls.push(part.functionCall);
+          const strategy = callStrategyMap.get(part.functionCall) ?? 'strict';
+          streamedCallStrategies.push(strategy);
+          if (strategy !== 'strict') {
+            if (strategy !== 'escape-repair') hadStructuralToolCallRepair = true;
+            this.options.onToolCallRepair?.({ name: part.functionCall.name, strategy });
+          }
+        }
+      }
+      for (const part of parts) {
+        if (part.functionCall) {
+          proseAfterLastEmittedCall = '';
+        } else if (!part.thought && typeof part.text === 'string' && part.text) {
+          proseAfterLastEmittedCall += part.text;
+        }
+      }
       const hasEmittedOutput = emittedToolCallCount > 0 || emittedVisibleTextCount > 0 || emittedThoughtCount > 0;
       const awaitingRoutingSignal = tracker.awaitingInitialSignal(allowDowngradeFailover, yieldedAnyChunk);
-      received ||= Boolean(parts.length || heldCannedText.length > 0 || frame.completed || emittedText.length > 0 || lastRawText.length > 0);
-      if (parts.length || (!awaitingRoutingSignal && !heldCannedText && (!parser.hasPendingToolMarkup || hasEmittedOutput) && (frame.responseId || frame.modelVersion))) {
+      const hasPendingToolMarkupNow = deferToolsToFinalFrame
+        ? hasTrailingOpenToolMarkup(emittedText)
+        : parser.hasPendingToolMarkup;
+      received ||= Boolean(
+        parts.length
+        || heldCannedText.length > 0
+        || holdingPostToolParts
+        || frame.completed
+        || emittedText.length > 0
+        || lastRawText.length > 0,
+      );
+      if (
+        parts.length
+        || (
+          !awaitingRoutingSignal
+          && !heldCannedText
+          && !holdingPostToolParts
+          && (!hasPendingToolMarkupNow || hasEmittedOutput)
+          && (frame.responseId || frame.modelVersion)
+        )
+      ) {
         const chunk: GeminiChunk = {
           ...(parts.length ? { candidates: [{ content: { role: 'model', parts } }] } : {}),
           responseId: frame.responseId,
@@ -842,30 +1007,219 @@ export class GatewayClient {
     const hadPriorOutput = emittedToolCallCount > 0 || emittedVisibleTextCount > 0 || emittedThoughtCount > 0;
     const heldTailParts: GeminiPart[] = [];
     if (includeThoughts && lastRawThought) {
-      const finalThought = restoreRobinPlainTextPoison(unwrapRobinAutoLinks(lastRawThought));
+      const finalThought = normalizeRobinFrameText(lastRawThought);
       if (finalThought.length > emittedThought.length && finalThought.startsWith(emittedThought)) {
         const delta = finalThought.slice(emittedThought.length);
         emittedThought = finalThought;
         if (delta) heldTailParts.push({ text: delta, thought: true });
       }
     }
-    if (lastRawText && !truncatedEarly) {
-      const finalText = restoreRobinPlainTextPoison(unwrapRobinAutoLinks(lastRawText));
-      if (finalText.length > emittedText.length && finalText.startsWith(emittedText)) {
+    const countNonStrictRepairs = (
+      strategies: readonly ToolCallRepairStrategy[],
+    ): Partial<Record<ToolCallRepairStrategy, number>> | undefined => {
+      let escapeCount = 0;
+      let lenientCount = 0;
+      for (const strategy of strategies) {
+        if (strategy === 'escape-repair') escapeCount += 1;
+        else if (strategy === 'lenient-json') lenientCount += 1;
+      }
+      if (escapeCount === 0 && lenientCount === 0) return undefined;
+      return {
+        ...(escapeCount > 0 ? { 'escape-repair': escapeCount } : {}),
+        ...(lenientCount > 0 ? { 'lenient-json': lenientCount } : {}),
+      };
+    };
+
+    let finalSnapshot: ToolCallSnapshotResult | undefined;
+    let hadPendingToolMarkup = false;
+    let tail: GeminiPart[] = [];
+    if (lastRawText) {
+      const finalText = normalizeRobinFrameText(lastRawText);
+      const streamedCountBeforeEnd = streamedCalls.length;
+      if (!bufferToolsToFinalFrame && !deferToolsToFinalFrame && !truncatedEarly && finalText.startsWith(emittedText)) {
         const delta = finalText.slice(emittedText.length);
         emittedText = finalText;
         if (delta) heldTailParts.push(...parser.feed(delta));
+        const parserTail = [...heldTailParts, ...parser.finish()];
+        hadPendingToolMarkup = parser.hadUnrecoveredToolMarkup;
+        const trailingPart = parserTail.at(-1);
+        if (acceptRoutedOutput && !filter.isTruncated && hadPendingToolMarkup && trailingPart?.text?.startsWith('<tool')
+          && '<tool_call>'.startsWith(trailingPart.text)) {
+          parserTail.pop();
+          incompleteToolCall = true;
+        }
+        const filteredTail = [...filterParts(parserTail), ...filter.finish()];
+        tail = collectOutputParts(filteredTail, true);
+        for (const p of tail) {
+          if (!p.functionCall) continue;
+          streamedCalls.push(p.functionCall);
+          const strategy = callStrategyMap.get(p.functionCall) ?? 'strict';
+          streamedCallStrategies.push(strategy);
+          if (strategy !== 'strict') {
+            if (strategy !== 'escape-repair') hadStructuralToolCallRepair = true;
+            this.options.onToolCallRepair?.({ name: p.functionCall.name, strategy });
+          }
+        }
+
+        finalSnapshot = parseToolCallsFromSnapshot(finalText, {
+          applyRobinFilter: true,
+          dropUnclosedToolMarkup: acceptRoutedOutput,
+        });
+        finalFrameDivergenceCount = countToolCallDivergences(
+          streamedCalls,
+          finalSnapshot.calls.map(entry => entry.call),
+        );
+        toolCallIntegrity = finalFrameDivergenceCount > 0 ? 'resynced' : 'clean';
+        nonStrictToolCallRepairs = countNonStrictRepairs(streamedCallStrategies);
+        finalTelemetry = {
+          model: input.model,
+          ...(accountId ? { accountId } : {}),
+          prefixMutationCount,
+          resyncCount,
+          finalFrameDivergenceCount,
+          streamedCallCount: streamedCalls.length,
+          finalCallCount: finalSnapshot.calls.length,
+          deliveredCallCount: emittedToolCallCount,
+          recoveredFromFinalFrame,
+          integrity: toolCallIntegrity,
+          ...(nonStrictToolCallRepairs ? { toolCallRepairs: nonStrictToolCallRepairs } : {}),
+          streamEnd: resolveRobinStreamEnd(streamSummary, acceptRoutedOutput),
+        };
+      } else {
+        if (!deferToolsToFinalFrame && !truncatedEarly && !finalText.startsWith(emittedText)) {
+          prefixMutationCount += 1;
+          resyncCount += 1;
+        }
+        parser.discardPending();
+        emittedText = finalText;
+
+        finalSnapshot = parseToolCallsFromSnapshot(finalText, {
+          applyRobinFilter: true,
+          dropUnclosedToolMarkup: acceptRoutedOutput,
+        });
+        hadPendingToolMarkup = finalSnapshot.hasUnclosedToolMarkup;
+        if (finalSnapshot.incompleteToolCall) incompleteToolCall = true;
+
+        for (let i = 0; i < streamedCountBeforeEnd; i++) {
+          const target = finalSnapshot.calls[i];
+          if (!target || !areToolCallsEquivalent(streamedCalls[i], target.call)) {
+            finalFrameDivergenceCount += 1;
+          }
+        }
+        toolCallIntegrity = finalFrameDivergenceCount > 0 ? 'resynced' : 'clean';
+
+        const deliveredStrategies: ToolCallRepairStrategy[] = streamedCallStrategies.slice(0, streamedCountBeforeEnd);
+        const unemittedParts: GeminiPart[] = [...heldTailParts];
+        let seenCalls = 0;
+        let emittedDeferredCall = false;
+        let boundaryProse = '';
+        let flushedBoundaryProse = false;
+        const canEmitAllLeadingProse = streamedCountBeforeEnd === 0 && emittedVisibleTextCount === 0;
+        if (canEmitAllLeadingProse && heldCannedText) {
+          heldCannedText = '';
+        }
+
+        const flushBoundaryProse = () => {
+          if (flushedBoundaryProse) return;
+          flushedBoundaryProse = true;
+          if (!boundaryProse) return;
+          if (streamedCountBeforeEnd === 0 && canEmitAllLeadingProse) {
+            unemittedParts.push({ text: boundaryProse });
+            return;
+          }
+          const suffix = computeUnemittedProseSuffix(proseAfterLastEmittedCall, boundaryProse);
+          if (suffix) unemittedParts.push({ text: suffix });
+        };
+
+        for (const part of finalSnapshot.parts) {
+          if (part.functionCall) {
+            if (seenCalls === streamedCountBeforeEnd) {
+              flushBoundaryProse();
+            }
+            const callIdx = seenCalls++;
+            if (callIdx < streamedCountBeforeEnd) continue;
+            const callEntry = finalSnapshot.calls[callIdx];
+            if (callEntry) {
+              deliveredStrategies.push(callEntry.strategy);
+              if (callEntry.strategy !== 'strict') {
+                if (callEntry.strategy !== 'escape-repair') hadStructuralToolCallRepair = true;
+                this.options.onToolCallRepair?.({ name: callEntry.call.name, strategy: callEntry.strategy });
+              }
+            }
+            emittedDeferredCall = true;
+            unemittedParts.push(part);
+            continue;
+          }
+          if (part.thought || typeof part.text !== 'string') continue;
+          if (seenCalls < streamedCountBeforeEnd) continue;
+          if (seenCalls === streamedCountBeforeEnd) {
+            boundaryProse += part.text;
+            continue;
+          }
+          unemittedParts.push(part);
+        }
+        if (seenCalls === streamedCountBeforeEnd) {
+          flushBoundaryProse();
+        }
+
+        const heldCallsDiverged = bufferToolsToFinalFrame
+          && countToolCallDivergences(incrementalHeldCalls, finalSnapshot.calls.map(entry => entry.call)) > 0;
+        const recoveredIncomplete = incrementalIncompleteToolCall
+          && !finalSnapshot.incompleteToolCall
+          && finalSnapshot.calls.length > 0;
+        if (
+          emittedDeferredCall
+          && (
+            !bufferToolsToFinalFrame
+            || deferToolsToFinalFrame
+            || prefixMutationCount > 0
+            || resyncCount > 0
+            || heldCallsDiverged
+            || recoveredIncomplete
+            || truncatedEarly
+          )
+        ) {
+          recoveredFromFinalFrame = true;
+        }
+        tail = collectOutputParts(unemittedParts, true);
+        nonStrictToolCallRepairs = countNonStrictRepairs(deliveredStrategies);
+        finalTelemetry = {
+          model: input.model,
+          ...(accountId ? { accountId } : {}),
+          prefixMutationCount,
+          resyncCount,
+          finalFrameDivergenceCount,
+          streamedCallCount: streamedCountBeforeEnd,
+          finalCallCount: finalSnapshot.calls.length,
+          deliveredCallCount: emittedToolCallCount,
+          recoveredFromFinalFrame,
+          integrity: toolCallIntegrity,
+          ...(nonStrictToolCallRepairs ? { toolCallRepairs: nonStrictToolCallRepairs } : {}),
+          streamEnd: resolveRobinStreamEnd(streamSummary, acceptRoutedOutput),
+        };
+      }
+    } else {
+      const parserTail = [...heldTailParts, ...parser.finish()];
+      hadPendingToolMarkup = parser.hadUnrecoveredToolMarkup;
+      const trailingPart = parserTail.at(-1);
+      if (acceptRoutedOutput && !filter.isTruncated && hadPendingToolMarkup && trailingPart?.text?.startsWith('<tool')
+        && '<tool_call>'.startsWith(trailingPart.text)) {
+        parserTail.pop();
+        incompleteToolCall = true;
+      }
+      const filteredTail = [...filterParts(parserTail), ...filter.finish()];
+      tail = collectOutputParts(filteredTail, true);
+      for (const p of tail) {
+        if (!p.functionCall) continue;
+        streamedCalls.push(p.functionCall);
+        const strategy = callStrategyMap.get(p.functionCall) ?? 'strict';
+        streamedCallStrategies.push(strategy);
+        if (strategy !== 'strict') {
+          if (strategy !== 'escape-repair') hadStructuralToolCallRepair = true;
+          this.options.onToolCallRepair?.({ name: p.functionCall.name, strategy });
+        }
       }
     }
-    const parserTail = [...heldTailParts, ...parser.finish()];
-    const hadPendingToolMarkup = parser.hadUnrecoveredToolMarkup;
-    const trailingPart = parserTail.at(-1);
-    if (acceptRoutedOutput && !filter.isTruncated && hadPendingToolMarkup && trailingPart?.text?.startsWith('<tool')
-      && '<tool_call>'.startsWith(trailingPart.text)) {
-      parserTail.pop();
-      incompleteToolCall = true;
-    }
-    const tail = collectOutputParts([...filterParts(parserTail), ...filter.finish()], true);
     if (heldCannedText) {
       if (emittedToolCallCount === 0 && emittedVisibleTextCount === 0) {
         const rejectionKind = classifyRobinCannedRejection(heldCannedText);
@@ -941,6 +1295,9 @@ export class GatewayClient {
           : 'Gemini gateway stream ended without completion confirmation',
       });
     }
+    if (finalTelemetry) {
+      this.options.onRobinToolCallTelemetry?.(finalTelemetry);
+    }
 
     // Without upstream completion:
     // - In standard mode, preserve `STOP` when all `<tool_call>` blocks closed cleanly with valid JSON.
@@ -983,6 +1340,9 @@ export class GatewayClient {
       && !truncatedEarly
       && !filter.isTruncated
       && !filter.hadDroppedContent
+      && !finalSnapshot?.truncated
+      && !finalSnapshot?.hadDroppedContent
+      && finalFrameDivergenceCount === 0
       && !hadStructuralToolCallRepair
       && !incompleteToolCall
       && !signal.aborted
@@ -1009,6 +1369,15 @@ export class GatewayClient {
     });
     yield {
       ...(finalModel ? { modelVersion: finalModel, robinFinalAttribution: finalModel } : {}),
+      ...(finalTelemetry && (
+        finalTelemetry.integrity === 'resynced'
+        || finalTelemetry.recoveredFromFinalFrame
+        || finalTelemetry.prefixMutationCount > 0
+        || finalTelemetry.resyncCount > 0
+        || finalTelemetry.toolCallRepairs
+      )
+        ? { robinToolCallIntegrity: finalTelemetry.integrity }
+        : {}),
       candidates: [{ ...(tail.length ? { content: { role: 'model', parts: tail } } : {}), finishReason }],
       ...(estimatedUsage ? { usageMetadata: estimatedUsage } : {}),
     };

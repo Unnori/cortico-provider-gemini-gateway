@@ -28,6 +28,7 @@ export interface GeminiChunk {
   responseId?: string;
   modelVersion?: string;
   robinFinalAttribution?: string;
+  robinToolCallIntegrity?: 'clean' | 'resynced';
 }
 
 export type UploadAttachment = (blob: Blob, mimeType: string) => Promise<string>;
@@ -85,6 +86,10 @@ const ROBIN_POISON_WORD_RE = /(?<![A-Za-z0-9_])([sS])([hH][eE][eE][tT])(?![A-Za-
 const ROBIN_POISON_ZWSP = '\u200B';
 const ROBIN_POISON_RESTORE_RE = /([sS])\u200B([hH][eE][eE][tT])/g;
 const ROBIN_POISON_TRAILING_PARTIAL_RE = /[sS]\u200B(?:[hH](?:[eE](?:[eE])?)?)?$/;
+const LEAKED_SHEET_ESCAPE_RE = /(?<![A-Za-z0-9_\\])\\u00(73|53)([hH][eE][eE][tT])(?![A-Za-z0-9_])/g;
+const ROBIN_POISON_DOC_CONTEXT_RE = /escapeRobinJsonPoison|restoreRobinPlainTextPoison|sanitizeRobinPlainTextPoison|ROBIN_POISON|\\u00(?:73|53)[hH][eE][eE][tT][`'"\s]*(?:\/|or|and|,)[`'"\s]*\\u00(?:73|53)[hH][eE][eE][tT]/;
+const PRESERVE_LITERAL_VERT_HINT_RE = /\\?"preserveLiteralVert\\?"\s*:\s*true\b/;
+const PRESERVE_MARKDOWN_LINKS_HINT_RE = /\\?"preserveMarkdownLinks\\?"\s*:\s*true\b/;
 
 /**
  * Escapes standalone `sheet` tokens (case-insensitive, ASCII word boundary) inside serialized
@@ -923,12 +928,16 @@ function worstRepairStrategy(a: ToolCallRepairStrategy, b: ToolCallRepairStrateg
 
 function extractCall(
   call: Record<string, unknown> | undefined,
+  options?: { vertRestoredOnWire?: boolean },
 ): { call: FunctionCall; argsStrategy: ToolCallRepairStrategy } | undefined {
-  if (!call || typeof call.name !== 'string' || !call.name.trim()) return undefined;
+  if (!call || typeof call.name !== 'string') return undefined;
+  const trimmedName = restoreRobinPlainTextPoison(call.name).trim();
+  if (!trimmedName) return undefined;
   const hasArgs = 'args' in call;
   const hasArguments = 'arguments' in call;
   let args = record(call.args) ?? record(call.arguments);
   let argsStrategy: ToolCallRepairStrategy = 'strict';
+  let vertRestoredOnWire = options?.vertRestoredOnWire ?? false;
   if (!args) {
     const rawArgsStr = typeof call.args === 'string'
       ? call.args
@@ -936,10 +945,15 @@ function extractCall(
         ? call.arguments
         : undefined;
     if (rawArgsStr !== undefined) {
-      const parsedArgs = parseJsonObjectWithRepair(rawArgsStr);
+      const innerPreserveVert = PRESERVE_LITERAL_VERT_HINT_RE.test(rawArgsStr);
+      const innerPreserveLinks = PRESERVE_MARKDOWN_LINKS_HINT_RE.test(rawArgsStr);
+      let preparedArgsStr = innerPreserveVert ? rawArgsStr : restoreRobinVertEscapes(rawArgsStr);
+      if (!innerPreserveLinks) preparedArgsStr = unwrapRobinAutoLinks(preparedArgsStr);
+      const parsedArgs = parseJsonObjectWithRepair(preparedArgsStr);
       if (parsedArgs) {
         args = parsedArgs.object;
         argsStrategy = parsedArgs.strategy;
+        vertRestoredOnWire = !innerPreserveVert;
       }
     }
   }
@@ -950,8 +964,8 @@ function extractCall(
   if (!args) return undefined;
   return {
     call: {
-      name: call.name.trim(),
-      args,
+      name: trimmedName,
+      args: normalizeRobinToolCallArgs(args, { restoreVert: !vertRestoredOnWire }),
       ...(typeof call.id === 'string' && call.id ? { id: call.id } : {}),
     },
     argsStrategy,
@@ -959,9 +973,16 @@ function extractCall(
 }
 
 function parseCallDetailed(payload: string): { call: FunctionCall; strategy: ToolCallRepairStrategy } | undefined {
-  const parsed = parseJsonObjectWithRepair(payload);
+  const hasPreserveVert = PRESERVE_LITERAL_VERT_HINT_RE.test(payload);
+  const hasPreserveLinks = PRESERVE_MARKDOWN_LINKS_HINT_RE.test(payload);
+  const vertRestoredOnWire = !hasPreserveVert;
+  let prepared = vertRestoredOnWire ? restoreRobinVertEscapes(payload) : payload;
+  if (!hasPreserveLinks) {
+    prepared = unwrapRobinAutoLinks(prepared);
+  }
+  const parsed = parseJsonObjectWithRepair(prepared);
   if (!parsed) return undefined;
-  const extracted = extractCall(parsed.object);
+  const extracted = extractCall(parsed.object, { vertRestoredOnWire });
   if (!extracted) return undefined;
   return {
     call: extracted.call,
@@ -976,100 +997,445 @@ function hasOrphanCloseBeforeOpen(text: string): boolean {
   return nextOpen < 0 || nextClose < nextOpen;
 }
 
-function isAutoLinkLabel(label: string): 'url' | 'www' | 'email' | null {
-  if (!label || /[\s"'<>[\]]/.test(label)) return null;
-  if (/^https?:\/\/\S+$/i.test(label)) return 'url';
-  if (/^www\.[^\s.]+\.[^\s]+$/i.test(label)) return 'www';
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(label)) return 'email';
+const BARE_DOMAIN_HEAD_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9_-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9_-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}(?::\d+)?(?:$|[^a-zA-Z0-9._:-])/;
+const BARE_IPV4_HEAD_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d+)?(?:$|[^a-zA-Z0-9._:-])/;
+const BARE_LOCALHOST_HEAD_RE = /^localhost(?::\d+)?(?:$|[^a-zA-Z0-9._:-])/i;
+const AUTOLINK_URL_RE = /^https?:\/\/\S+$/i;
+const AUTOLINK_EMAIL_RE = /^[^\s@<>[\]]+@[^\s@<>[\]]+\.[^\s@<>[\]]+$/;
+
+function isWhitespaceCode(code: number, ch: string): boolean {
+  if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true;
+  return code >= 0x80 && /\s/.test(ch);
+}
+
+const PERCENT_HEX_RUN_RE = /(?:%[0-9a-fA-F]{2})+/g;
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+/** Decodes valid UTF-8 `%XX` sequences in a URL/target while preserving invalid byte runs verbatim. */
+export function safePercentDecode(value: string): string {
+  if (!value.includes('%')) return value;
+  return value.replace(PERCENT_HEX_RUN_RE, seq => {
+    const bytes = Buffer.alloc(seq.length / 3);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Number.parseInt(seq.slice(i * 3 + 1, i * 3 + 3), 16);
+    }
+    try {
+      return strictUtf8Decoder.decode(bytes);
+    } catch {
+      return seq;
+    }
+  });
+}
+
+/** Compares a label-derived target against an auto-link href, tolerating `%XX` encoding and a trailing `/`. */
+export function urlTargetsEqual(expected: string, href: string): boolean {
+  if (href === expected || href === `${expected}/`) return true;
+  if (!href.includes('%') && !expected.includes('%')) return false;
+  const decodedHref = safePercentDecode(href);
+  const decodedExpected = safePercentDecode(expected);
+  return decodedHref === decodedExpected || decodedHref === `${decodedExpected}/`;
+}
+
+function hexByteAt(str: string, pos: number): number {
+  if (pos + 2 >= str.length || str[pos] !== '%') return -1;
+  const nibble = (c: number): number =>
+    c >= 0x30 && c <= 0x39 ? c - 0x30
+      : c >= 0x41 && c <= 0x46 ? c - 0x41 + 10
+        : c >= 0x61 && c <= 0x66 ? c - 0x61 + 10
+          : -1;
+  const n1 = nibble(str.charCodeAt(pos + 1));
+  const n2 = nibble(str.charCodeAt(pos + 2));
+  return n1 >= 0 && n2 >= 0 ? (n1 << 4) | n2 : -1;
+}
+
+function decodeOnePercentUnit(str: string, pos: number): { decoded: string; length: number } | null {
+  const b0 = hexByteAt(str, pos);
+  if (b0 < 0) return null;
+  if (b0 < 0x80) return { decoded: String.fromCharCode(b0), length: 3 };
+  const seqLen = b0 >= 0xc2 && b0 <= 0xdf ? 2
+    : b0 >= 0xe0 && b0 <= 0xef ? 3
+      : b0 >= 0xf0 && b0 <= 0xf4 ? 4
+        : 0;
+  if (seqLen === 0 || pos + seqLen * 3 > str.length) return null;
+  const bytes = new Uint8Array(seqLen);
+  bytes[0] = b0;
+  for (let k = 1; k < seqLen; k++) {
+    const b = hexByteAt(str, pos + k * 3);
+    if (b < 0) return null;
+    bytes[k] = b;
+  }
+  try {
+    return { decoded: strictUtf8Decoder.decode(bytes), length: seqLen * 3 };
+  } catch {
+    return null;
+  }
+}
+
+function isAutoLinkLabel(label: string): 'url' | 'host' | 'email' | null {
+  if (!label || /[\s<>[\]]/.test(label)) return null;
+  if (AUTOLINK_URL_RE.test(label)) return 'url';
+  if (AUTOLINK_EMAIL_RE.test(label)) return 'email';
+  if (BARE_DOMAIN_HEAD_RE.test(label) || BARE_IPV4_HEAD_RE.test(label) || BARE_LOCALHOST_HEAD_RE.test(label)) {
+    return 'host';
+  }
   return null;
 }
 
-function matchesAutoLinkTarget(label: string, kind: 'url' | 'www' | 'email', href: string): boolean {
+function matchAutoLinkTargetEnd(
+  text: string,
+  targetStart: number,
+  expected: string,
+  allowTrailingSlash = true,
+): number {
+  if (text.startsWith(expected, targetStart)) {
+    const after = targetStart + expected.length;
+    if (text[after] === ')') return after + 1;
+    if (allowTrailingSlash && !expected.endsWith('/') && text[after] === '/' && text[after + 1] === ')') return after + 2;
+    return -1;
+  }
+  let ti = targetStart;
+  let ei = 0;
+  while (ei < expected.length && ti < text.length) {
+    if (text[ti] === '%' || expected[ei] === '%') {
+      const tUnit = text[ti] === '%' ? decodeOnePercentUnit(text, ti) : null;
+      const eUnit = expected[ei] === '%' ? decodeOnePercentUnit(expected, ei) : null;
+      if (tUnit && eUnit && tUnit.decoded === eUnit.decoded) {
+        ti += tUnit.length;
+        ei += eUnit.length;
+        continue;
+      }
+      if (tUnit && expected.startsWith(tUnit.decoded, ei)) {
+        ti += tUnit.length;
+        ei += tUnit.decoded.length;
+        continue;
+      }
+      if (eUnit && text.startsWith(eUnit.decoded, ti)) {
+        ti += eUnit.decoded.length;
+        ei += eUnit.length;
+        continue;
+      }
+    }
+    if (text[ti] === expected[ei]) {
+      ti += 1;
+      ei += 1;
+      continue;
+    }
+    return -1;
+  }
+  if (ei < expected.length) return -1;
+  if (text[ti] === ')') return ti + 1;
+  if (allowTrailingSlash && !expected.endsWith('/') && text[ti] === '/' && text[ti + 1] === ')') return ti + 2;
+  return -1;
+}
+
+function findAutoLinkEnd(
+  text: string,
+  targetStart: number,
+  label: string,
+  kind: 'url' | 'host' | 'email',
+): number {
   if (kind === 'url') {
-    return href === label || href === `${label}/`;
+    return matchAutoLinkTargetEnd(text, targetStart, label);
   }
-  if (kind === 'www') {
-    return href === `https://${label}` || href === `http://${label}`
-      || href === `https://${label}/` || href === `http://${label}/`;
+  if (kind === 'host') {
+    if (text.startsWith('https://', targetStart)) {
+      return matchAutoLinkTargetEnd(text, targetStart, `https://${label}`);
+    }
+    if (text.startsWith('http://', targetStart)) {
+      return matchAutoLinkTargetEnd(text, targetStart, `http://${label}`);
+    }
+    return -1;
   }
-  return href === `mailto:${label}`;
+  if (text.startsWith('mailto:', targetStart)) {
+    return matchAutoLinkTargetEnd(text, targetStart, `mailto:${label}`, false);
+  }
+  return -1;
 }
 
 /**
- * Unwraps Google Robin's server-side Markdown auto-links (`[http://...](http://...)`,
- * `[https://...](https://...)`, `[www.x](https://www.x)`, `[a@b](mailto:a@b)`) back to the
- * raw URL/text the model emitted. Prevents streaming prefix mutations mid-URL from stalling
- * incremental frame diffing and keeps tool-call arguments (e.g. bash `curl` commands) intact.
- * Intentional Markdown links with distinct labels (`[Docs](https://...)`) and images (`![...](...)`)
- * are preserved unchanged.
+ * Unwraps Google Robin's server-side Markdown auto-links (`http://...`,
+ * `https://...`, `[www.x](https://www.x)`, bare domains/IP:port
+ * `127.0.0.1:7890` / `example.com/a`,
+ * and `[a@b](mailto:a@b)`) back to the raw URL/text the model emitted.
+ * Handles quotes and nested/unbalanced parentheses inside URLs in O(N) time while
+ * preserving intentional Markdown links with distinct labels (`[Docs](https://...)`)
+ * and images (`![...](...)`).
  */
 export function unwrapRobinAutoLinks(text: string): string {
   if (!text.includes('](')) return text;
   let out = '';
+  let lastEmit = 0;
+  let cursor = 0;
+  while (cursor < text.length) {
+    const sep = text.indexOf('](', cursor);
+    if (sep < 0) break;
+    if (
+      !text.startsWith('http://', sep + 2)
+      && !text.startsWith('https://', sep + 2)
+      && !text.startsWith('mailto:', sep + 2)
+    ) {
+      cursor = sep + 2;
+      continue;
+    }
+    let open = -1;
+    for (let j = sep - 1; j >= lastEmit; j--) {
+      const ch = text.charCodeAt(j);
+      if (ch === 0x5b /* '[' */) {
+        open = j;
+        break;
+      }
+      if (ch === 0x5d /* ']' */ || ch === 0x3c /* '<' */ || ch === 0x3e /* '>' */ || isWhitespaceCode(ch, text[j])) {
+        break;
+      }
+    }
+    if (open < 0 || open === sep - 1 || (open > 0 && text.charCodeAt(open - 1) === 0x21 /* '!' */)) {
+      cursor = sep + 2;
+      continue;
+    }
+    const label = text.slice(open + 1, sep);
+    const kind = isAutoLinkLabel(label);
+    if (!kind) {
+      cursor = sep + 2;
+      continue;
+    }
+    const end = findAutoLinkEnd(text, sep + 2, label, kind);
+    if (end < 0) {
+      cursor = sep + 2;
+      continue;
+    }
+    out += text.slice(lastEmit, open) + label;
+    lastEmit = end;
+    cursor = end;
+  }
+  if (lastEmit === 0) return text;
+  return out + text.slice(lastEmit);
+}
+
+/**
+ * Restores pipe characters (`|`) that Robin's server-side math/Markdown post-processor mutated
+ * into `\vert{}`. Uses backslash-parity invariance so genuine JSON-escaped literal `\\vert{}`
+ * written by the model (even number of leading backslashes) is preserved verbatim, whereas
+ * server-injected `\vert{}` (odd number of leading backslashes, e.g. `|` -> `\vert{}` or
+ * JSON `\\|` -> `\\\vert{}`) is losslessly restored without tripping `JSON.parse`.
+ */
+export function restoreRobinVertEscapes(text: string): string {
+  if (!text.includes('\\vert{}')) return text;
+  let out = '';
   let i = 0;
   while (i < text.length) {
-    const open = text.indexOf('[', i);
-    if (open < 0) {
+    const idx = text.indexOf('\\vert{}', i);
+    if (idx < 0) {
       out += text.slice(i);
       break;
     }
-    if (open > i) out += text.slice(i, open);
-    if (open > 0 && text[open - 1] === '!') {
-      out += '[';
-      i = open + 1;
-      continue;
+    let bsStart = idx;
+    while (bsStart > i && text[bsStart - 1] === '\\') {
+      bsStart -= 1;
     }
-    const closeBracket = text.indexOf(']', open + 1);
-    if (closeBracket < 0 || text[closeBracket + 1] !== '(') {
-      out += '[';
-      i = open + 1;
-      continue;
-    }
-    const label = text.slice(open + 1, closeBracket);
-    const kind = isAutoLinkLabel(label);
-    if (!kind) {
-      out += '[';
-      i = open + 1;
-      continue;
-    }
-    let depth = 1;
-    let j = closeBracket + 2;
-    while (j < text.length && depth > 0) {
-      const ch = text[j];
-      if (ch === '\n' || ch === '\r' || ch === ' ' || ch === '\t') break;
-      if (ch === '(') depth += 1;
-      else if (ch === ')') depth -= 1;
-      j += 1;
-    }
-    if (depth !== 0) {
-      out += '[';
-      i = open + 1;
-      continue;
-    }
-    const href = text.slice(closeBracket + 2, j - 1);
-    if (matchesAutoLinkTarget(label, kind, href)) {
-      out += label;
-      i = j;
+    const slashCount = idx - bsStart + 1;
+    if (slashCount % 2 === 1) {
+      out += text.slice(i, idx) + '|';
     } else {
-      out += '[';
-      i = open + 1;
+      out += text.slice(i, idx + 7);
     }
+    i = idx + 7;
   }
   return out;
+}
+
+function findToolCallBlockEnd(text: string, openIdx: number): number {
+  let quoted = false;
+  let escaped = false;
+  let closing = 0;
+  for (let i = openIdx + TOOL_OPEN.length; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') {
+      quoted = true;
+      closing = 0;
+    } else {
+      closing = ch === TOOL_CLOSE[closing] ? closing + 1 : Number(ch === '<');
+      if (closing === TOOL_CLOSE.length) return i + 1;
+    }
+  }
+  if (quoted) {
+    let searchFrom = openIdx + TOOL_OPEN.length;
+    while (searchFrom < text.length) {
+      const closeIdx = text.indexOf(TOOL_CLOSE, searchFrom);
+      if (closeIdx < 0) break;
+      const endIdx = closeIdx + TOOL_CLOSE.length;
+      if (!hasOrphanCloseBeforeOpen(text.slice(endIdx)) && parseCallDetailed(text.slice(openIdx + TOOL_OPEN.length, closeIdx))) {
+        return endIdx;
+      }
+      searchFrom = endIdx;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Normalizes a cumulative Robin text frame by restoring `s\u200Bheet` poison everywhere and
+ * unwrapping auto-links and `\vert{}` pipes strictly outside `<tool_call>...</tool_call>` blocks.
+ * Keeping `<tool_call>` interiors untouched here ensures `preserveMarkdownLinks: true` and
+ * `preserveLiteralVert: true` on tool arguments are honored end-to-end inside `ToolCallStream`.
+ */
+export function normalizeRobinFrameText(text: string, options?: { holdTrailingPartial?: boolean }): string {
+  const poisonRestored = restoreRobinPlainTextPoison(text, options);
+  if (!poisonRestored.includes(TOOL_OPEN)) {
+    return restoreRobinVertEscapes(unwrapRobinAutoLinks(poisonRestored));
+  }
+  let out = '';
+  let pos = 0;
+  while (pos < poisonRestored.length) {
+    const open = poisonRestored.indexOf(TOOL_OPEN, pos);
+    if (open < 0) {
+      out += restoreRobinVertEscapes(unwrapRobinAutoLinks(poisonRestored.slice(pos)));
+      break;
+    }
+    if (open > pos) {
+      out += restoreRobinVertEscapes(unwrapRobinAutoLinks(poisonRestored.slice(pos, open)));
+    }
+    const closeEnd = findToolCallBlockEnd(poisonRestored, open);
+    if (closeEnd < 0) {
+      out += poisonRestored.slice(open);
+      break;
+    }
+    out += poisonRestored.slice(open, closeEnd);
+    pos = closeEnd;
+  }
+  return out;
+}
+
+/**
+ * Restores leaked single-backslash `\u0073heet` / `\u0053heet` poison escapes inside parsed
+ * tool arguments. Intentional double-backslash literals (`\\u0073heet`), paired `\u0073heet` /
+ * `\u0053heet` references, documentation mentioning `escapeRobinJsonPoison` et al., and objects
+ * setting `preserveSheetEscapes: true` are preserved verbatim; isolated single-backslash escapes
+ * outside those contexts are restored to `sheet` / `Sheet`.
+ */
+function restoreLeakedRobinSheetEscapes(text: string): string {
+  if (!text.includes('\\u00') || ROBIN_POISON_DOC_CONTEXT_RE.test(text)) return text;
+  return text.replace(
+    LEAKED_SHEET_ESCAPE_RE,
+    (_match, hex: string, rest: string) => `${hex === '53' ? 'S' : 's'}${rest}`,
+  );
+}
+
+interface RobinArgsNormalizeFlags {
+  preserveLiteralVert: boolean;
+  preserveMarkdownLinks: boolean;
+  preserveSheetEscapes: boolean;
+  restoreVert: boolean;
+}
+
+function normalizeRobinArgValue(value: unknown, flags: RobinArgsNormalizeFlags, depth = 0): unknown {
+  if (depth > 32) return value;
+  if (typeof value === 'string') {
+    let out = restoreRobinPlainTextPoison(value);
+    if (!flags.preserveSheetEscapes) {
+      out = restoreLeakedRobinSheetEscapes(out);
+    }
+    if (flags.restoreVert && !flags.preserveLiteralVert && out.includes('\\vert{}')) {
+      out = restoreRobinVertEscapes(out);
+    }
+    if (!flags.preserveMarkdownLinks) {
+      out = unwrapRobinAutoLinks(out);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map(item => {
+      const normalized = normalizeRobinArgValue(item, flags, depth + 1);
+      if (normalized !== item) changed = true;
+      return normalized;
+    });
+    return changed ? next : value;
+  }
+  const obj = record(value);
+  if (!obj) return value;
+  const nextFlags: RobinArgsNormalizeFlags = {
+    preserveLiteralVert: typeof obj.preserveLiteralVert === 'boolean' ? obj.preserveLiteralVert : flags.preserveLiteralVert,
+    preserveMarkdownLinks: typeof obj.preserveMarkdownLinks === 'boolean' ? obj.preserveMarkdownLinks : flags.preserveMarkdownLinks,
+    preserveSheetEscapes: typeof obj.preserveSheetEscapes === 'boolean' ? obj.preserveSheetEscapes : flags.preserveSheetEscapes,
+    restoreVert: flags.restoreVert,
+  };
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const normalized = normalizeRobinArgValue(v, nextFlags, depth + 1);
+    if (normalized !== v) changed = true;
+    Object.defineProperty(out, k, { value: normalized, enumerable: true, writable: true, configurable: true });
+  }
+  return changed ? out : obj;
+}
+
+/**
+ * Recursively normalizes all string leaves inside parsed `<tool_call>` arguments across all Worlds:
+ * restores `s\u200Bheet` and leaked `\u0073heet`/`\u0053heet` poison escapes, converts `\vert{}` to `|`
+ * (respecting backslash parity unless already restored on the wire), and unwraps Robin Markdown
+ * auto-links while respecting explicit `preserveLiteralVert` / `preserveMarkdownLinks` /
+ * `preserveSheetEscapes` overrides on the root or nested items (`edits[]` / `steps[]`).
+ */
+export function normalizeRobinToolCallArgs<T extends JsonObject>(
+  args: T,
+  options?: { restoreVert?: boolean },
+): T {
+  return normalizeRobinArgValue(args, {
+    preserveLiteralVert: false,
+    preserveMarkdownLinks: false,
+    preserveSheetEscapes: false,
+    restoreVert: options?.restoreVert ?? true,
+  }) as T;
+}
+
+export interface ParsedSnapshotCall {
+  call: FunctionCall;
+  strategy: ToolCallRepairStrategy;
+  /** Inclusive start offset in the snapshot text of the enclosing `<tool_call>` tag. */
+  startOffset: number;
+  /** Exclusive end offset in the snapshot text of the enclosing `</tool_call>` tag. */
+  endOffset: number;
+}
+
+export interface ToolCallSnapshotResult {
+  parts: GeminiPart[];
+  calls: ParsedSnapshotCall[];
+  hasUnclosedToolMarkup: boolean;
+  incompleteToolCall: boolean;
+  hadStructuralRepair: boolean;
+  truncated: boolean;
+  hadDroppedContent: boolean;
+}
+
+interface ToolCallStreamInternalOptions {
+  onRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
+  onParsedCall?: (entry: ParsedSnapshotCall) => void;
+  baseOffset?: number;
 }
 
 /** Retains only a possible opening tag prefix or the current tool block across text deltas. */
 export class ToolCallStream {
   private prefix = '';
   private tool: string | undefined;
+  private toolStartOffset: number | undefined;
+  private consumed: number;
   private quoted = false;
   private escaped = false;
   private closing = 0;
   private unrecoveredMarkup = false;
   private readonly onRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
+  private readonly onParsedCall?: (entry: ParsedSnapshotCall) => void;
 
-  constructor(options?: { onRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void }) {
+  constructor(options?: ToolCallStreamInternalOptions) {
     this.onRepair = options?.onRepair;
+    this.onParsedCall = options?.onParsedCall;
+    this.consumed = options?.baseOffset ?? 0;
   }
 
   /** True when an opening `<tool_call>` (or partial `<tool_call` prefix) has not yet closed with `</tool_call>`. */
@@ -1086,6 +1452,7 @@ export class ToolCallStream {
   discardPending(): void {
     this.prefix = '';
     this.tool = undefined;
+    this.toolStartOffset = undefined;
     this.quoted = false;
     this.escaped = false;
     this.closing = 0;
@@ -1098,10 +1465,14 @@ export class ToolCallStream {
 
   feed(text: string): GeminiPart[] {
     const parts: GeminiPart[] = [];
+    let curText = text;
+    let curBase = this.consumed;
+    this.consumed += text.length;
     let offset = 0;
-    while (offset < text.length) {
+    while (offset < curText.length) {
       if (this.tool === undefined) {
-        const pending = this.prefix + text.slice(offset);
+        const pendingBase = curBase + offset - this.prefix.length;
+        const pending = this.prefix + curText.slice(offset);
         this.prefix = '';
         const open = pending.indexOf(TOOL_OPEN);
         if (open < 0) {
@@ -1113,13 +1484,15 @@ export class ToolCallStream {
           break;
         }
         if (open > 0) parts.push({ text: pending.slice(0, open) });
-        text = pending;
+        curBase = pendingBase;
+        curText = pending;
         offset = open + TOOL_OPEN.length;
+        this.toolStartOffset = pendingBase + open;
         this.tool = '';
       }
 
-      while (offset < text.length && this.tool !== undefined) {
-        const char = text[offset++];
+      while (offset < curText.length && this.tool !== undefined) {
+        const char = curText[offset++];
         this.tool += char;
         if (this.tool.length > 1_048_576) throw new Error('Gateway tool call exceeds the 1 MiB parser limit');
         if (this.quoted) {
@@ -1133,15 +1506,24 @@ export class ToolCallStream {
           this.closing = char === TOOL_CLOSE[this.closing] ? this.closing + 1 : Number(char === '<');
           if (this.closing === TOOL_CLOSE.length) {
             const parsed = parseCallDetailed(this.tool.slice(0, -TOOL_CLOSE.length));
+            const startOffset = this.toolStartOffset ?? 0;
+            const endOffset = curBase + offset;
             if (parsed) {
               if (parsed.strategy !== 'strict') {
                 this.onRepair?.({ name: parsed.call.name, strategy: parsed.strategy });
               }
+              this.onParsedCall?.({
+                call: parsed.call,
+                strategy: parsed.strategy,
+                startOffset,
+                endOffset,
+              });
               parts.push({ functionCall: parsed.call });
             } else {
               parts.push({ text: TOOL_OPEN + this.tool });
             }
             this.tool = undefined;
+            this.toolStartOffset = undefined;
             this.closing = 0;
           }
         }
@@ -1153,8 +1535,10 @@ export class ToolCallStream {
   finish(): GeminiPart[] {
     const pendingTool = this.tool;
     const pendingPrefix = this.prefix;
+    const pendingStartOffset = this.toolStartOffset ?? Math.max(0, this.consumed - (pendingTool ? TOOL_OPEN.length + pendingTool.length : 0));
     this.prefix = '';
     this.tool = undefined;
+    this.toolStartOffset = undefined;
     this.quoted = this.escaped = false;
     this.closing = 0;
     this.unrecoveredMarkup = false;
@@ -1178,12 +1562,23 @@ export class ToolCallStream {
       if (hasOrphanCloseBeforeOpen(remainder)) continue;
       const parsed = parseCallDetailed(pendingTool.slice(0, closeIdx));
       if (!parsed) continue;
+      const endOffset = pendingStartOffset + TOOL_OPEN.length + searchFrom;
       if (parsed.strategy !== 'strict') {
         this.onRepair?.({ name: parsed.call.name, strategy: parsed.strategy });
       }
+      this.onParsedCall?.({
+        call: parsed.call,
+        strategy: parsed.strategy,
+        startOffset: pendingStartOffset,
+        endOffset,
+      });
       const parts: GeminiPart[] = [{ functionCall: parsed.call }];
       if (remainder) {
-        const sub = new ToolCallStream(this.onRepair ? { onRepair: this.onRepair } : undefined);
+        const sub = new ToolCallStream({
+          onRepair: this.onRepair,
+          onParsedCall: this.onParsedCall,
+          baseOffset: endOffset,
+        });
         parts.push(...sub.feed(remainder), ...sub.finish());
         this.unrecoveredMarkup = sub.hadUnrecoveredToolMarkup;
       }
@@ -1193,6 +1588,75 @@ export class ToolCallStream {
     this.unrecoveredMarkup = true;
     return [{ text: TOOL_OPEN + pendingTool }];
   }
+}
+
+/**
+ * Statelessly parses a complete normalized snapshot into ordered parts and `<tool_call>` entries
+ * with exact character offsets, optionally applying `RobinPartFilter` and dropping trailing
+ * unclosed `<tool_call>` markup. Used for both safe final-frame recovery and divergence telemetry.
+ */
+export function parseToolCallsFromSnapshot(
+  fullText: string,
+  options?: {
+    applyRobinFilter?: boolean;
+    dropUnclosedToolMarkup?: boolean;
+    onRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
+  },
+): ToolCallSnapshotResult {
+  const collected: ParsedSnapshotCall[] = [];
+  const parser = new ToolCallStream({
+    onRepair: options?.onRepair,
+    onParsedCall: entry => collected.push(entry),
+  });
+  const rawParts = [...parser.feed(fullText), ...parser.finish()];
+  const hasUnclosedToolMarkup = parser.hadUnrecoveredToolMarkup;
+  let incompleteToolCall = false;
+
+  const workingParts = [...rawParts];
+  if (options?.dropUnclosedToolMarkup) {
+    for (let i = 0; i < workingParts.length; i++) {
+      const part = workingParts[i];
+      if (!part.thought && typeof part.text === 'string' && part.text.startsWith(TOOL_OPEN)) {
+        incompleteToolCall = true;
+        workingParts.splice(i, 1);
+        i -= 1;
+      }
+    }
+    const trailing = workingParts.at(-1);
+    if (hasUnclosedToolMarkup && trailing && !trailing.thought && typeof trailing.text === 'string'
+      && trailing.text.startsWith('<tool') && TOOL_OPEN.startsWith(trailing.text)) {
+      workingParts.pop();
+      incompleteToolCall = true;
+    }
+  }
+
+  let parts = workingParts;
+  let truncated = false;
+  let hadDroppedContent = false;
+  let calls = collected;
+
+  if (options?.applyRobinFilter) {
+    const filter = new RobinPartFilter();
+    parts = [...filter.feed(workingParts), ...filter.finish()];
+    truncated = filter.isTruncated;
+    hadDroppedContent = filter.hadDroppedContent;
+    const kept = new Set<FunctionCall>();
+    for (const part of parts) {
+      if (part.functionCall) kept.add(part.functionCall);
+    }
+    calls = collected.filter(entry => kept.has(entry.call));
+  }
+
+  const hadStructuralRepair = calls.some(entry => entry.strategy !== 'strict' && entry.strategy !== 'escape-repair');
+  return {
+    parts,
+    calls,
+    hasUnclosedToolMarkup,
+    incompleteToolCall,
+    hadStructuralRepair,
+    truncated,
+    hadDroppedContent,
+  };
 }
 
 /**

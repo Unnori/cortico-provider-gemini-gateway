@@ -502,6 +502,13 @@ export const GEMINI_GATEWAY = {
       },
       onRobinIdleShadow: sample => host.log.info('Robin idle shadow', { ...sample }),
       onToolCallRepair: info => host.log.info('Repaired malformed tool_call JSON', info),
+      onRobinToolCallTelemetry: info => {
+        if (info.finalFrameDivergenceCount > 0 || info.integrity === 'resynced') {
+          host.log.warn('Robin tool_call final-frame divergence', info);
+        } else if (info.prefixMutationCount > 0 || info.resyncCount > 0 || info.recoveredFromFinalFrame) {
+          host.log.debug('Robin tool_call prefix resync resolved cleanly', info);
+        }
+      },
       onCleanupError: error => host.log.warn('Gemini gateway conversation cleanup failed', {
         error: error instanceof Error ? error.message : String(error),
       }),
@@ -712,5 +719,5 @@ export const GEMINI_GATEWAY = {
 
 export default GEMINI_GATEWAY;
 export { GatewayClient } from './client.ts';
-export type { GatewayClientOptions } from './client.ts';
+export type { GatewayClientOptions, RobinAttemptRouting, RobinToolCallIntegrity, RobinToolCallTelemetry } from './client.ts';
 export type { GeminiChunk, GeminiRequest } from './shim.ts';
