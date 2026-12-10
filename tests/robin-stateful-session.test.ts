@@ -301,7 +301,7 @@ describe('Robin stateful temporary-session continuation', () => {
       expect(requests[1].userText).toContain('[Caller Tool Result]');
       expect(requests[1].userText).toContain('name="read_file"');
       expect(requests[1].userText).toContain('Secret note: alpha-42');
-      expect(requests[1].userText).toContain('Keep tool calls in <tool_call>{"name":"...","args":{}}</tool_call> tags.');
+      expect(requests[1].userText).toContain('Keep each tool call in its own <tool_call>{"name":"...","args":{}}</tool_call> tag.');
       const r2Native = (r2.attempts[0].meters.native as { robinRouting?: Record<string, unknown> })?.robinRouting;
       expect(r2Native?.sessionReuse).toBe('continued');
       expect(r2Native?.continuationDepth).toBe(2);

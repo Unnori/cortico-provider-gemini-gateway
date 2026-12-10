@@ -69,7 +69,7 @@ const ROBIN_END_TURN_BATCH_HINT =
 
 const TRANSCRIPT_MARKER_LINE = /^[ \t]*\[(?:User(?:\s+\d+)?|Assistant(?:\s+\d+)?|Caller Tool Result|Tool Result|System)\][ \t]*$/i;
 const TRANSCRIPT_MARKER_PREFIX = /(?:^|\r?\n)[ \t]*(?:\[(?:User(?:\s+\d+)?|Assistant(?:\s+\d+)?|Caller Tool Result|Tool Result|System)\]|<\/?tool_response\b|<system_instruction\b|<available_tools\b|<tool_protocol\b)/i;
-const PROTOCOL_ECHO_LINE = /^(?:(?:STOP immediately and wait for the caller to return the real tool results\.?|Finish your response right after the last <\/tool_call>[^.\n]*\.?|End your response immediately after the last <\/tool_call>[^.\n]*\.?|Respond now for the latest turn only\.?|Produce only the single next assistant step for the latest turn above\.?|Keep tool calls in <tool_call>[^.\n]*\.?|Do NOT repeat tool speech\/arguments in ordinary visible prose\.?|CRITICAL:\s*Native\/internal function-calling channels are DISABLED[^.\n]*\.?)\s*)+$/i;
+const PROTOCOL_ECHO_LINE = /^(?:(?:STOP immediately and wait for the caller to return the real tool results\.?|Finish your response right after the last <\/tool_call>[^.\n]*\.?|End your response immediately after the last <\/tool_call>[^.\n]*\.?|Respond now for the latest turn only\.?|Produce only the single next assistant step for the latest turn above\.?|Keep (?:each )?tool calls? in (?:its own )?<tool_call>[^.\n]*\.?|Do NOT repeat tool speech\/arguments in ordinary visible prose\.?|CRITICAL:\s*Native\/internal function-calling channels are DISABLED[^.\n]*\.?)\s*)+$/i;
 const PROTOCOL_ECHO_PREFIXES = [
   'stop immediately',
   'finish your response right after',
@@ -77,6 +77,7 @@ const PROTOCOL_ECHO_PREFIXES = [
   'respond now for the latest turn',
   'produce only the single next assistant step',
   'keep tool calls in <tool_call>',
+  'keep each tool call in its own <tool_call>',
   'do not repeat tool speech',
   'critical: native/internal function-calling',
 ];
@@ -508,7 +509,7 @@ export async function toRobinRequest(request: GeminiRequest, upload?: UploadAtta
 }
 
 const ROBIN_CONTINUATION_TOOL_ANCHOR =
-  'Produce only the single next assistant step for the latest turn above. Keep tool calls in <tool_call>{"name":"...","args":{}}</tool_call> tags.';
+  'Produce only the single next assistant step for the latest turn above. Keep each tool call in its own <tool_call>{"name":"...","args":{}}</tool_call> tag.';
 
 /**
  * Serializes ONLY the unsent incremental tail for an active Robin `field 4` continuation turn,
@@ -569,10 +570,18 @@ function stripJsonCodeFence(raw: string): string {
   return match ? match[1].trim() : trimmed;
 }
 
+function escapeControlChar(ch: string, code: number): string {
+  if (ch === '\n') return '\\n';
+  if (ch === '\r') return '\\r';
+  if (ch === '\t') return '\\t';
+  return `\\u${code.toString(16).padStart(4, '0')}`;
+}
+
 /**
  * Repairs common LLM JSON-string escaping mistakes inside a closed `<tool_call>` payload
  * when strict `JSON.parse` fails (e.g. single backslashes in LaTeX `\circ`/`\Leftrightarrow`
- * or hex literals `\x02`/`\xff`, invalid `\u` sequences, or raw control characters in strings).
+ * or hex literals `\x02`/`\xff`, invalid `\u` sequences, or raw control characters in strings,
+ * including line-continuation `\` followed directly by a raw control character `< 0x20`).
  * Never fabricates missing quotes or braces, so genuinely truncated calls still fail safely.
  */
 function repairToolCallJson(payload: string): string {
@@ -604,6 +613,12 @@ function repairToolCallJson(payload: string): string {
           continue;
         }
       }
+      const nextCode = next.charCodeAt(0);
+      if (nextCode < 0x20) {
+        out += '\\\\' + escapeControlChar(next, nextCode);
+        i += 1;
+        continue;
+      }
       out += '\\\\' + next;
       i += 1;
       continue;
@@ -615,10 +630,7 @@ function repairToolCallJson(payload: string): string {
     }
     const code = ch.charCodeAt(0);
     if (code < 0x20) {
-      if (ch === '\n') out += '\\n';
-      else if (ch === '\r') out += '\\r';
-      else if (ch === '\t') out += '\\t';
-      else out += `\\u${code.toString(16).padStart(4, '0')}`;
+      out += escapeControlChar(ch, code);
       continue;
     }
     out += ch;
@@ -657,6 +669,35 @@ function buildPlainObject(entries: [string, unknown][]): Record<string, unknown>
   return obj;
 }
 
+const VALID_TOOL_NAME_RE = /^[A-Za-z0-9_.:/@-]+$/;
+const IMPLAUSIBLE_LENIENT_KEY_RE = /[\x00-\x1f"]|:\s*[{[]|[}\]]\s*,\s*\{/;
+const SWALLOWED_OBJECT_FIELD_BOUNDARY_RE = /",\s*"[A-Za-z0-9_.:/@-]+"\s*:\s*[{\[]/;
+const SWALLOWED_CROSS_CALL_BOUNDARY_RE = /[}\]]\s*,\s*\{\s*"/;
+
+function hasSwallowedUnclosedStructure(buf: string, unescapedInteriorQuotes: number): boolean {
+  if (unescapedInteriorQuotes < 2) return false;
+  let matchIdx = -1;
+  const fieldMatch = SWALLOWED_OBJECT_FIELD_BOUNDARY_RE.exec(buf);
+  if (fieldMatch && !buf.slice(0, fieldMatch.index).includes('`')) {
+    matchIdx = fieldMatch.index;
+  }
+  if (matchIdx < 0) {
+    const callMatch = SWALLOWED_CROSS_CALL_BOUNDARY_RE.exec(buf);
+    if (callMatch) matchIdx = callMatch.index;
+  }
+  if (matchIdx < 0) return false;
+  let depth = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const ch = buf[i];
+    if (ch === '{' || ch === '[') {
+      depth += 1;
+    } else if (ch === '}' || ch === ']') {
+      depth -= 1;
+      if (depth < 0) return true;
+    }
+  }
+  return depth !== 0;
+}
 function* parseLenientString(
   src: string,
   pos: number,
@@ -715,14 +756,23 @@ function* parseLenientString(
       }
 
       if (canClose) {
-        if (++budget.steps > budget.maxSteps) return;
-        yield {
-          value: buf,
-          pos: i + 1,
-          oddQuoteStrings: unescapedInteriorQuotes % 2,
-        };
+        if (context === 'key') {
+          if (!IMPLAUSIBLE_LENIENT_KEY_RE.test(buf)) {
+            if (++budget.steps > budget.maxSteps) return;
+            yield { value: buf, pos: i + 1, oddQuoteStrings: 0 };
+          }
+          return;
+        }
+        if (!hasSwallowedUnclosedStructure(buf, unescapedInteriorQuotes)) {
+          if (++budget.steps > budget.maxSteps) return;
+          yield {
+            value: buf,
+            pos: i + 1,
+            oddQuoteStrings: unescapedInteriorQuotes % 2,
+          };
+        }
       }
-
+      if (context === 'key') return;
       buf += '"';
       unescapedInteriorQuotes += 1;
       i += 1;
@@ -887,7 +937,9 @@ function parseLenientJsonObject(raw: string): Record<string, unknown> | undefine
   return record(best?.value);
 }
 
-function parseJsonObjectWithRepair(raw: string): { object: Record<string, unknown>; strategy: ToolCallRepairStrategy } | undefined {
+function parseDeterministicJsonObject(
+  raw: string,
+): { object: Record<string, unknown>; strategy: 'strict' | 'escape-repair' } | undefined {
   try {
     const parsed = record(JSON.parse(raw));
     if (parsed) return { object: parsed, strategy: 'strict' };
@@ -906,7 +958,14 @@ function parseJsonObjectWithRepair(raw: string): { object: Record<string, unknow
     if (parsed) return { object: parsed, strategy: 'escape-repair' };
   } catch { /* fall through */ }
 
-  const lenient = parseLenientJsonObject(cleaned);
+  return undefined;
+}
+
+function parseJsonObjectWithRepair(raw: string): { object: Record<string, unknown>; strategy: ToolCallRepairStrategy } | undefined {
+  const deterministic = parseDeterministicJsonObject(raw);
+  if (deterministic) return deterministic;
+
+  const lenient = parseLenientJsonObject(stripJsonCodeFence(raw));
   if (lenient) return { object: lenient, strategy: 'lenient-json' };
   return undefined;
 }
@@ -924,7 +983,9 @@ function worstRepairStrategy(a: ToolCallRepairStrategy, b: ToolCallRepairStrateg
 function extractCall(
   call: Record<string, unknown> | undefined,
 ): { call: FunctionCall; argsStrategy: ToolCallRepairStrategy } | undefined {
-  if (!call || typeof call.name !== 'string' || !call.name.trim()) return undefined;
+  if (!call || typeof call.name !== 'string') return undefined;
+  const trimmedName = call.name.trim();
+  if (!trimmedName || !VALID_TOOL_NAME_RE.test(trimmedName)) return undefined;
   const hasArgs = 'args' in call;
   const hasArguments = 'arguments' in call;
   let args = record(call.args) ?? record(call.arguments);
@@ -950,7 +1011,7 @@ function extractCall(
   if (!args) return undefined;
   return {
     call: {
-      name: call.name.trim(),
+      name: trimmedName,
       args,
       ...(typeof call.id === 'string' && call.id ? { id: call.id } : {}),
     },
@@ -969,6 +1030,135 @@ function parseCallDetailed(payload: string): { call: FunctionCall; strategy: Too
   };
 }
 
+/**
+ * Splits a closed `<tool_call>` payload into multiple top-level JSON objects when the model
+ * omits intermediate `</tool_call><tool_call>` tags (e.g. `{...},{"name":...}` or `{...} {"name":...}`).
+ * Returns `undefined` for single-object payloads or if any character exists outside balanced `{...}`
+ * objects separated purely by whitespace and optional commas.
+ */
+function splitConcatenatedTopLevelJsonObjects(raw: string): string[] | undefined {
+  const cleaned = stripJsonCodeFence(raw);
+  let pos = skipJsonWs(cleaned, 0);
+  if (cleaned[pos] !== '{') return undefined;
+  const slices: string[] = [];
+
+  while (pos < cleaned.length) {
+    if (cleaned[pos] !== '{') return undefined;
+    const objStart = pos;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let objEnd = -1;
+
+    for (let i = objStart; i < cleaned.length; i++) {
+      const ch = cleaned[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          objEnd = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (objEnd < 0) return undefined;
+    slices.push(cleaned.slice(objStart, objEnd));
+    pos = skipJsonWs(cleaned, objEnd);
+    if (pos >= cleaned.length) break;
+    if (cleaned[pos] === ',') {
+      pos = skipJsonWs(cleaned, pos + 1);
+      if (pos >= cleaned.length) break;
+    }
+  }
+
+  return slices.length >= 2 ? slices : undefined;
+}
+
+function splitLenientConcatenatedCalls(
+  raw: string,
+): { call: FunctionCall; strategy: ToolCallRepairStrategy }[] | undefined {
+  const cleaned = stripJsonCodeFence(raw);
+  const start = skipJsonWs(cleaned, 0);
+  if (cleaned[start] !== '{') return undefined;
+  const budget = { steps: 0, maxSteps: 8192 };
+
+  function solve(pos: number, callIndex: number): { call: FunctionCall; strategy: ToolCallRepairStrategy }[] | undefined {
+    if (callIndex >= 16) return undefined;
+    for (const res of parseLenientObject(cleaned, pos, 0, budget)) {
+      const extracted = extractCall(record(res.value));
+      if (!extracted) continue;
+      let next = skipJsonWs(cleaned, res.pos);
+      if (next >= cleaned.length) {
+        return callIndex >= 1 ? [{ call: extracted.call, strategy: 'lenient-json' }] : undefined;
+      }
+      if (cleaned[next] === ',') {
+        next = skipJsonWs(cleaned, next + 1);
+      }
+      if (cleaned[next] !== '{') continue;
+      const rest = solve(next, callIndex + 1);
+      if (rest) {
+        return [{ call: extracted.call, strategy: 'lenient-json' }, ...rest];
+      }
+    }
+    return undefined;
+  }
+
+  return solve(start, 0);
+}
+
+function parseCallsDetailed(payload: string): { call: FunctionCall; strategy: ToolCallRepairStrategy }[] | undefined {
+  const deterministic = parseDeterministicJsonObject(payload);
+  if (deterministic) {
+    const extracted = extractCall(deterministic.object);
+    if (extracted) {
+      return [{
+        call: extracted.call,
+        strategy: worstRepairStrategy(deterministic.strategy, extracted.argsStrategy),
+      }];
+    }
+  }
+
+  const segments = splitConcatenatedTopLevelJsonObjects(payload);
+  if (segments) {
+    const results: { call: FunctionCall; strategy: ToolCallRepairStrategy }[] = [];
+    let allValid = true;
+    for (const segment of segments) {
+      const parsed = parseCallDetailed(segment);
+      if (!parsed) {
+        allValid = false;
+        break;
+      }
+      results.push({ call: parsed.call, strategy: 'lenient-json' });
+    }
+    if (allValid) return results;
+  }
+
+  const lenientMulti = splitLenientConcatenatedCalls(payload);
+  if (lenientMulti) return lenientMulti;
+
+  const lenientSingle = parseLenientJsonObject(stripJsonCodeFence(payload));
+  if (!lenientSingle) return undefined;
+  const extracted = extractCall(lenientSingle);
+  if (!extracted) return undefined;
+  return [{
+    call: extracted.call,
+    strategy: 'lenient-json',
+  }];
+}
 function hasOrphanCloseBeforeOpen(text: string): boolean {
   const nextClose = text.indexOf(TOOL_CLOSE);
   if (nextClose < 0) return false;
@@ -1132,12 +1322,14 @@ export class ToolCallStream {
         } else {
           this.closing = char === TOOL_CLOSE[this.closing] ? this.closing + 1 : Number(char === '<');
           if (this.closing === TOOL_CLOSE.length) {
-            const parsed = parseCallDetailed(this.tool.slice(0, -TOOL_CLOSE.length));
-            if (parsed) {
-              if (parsed.strategy !== 'strict') {
-                this.onRepair?.({ name: parsed.call.name, strategy: parsed.strategy });
+            const parsedCalls = parseCallsDetailed(this.tool.slice(0, -TOOL_CLOSE.length));
+            if (parsedCalls) {
+              for (const parsed of parsedCalls) {
+                if (parsed.strategy !== 'strict') {
+                  this.onRepair?.({ name: parsed.call.name, strategy: parsed.strategy });
+                }
+                parts.push({ functionCall: parsed.call });
               }
-              parts.push({ functionCall: parsed.call });
             } else {
               parts.push({ text: TOOL_OPEN + this.tool });
             }
@@ -1176,12 +1368,15 @@ export class ToolCallStream {
       searchFrom = closeIdx + TOOL_CLOSE.length;
       const remainder = pendingTool.slice(searchFrom);
       if (hasOrphanCloseBeforeOpen(remainder)) continue;
-      const parsed = parseCallDetailed(pendingTool.slice(0, closeIdx));
-      if (!parsed) continue;
-      if (parsed.strategy !== 'strict') {
-        this.onRepair?.({ name: parsed.call.name, strategy: parsed.strategy });
+      const parsedCalls = parseCallsDetailed(pendingTool.slice(0, closeIdx));
+      if (!parsedCalls) continue;
+      const parts: GeminiPart[] = [];
+      for (const parsed of parsedCalls) {
+        if (parsed.strategy !== 'strict') {
+          this.onRepair?.({ name: parsed.call.name, strategy: parsed.strategy });
+        }
+        parts.push({ functionCall: parsed.call });
       }
-      const parts: GeminiPart[] = [{ functionCall: parsed.call }];
       if (remainder) {
         const sub = new ToolCallStream(this.onRepair ? { onRepair: this.onRepair } : undefined);
         parts.push(...sub.feed(remainder), ...sub.finish());
