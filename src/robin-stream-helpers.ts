@@ -5,8 +5,25 @@ import type {
   RobinModeSelection,
   RobinRoutingObservation,
 } from './robin-grpc.ts';
-import type { GeminiRequest } from './shim.ts';
+import type { GeminiRequest, ToolCallRepairStrategy } from './shim.ts';
 import { record } from './state.ts';
+
+export type RobinToolCallIntegrity = 'clean' | 'resynced';
+
+export interface RobinToolCallTelemetry {
+  model: string;
+  accountId?: string;
+  prefixMutationCount: number;
+  resyncCount: number;
+  finalFrameDivergenceCount: number;
+  streamedCallCount: number;
+  finalCallCount: number;
+  deliveredCallCount: number;
+  recoveredFromFinalFrame: boolean;
+  integrity: RobinToolCallIntegrity;
+  toolCallRepairs?: Partial<Record<ToolCallRepairStrategy, number>>;
+  streamEnd?: 'upstream' | 'eof' | 'idle' | 'deadline' | 'upstream_deadline';
+}
 
 export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thoughtChars' | 'observedAt'>> & {
   requestedModel: string;
@@ -31,6 +48,11 @@ export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thought
   sessionReason?: string;
   continuationDepth?: number;
   fullContextBytes?: number;
+  toolCallIntegrity?: RobinToolCallIntegrity;
+  toolCallDivergenceCount?: number;
+  prefixResyncCount?: number;
+  recoveredFromFinalFrame?: boolean;
+  toolCallRepairs?: Partial<Record<ToolCallRepairStrategy, number>>;
 };
 
 const RECOGNIZED_ROBIN_ATTRIBUTION_RE = /^(?:(?:used |gemini[- ]){0,2}\d+(?:\.\d+)?[- ](?:neon|hydrogen|argon|carbon|pro|flash(?:[- ]lite)?)(?:[- ](?:low|medium|high))?(?: model)?|used auto model selection|used legacy model)$/i;
@@ -303,10 +325,7 @@ export class RobinAttemptTracker {
     receipt.attachmentCount = this.attachmentCount;
     receipt.upstreamCompletion = upstreamComplete;
     if (streamSummary) {
-      receipt.streamEnd = streamSummary.endedByDeadline === 'local' ? 'deadline'
-        : streamSummary.endedByDeadline === 'upstream' ? 'upstream_deadline'
-        : streamSummary.endedByIdleTimeout ? 'idle'
-        : upstreamComplete ? 'upstream' : 'eof';
+      receipt.streamEnd = resolveRobinStreamEnd(streamSummary, acceptRoutedOutput);
     }
     receipt.firstWireTextMs = this.firstWireTextMs;
     receipt.lastWireTextMs = this.lastWireTextMs;
@@ -324,6 +343,38 @@ export function longestCommonPrefix(a: string, b: string): number {
   let i = 0;
   while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
   return i;
+}
+
+/**
+ * Given `alreadyEmitted` visible prose at a call boundary and the final frame's `gapText`
+ * at that same boundary, returns only the genuinely unemitted suffix without duplicating
+ * previously streamed prose or truncating the second half of a partially streamed sentence.
+ */
+export function computeUnemittedProseSuffix(alreadyEmitted: string, gapText: string): string {
+  if (!gapText) return '';
+  if (!alreadyEmitted) return gapText;
+  if (gapText.startsWith(alreadyEmitted)) return gapText.slice(alreadyEmitted.length);
+  const commonPrefixLen = longestCommonPrefix(alreadyEmitted, gapText);
+  const tail = alreadyEmitted.slice(commonPrefixLen);
+  if (tail) {
+    const maxAnchor = Math.min(tail.length, 32);
+    const minAnchor = Math.min(tail.length, 4);
+    for (let len = maxAnchor; len >= minAnchor; len = len > 12 ? Math.floor(len / 2) : len - 1) {
+      const anchor = alreadyEmitted.slice(alreadyEmitted.length - len);
+      const found = gapText.indexOf(anchor, commonPrefixLen);
+      if (found >= 0 && found - commonPrefixLen <= 256) {
+        let end = found + anchor.length;
+        if (gapText.startsWith('**', end) || gapText.startsWith('__', end)) {
+          end += 2;
+        }
+        if (len >= 6 || end === gapText.length || gapText[end] === ' ' || gapText[end] === '\n') {
+          return gapText.slice(end);
+        }
+      }
+      if (len <= minAnchor) break;
+    }
+  }
+  return '';
 }
 
 function skipMarkdownLinkTail(text: string, pos: number): number {
@@ -629,4 +680,55 @@ export function shouldHoldRobinCannedCandidate(rawText: string): boolean {
   return norm.length <= ROBIN_CANNED_HOLD_MAX_CHARS
     && !/\n\s*\n/.test(rawText)
     && ROBIN_SAFETY_REFUSAL_OPENERS.some(opener => opener.startsWith(norm) || norm.startsWith(opener));
+}
+
+/** Resolves the canonical stream termination reason for receipts and tool-call telemetry. */
+export function resolveRobinStreamEnd(
+  summary: RobinGrpcStreamSummary | undefined,
+  acceptRoutedOutput: boolean,
+): RobinAttemptRouting['streamEnd'] | undefined {
+  if (!summary) return undefined;
+  if (summary.endedByDeadline === 'local') return 'deadline';
+  if (summary.endedByDeadline === 'upstream') return 'upstream_deadline';
+  if (summary.endedByIdleTimeout) return 'idle';
+  return RobinAttemptTracker.hasUpstreamCompletion(summary, acceptRoutedOutput) ? 'upstream' : 'eof';
+}
+
+/** Deterministic key-sorted JSON serialization for comparing parsed tool-call arguments. */
+export function canonicalJsonValue(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(item => (item === undefined ? 'null' : canonicalJsonValue(item))).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const entries = Object.keys(obj)
+      .sort()
+      .filter(k => obj[k] !== undefined)
+      .map(k => `${JSON.stringify(k)}:${canonicalJsonValue(obj[k])}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Compares two parsed tool calls by trimmed function name and canonicalized arguments. */
+export function areToolCallsEquivalent(
+  a: { name: string; args?: Record<string, unknown> },
+  b: { name: string; args?: Record<string, unknown> },
+): boolean {
+  return a.name === b.name && canonicalJsonValue(a.args ?? {}) === canonicalJsonValue(b.args ?? {});
+}
+
+/** Counts index-aligned divergences between two ordered tool-call sequences. */
+export function countToolCallDivergences(
+  actual: readonly { name: string; args?: Record<string, unknown> }[],
+  expected: readonly { name: string; args?: Record<string, unknown> }[],
+): number {
+  const maxLen = Math.max(actual.length, expected.length);
+  let divergences = 0;
+  for (let i = 0; i < maxLen; i++) {
+    if (i >= actual.length || i >= expected.length || !areToolCallsEquivalent(actual[i], expected[i])) {
+      divergences += 1;
+    }
+  }
+  return divergences;
 }

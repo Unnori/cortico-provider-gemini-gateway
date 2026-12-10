@@ -34,7 +34,10 @@ import {
   hashTools,
   type RobinSessionDescriptor,
 } from './robin-session-cache.ts';
-import { findLatestMediaBatchStart } from './robin-stream-helpers.ts';
+import {
+  findLatestMediaBatchStart,
+  type RobinToolCallIntegrity,
+} from './robin-stream-helpers.ts';
 import type { GeminiPart, GeminiRequest } from './shim.ts';
 import { record } from './state.ts';
 
@@ -492,6 +495,7 @@ export class CustomGeminiProvider extends BaseProvider {
     const outputLimit = (requestSpec(request, options).maxTokens ?? 65_536) * 12;
     let outputLength = 0;
     let nativeUsage: Record<string, unknown> | undefined;
+    let robinToolCallIntegrity: RobinToolCallIntegrity | undefined;
     const emit = (event: StreamEvent) => {
       if ('delta' in event && typeof event.delta === 'string') {
         outputLength += event.delta.length;
@@ -504,7 +508,22 @@ export class CustomGeminiProvider extends BaseProvider {
       const last = ordinal === attempts.length - 1;
       const meters = last ? assembly.meters() : unknownMeters();
       if (last && nativeUsage) meters.native = nativeUsage;
-      if (attempt.robinRouting) meters.native = { ...meters.native, robinRouting: attempt.robinRouting };
+      if (attempt.robinRouting) {
+        const mergedIntegrity: RobinToolCallIntegrity | undefined = last && robinToolCallIntegrity
+          ? (robinToolCallIntegrity === 'resynced' || attempt.robinRouting.toolCallIntegrity === 'resynced'
+            ? 'resynced'
+            : (attempt.robinRouting.toolCallIntegrity ?? robinToolCallIntegrity))
+          : attempt.robinRouting.toolCallIntegrity;
+        const robinRouting = mergedIntegrity && mergedIntegrity !== attempt.robinRouting.toolCallIntegrity
+          ? { ...attempt.robinRouting, toolCallIntegrity: mergedIntegrity }
+          : attempt.robinRouting;
+        meters.native = { ...meters.native, robinRouting };
+      } else if (last && robinToolCallIntegrity) {
+        meters.native = {
+          ...meters.native,
+          robinRouting: { requestedModel: model, verification: 'unconfirmed', toolCallIntegrity: robinToolCallIntegrity },
+        };
+      }
       return {
         id: randomUUID(), generationId, ordinal, origin, startedAt: attempt.startedAt, elapsedMs: attempt.elapsedMs,
         requestId: attempt.requestId, responseId: last ? response?.id ?? assembly.snapshot()?.id ?? null : null,
@@ -590,6 +609,11 @@ export class CustomGeminiProvider extends BaseProvider {
         } : {}),
       })) {
         if (chunk.usageMetadata) nativeUsage = chunk.usageMetadata;
+        if (chunk.robinToolCallIntegrity) {
+          robinToolCallIntegrity = chunk.robinToolCallIntegrity === 'resynced' || robinToolCallIntegrity === 'resynced'
+            ? 'resynced'
+            : chunk.robinToolCallIntegrity;
+        }
         const metadata: ChunkMeta = { id: chunk.responseId, model: chunk.modelVersion, usage: chunk.usageMetadata && chatUsage(chunk.usageMetadata) };
         const candidate = chunk.candidates?.[0];
         const parts = candidate?.content?.parts ?? [];
