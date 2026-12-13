@@ -42,6 +42,46 @@ function robinTierContextHint(plan, userTier) {
   return void 0;
 }
 
+// src/webui/icons-data.ts
+var NORI_MINI_MAX_PX = 18;
+var NORI_ICONS = {
+  "nori-calendar": { std: [["M27 100L26 76Q25 47 54 46L198 42Q225 41 226 69L227 95Z", "0.22"], ["M17 76Q16 38 53 37L197 33Q234 32 235 69L239 195Q240 232 202 234L61 238Q22 239 21 201ZM35 76L39 200Q40 221 61 220L202 216Q222 215 221 196L217 69Q216 50 197 51L54 55Q34 55 35 76Z"], ["M28 91Q131 91 226 85L227 103Q128 109 28 109ZM71 26C70 13 90 12 90 25L91 68C91 80 73 81 72 69ZM161 23C160 10 180 9 180 22L181 65C181 78 163 79 162 66Z"], ["M63 143A11 11 0 1 1 85 143A11 11 0 1 1 63 143ZM99 142A11 11 0 1 1 121 142A11 11 0 1 1 99 142ZM64 181A11 11 0 1 1 86 181A11 11 0 1 1 64 181ZM100 180A11 11 0 1 1 122 180A11 11 0 1 1 100 180ZM169 151C154 134 129 154 146 174L165 190Q171 195 176 189L194 169C208 150 184 134 169 151Z"]], mini: [["M26 99L25 73Q25 46 53 45L199 43Q227 43 227 70L228 97Z", "0.22"], ["M13 74Q12 35 52 34L200 32Q239 31 239 70L242 199Q243 238 204 239L56 241Q17 242 16 202ZM37 74L40 201Q40 218 57 218L203 215Q219 215 219 199L216 71Q216 55 199 55L53 57Q37 57 37 74Z"], ["M26 88L229 85V108L26 111ZM68 25C68 9 92 9 92 25L93 62C93 78 69 78 69 62ZM161 23C161 7 185 7 185 23L186 60C186 76 162 76 162 60Z"], ["M64 146A13 13 0 1 1 90 146A13 13 0 1 1 64 146ZM109 145A13 13 0 1 1 135 145A13 13 0 1 1 109 145ZM65 186A13 13 0 1 1 91 186A13 13 0 1 1 65 186ZM169 152C153 135 130 157 149 175L166 190Q171 195 177 189L193 172C209 152 185 135 169 152Z"]] },
+  "nori-caret-left": { std: [["M169 34Q182 23 176 42L145 120Q142 127 146 136L180 213Q187 230 170 221L76 138Q69 131 76 124Z", "0.22"], ["M163 27C174 17 189 31 179 43Q134 94 91 130Q137 169 183 211C195 222 180 238 168 228Q115 179 68 141Q55 131 67 120Q116 77 163 27Z"]], mini: [["M172 30L146 129L177 225L74 131Z", "0.24"], ["M162 24C175 11 195 30 181 44L95 130L185 210C200 223 182 244 167 231L65 142Q52 131 65 118Z"]] },
+  "nori-caret-right": { std: [["M87 34Q74 23 80 42L111 120Q114 127 110 136L76 213Q69 230 86 221L180 138Q187 131 180 124Z", "0.22"], ["M93 27C82 17 67 31 77 43Q122 94 165 130Q119 169 73 211C61 222 76 238 88 228Q141 179 188 141Q201 131 189 120Q140 77 93 27Z"]], mini: [["M84 30L110 129L79 225L182 131Z", "0.24"], ["M94 24C81 11 61 30 75 44L161 130L71 210C56 223 74 244 89 231L191 142Q204 131 191 118Z"]] },
+  "nori-countdown": { std: [["M129 146L127 56Q183 54 207 99Z", "0.24"], ["M28 146C26 89 68 46 125 45C181 43 228 87 228 143C230 199 187 244 130 245C73 246 29 203 28 146ZM47 146C48 193 84 228 130 226C176 226 210 190 209 144C208 97 171 61 126 64C79 65 46 100 47 146Z"], ["M91 16Q127 13 159 13C172 13 172 31 160 32L136 33L137 54L117 55L116 34L93 35C80 36 78 17 91 16ZM192 76L205 59L200 55C191 47 202 33 212 40L236 61C245 70 233 83 223 76L219 72L205 89Z"], ["M116 91C116 78 135 78 135 90L137 129L174 106C185 99 195 115 184 122L141 151C135 166 112 162 112 146Q112 139 117 135ZM66 147A9 9 0 1 1 84 147A9 9 0 1 1 66 147ZM121 198A9 9 0 1 1 139 198A9 9 0 1 1 121 198Z"]], mini: [["M127 54Q178 54 208 99L129 148Z", "0.28"], ["M23 146C22 87 66 44 125 43C184 41 232 86 233 144C234 202 190 246 130 247C71 248 24 205 23 146ZM47 146C48 191 83 225 130 223C176 223 210 189 209 144C208 99 172 65 126 67C80 68 46 102 47 146Z"], ["M94 12L158 10C174 10 175 34 159 34L139 35L140 55L114 56L113 36L95 36C79 37 78 13 94 12ZM189 74L212 48C223 35 241 51 230 64L207 90Z"], ["M116 92C115 76 139 75 140 92L141 123L171 103C184 94 198 114 185 123L137 156C128 162 116 157 116 146Z"]] },
+  "nori-petal-refresh": { std: [["M107 167Q85 118 141 89L144 107L162 107Q165 157 107 167Z", "0.22"], ["M19 111C31 20 143 -9 211 65L209 34C208 22 225 21 226 33L231 89Q232 100 220 99L181 95C169 94 170 77 182 78L203 80C145 17 51 37 37 114C35 126 17 123 19 111ZM237 145C225 236 113 265 45 191L47 222C48 234 31 235 30 223L25 167Q24 156 36 157L75 161C87 162 86 179 74 178L53 176C111 239 205 219 219 142C221 130 239 133 237 145Z"], ["M99 166C85 132 103 96 135 81Q145 76 148 87L151 99L161 99Q171 99 170 110C168 144 144 170 111 174Q102 175 99 166ZM112 158Q145 151 153 115L145 115Q138 116 137 109L135 100Q104 121 112 158Z"]], mini: [["M109 162Q88 105 150 91L148 108L165 108Q154 160 109 162Z", "0.22"], ["M16 109C29 20 143 -8 211 62L209 34C208 20 228 18 229 32L234 88Q235 101 222 101L178 97C165 96 166 76 180 77L198 79C142 23 51 41 37 112C34 126 14 123 16 109ZM240 147C227 236 113 264 45 194L47 222C48 236 28 238 27 224L22 168Q21 155 34 155L78 159C91 160 90 180 76 179L58 177C114 233 205 215 219 144C222 130 242 133 240 147Z"], ["M104 163Q85 109 140 89Q149 86 147 97L145 107L156 106Q168 105 165 117Q152 158 104 163Z"]] },
+  "nori-star-warning": { std: [["M108 46Q127 14 147 45Q191 116 229 190Q244 219 210 219L47 222Q13 222 26 192Q63 115 108 46Z", "0.22"], ["M101 41C116 16 138 15 154 40Q199 113 237 186C249 209 238 227 211 228L47 231C19 231 7 211 18 188Q56 111 101 41ZM116 51Q71 121 34 196C29 207 33 214 46 214L210 211C223 211 227 205 221 194Q183 119 140 50Q128 31 116 51Z"], ["M117 90C116 73 141 73 140 90L137 133C136 145 120 145 119 133ZM124 161Q128 151 132 161Q135 171 145 174Q155 178 145 182Q135 185 132 195Q128 204 124 195Q121 185 111 182Q101 178 111 174Q121 171 124 161Z"]], mini: [["M108 43Q127 12 147 42Q193 114 231 190Q246 219 211 219L45 222Q12 222 25 192Q61 115 108 43Z", "0.22"], ["M99 37C115 11 140 11 156 36Q201 108 240 185C253 210 240 230 211 230L46 233C16 233 3 210 16 187Q53 111 99 37ZM117 49Q70 122 34 197Q27 212 45 212L210 209Q228 209 221 195Q183 119 138 48Q127 31 117 49Z"], ["M115 91C114 73 142 73 141 91L139 133C138 147 118 147 117 133ZM113 178A15 15 0 1 1 143 178A15 15 0 1 1 113 178Z"]] },
+  "nori-trend": { std: [["M60 160L108 104L148 134L223 52L228 211L60 216Z", "0.22"], ["M19 37C19 25 38 24 38 37Q37 119 42 193Q43 209 61 208L229 203C242 202 243 221 230 222L60 227Q25 228 23 195Q18 113 19 37Z"], ["M55 153Q79 124 99 100Q107 90 117 98L147 122Q178 84 205 60L175 63C162 64 160 46 173 45L226 39Q239 38 238 51L235 105C234 118 216 117 216 104L218 74Q188 104 157 141Q149 150 140 142L109 118L70 166C62 176 47 164 55 153Z"], ["M81 38Q84 27 88 38Q91 55 109 59Q119 62 109 66Q93 70 89 87Q86 97 82 87Q78 71 61 68Q50 64 60 60Q77 56 81 38Z"]], mini: [["M66 155L109 102L148 132L227 49L228 213L66 216Z", "0.26"], ["M16 37C16 21 40 20 40 36L43 194Q43 206 56 206L229 202C245 202 246 226 230 226L55 230Q20 231 19 196Z"], ["M58 147L98 96Q106 85 119 94L147 116L199 60L172 62C155 63 154 39 170 38L226 34Q242 33 241 49L239 106C238 122 214 122 215 105L216 78L157 142Q148 152 138 144L111 122L77 162C67 175 47 160 58 147Z"]] }
+};
+
+// src/webui/icons.ts
+var SVG_NS = "http://www.w3.org/2000/svg";
+function renderPathsSvg(doc, paths, size = 18, className = "") {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 256 256");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  svg.style.flexShrink = "0";
+  if (className) svg.setAttribute("class", className);
+  for (const entry of paths) {
+    const path = doc.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", entry[0]);
+    if (entry.length > 1 && entry[1]) path.setAttribute("opacity", entry[1]);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+function pickDualPaths(entry, size, variant) {
+  if (variant === "mini") return entry.mini;
+  if (variant === "std") return entry.std;
+  return size <= NORI_MINI_MAX_PX ? entry.mini : entry.std;
+}
+function svgIcon(doc, id, size = 18, className = "", variant = "auto") {
+  return renderPathsSvg(doc, pickDualPaths(NORI_ICONS[id], size, variant), size, className);
+}
+
 // src/webui/panel-sync.ts
 var listeners = /* @__PURE__ */ new Set();
 function broadcastPanelSync(ev) {
@@ -130,8 +170,8 @@ var modelSettingsPanel = {
     const estimateBadgeText = en ? "Estimated" : zhHant ? "\u4F30\u6E2C\u503C" : "\u4F30\u6D4B\u503C";
     const estimateHint = en ? "Local text approximation only (not upstream usage; cache hits and hidden reasoning are excluded) so cumulative stats and spend estimates work." : zhHant ? "\u50C5\u70BA\u672C\u6A5F\u6587\u672C\u8FD1\u4F3C\u4F30\u7B97\uFF08\u975E\u4E0A\u6E38\u5BE6\u6E2C\uFF0C\u4E0D\u542B\u5FEB\u53D6\u547D\u4E2D\u8207\u96B1\u85CF\u601D\u8003\uFF09\uFF0C\u7528\u65BC\u7D2F\u8A08\u7528\u91CF\u8207\u6298\u7B97\u91D1\u984D\u3002" : "\u4EC5\u4E3A\u672C\u5730\u6587\u672C\u8FD1\u4F3C\u4F30\u7B97\uFF08\u975E\u4E0A\u6E38\u5B9E\u6D4B\uFF0C\u4E0D\u542B\u7F13\u5B58\u547D\u4E2D\u4E0E\u9690\u85CF\u601D\u8003\uFF09\uFF0C\u7528\u4E8E\u7D2F\u8BA1\u7528\u91CF\u4E0E\u6298\u7B97\u91D1\u989D\u3002";
     const statefulTitle = en ? "Stateful temporary-session continuation" : zhHant ? "\u540C\u6703\u8A71\u589E\u91CF\u7E8C\u63A5" : "\u540C\u4F1A\u8BDD\u589E\u91CF\u7EED\u63A5";
-    const statefulBadgeText = "Beta";
-    const statefulHint = en ? "Reuses a temporary Robin session on append-only turns to save quota with zero web history; auto cold-rotates on drift, expiry, failover, or <=10% 5h quota." : zhHant ? "\u524D\u7DB4\u8207\u6B77\u53F2\u56B4\u683C\u53EA\u8FFD\u52A0\u6642\u5FA9\u7528\u7121\u75D5\u6703\u8A71\u4EE5\u547D\u4E2D\u71B1\u5FEB\u53D6\u7701\u984D\uFF0C\u4E0D\u7559\u7DB2\u9801\u7D00\u9304\uFF1B\u6F02\u79FB\u3001\u904E\u671F\u3001\u5207\u865F\u6216 5h \u2264 10% \u6642\u81EA\u52D5\u51B7\u91CD\u5EFA\u3002" : "\u524D\u7F00\u4E0E\u5386\u53F2\u4E25\u683C\u53EA\u8FFD\u52A0\u65F6\u590D\u7528\u65E0\u75D5\u4F1A\u8BDD\u4EE5\u547D\u4E2D\u70ED\u7F13\u5B58\u7701\u989D\uFF0C\u4E0D\u7559\u7F51\u9875\u8BB0\u5F55\uFF1B\u6F02\u79FB\u3001\u8FC7\u671F\u3001\u5207\u53F7\u6216 5h \u2264 10% \u65F6\u81EA\u52A8\u51B7\u91CD\u5EFA\u3002";
+    const statefulBadgeText = en ? "Saves quota" : zhHant ? "\u7701\u984D" : "\u7701\u989D";
+    const statefulHint = en ? "Reuses a temporary Robin session on append-only turns to save quota with zero web history (on by default); auto cold-rotates on drift, expiry, failover, or <=10% 5h quota. Turning it off sends the full context every turn." : zhHant ? "\u524D\u7DB4\u8207\u6B77\u53F2\u56B4\u683C\u53EA\u8FFD\u52A0\u6642\u5FA9\u7528\u7121\u75D5\u6703\u8A71\u4EE5\u547D\u4E2D\u71B1\u5FEB\u53D6\u7701\u984D\uFF08\u9810\u8A2D\u958B\u555F\uFF09\uFF0C\u4E0D\u7559\u7DB2\u9801\u7D00\u9304\uFF1B\u6F02\u79FB\u3001\u904E\u671F\u3001\u5207\u865F\u6216 5h \u2264 10% \u6642\u81EA\u52D5\u51B7\u91CD\u5EFA\u3002\u95DC\u9589\u5F8C\u6BCF\u8F2A\u5747\u6309\u5B8C\u6574\u4E0A\u4E0B\u6587\u51B7\u555F\u52D5\u3002" : "\u524D\u7F00\u4E0E\u5386\u53F2\u4E25\u683C\u53EA\u8FFD\u52A0\u65F6\u590D\u7528\u65E0\u75D5\u4F1A\u8BDD\u4EE5\u547D\u4E2D\u70ED\u7F13\u5B58\u7701\u989D\uFF08\u9ED8\u8BA4\u5F00\u542F\uFF09\uFF0C\u4E0D\u7559\u7F51\u9875\u8BB0\u5F55\uFF1B\u6F02\u79FB\u3001\u8FC7\u671F\u3001\u5207\u53F7\u6216 5h \u2264 10% \u65F6\u81EA\u52A8\u51B7\u91CD\u5EFA\u3002\u5173\u95ED\u540E\u6BCF\u8F6E\u5747\u6309\u5B8C\u6574\u4E0A\u4E0B\u6587\u51B7\u542F\u52A8\u3002";
     const telemetryTitle = en ? "Local quota delta telemetry" : zhHant ? "\u672C\u6A5F\u984D\u5EA6\u5FEB\u7167\u5C0D\u7167" : "\u672C\u5730\u989D\u5EA6\u5FEB\u7167\u5BF9\u7167";
     const telemetryBadgeText = en ? "Local" : zhHant ? "\u672C\u6A5F" : "\u672C\u5730";
     const telemetryHint = en ? "Logs post-turn GetUsageInfo percentage deltas with session reuse state in stateDir; excludes keys, emails, and prompts." : zhHant ? "\u56DE\u5408\u7D50\u675F\u5F8C\u65BC stateDir \u975E\u540C\u6B65\u8A18\u9304 GetUsageInfo \u767E\u5206\u6BD4\u8B8A\u5316\u8207\u7E8C\u63A5\u5C0D\u7167\uFF0C\u4E0D\u542B\u5BC6\u9470\u3001\u4FE1\u7BB1\u8207\u63D0\u793A\u8A5E\u3002" : "\u56DE\u5408\u7ED3\u675F\u540E\u5728 stateDir \u5F02\u6B65\u8BB0\u5F55 GetUsageInfo \u767E\u5206\u6BD4\u53D8\u5316\u4E0E\u7EED\u63A5\u5BF9\u7167\uFF0C\u4E0D\u542B\u5BC6\u94A5\u3001\u90AE\u7BB1\u4E0E\u63D0\u793A\u8BCD\u3002";
@@ -170,6 +210,8 @@ var modelSettingsPanel = {
     let syncingHostModel = false;
     let modelInputDebounce;
     const boundHostElements = /* @__PURE__ */ new WeakSet();
+    const reorderedModelBodies = /* @__PURE__ */ new WeakSet();
+    let refreshHostAdvancedBadge;
     let mutationChain = Promise.resolve();
     function enqueueMutation(work) {
       const next = mutationChain.then(work, work);
@@ -179,15 +221,123 @@ var modelSettingsPanel = {
     }
     function findHostControls() {
       const flow = ctx.root.closest(".connection-flow");
-      if (!flow) return { hostImageSwitch: null, hostModelInput: null };
+      if (!flow) return { modelFoldBody: null, hostImageSwitch: null, hostModelInput: null };
       const hostImageSwitch = flow.querySelector(
         ':scope > .connection-step > .connection-section > .foldbody > .connection-toggle input.connection-switch[type="checkbox"]'
       );
-      const modelFoldBody = hostImageSwitch?.closest(".foldbody");
-      const hostModelInput = modelFoldBody ? modelFoldBody.querySelector(':scope > .connection-field input[type="text"]') : flow.querySelector(
+      const imageFoldBody = hostImageSwitch?.closest(".foldbody") ?? null;
+      const hostModelInput = imageFoldBody ? imageFoldBody.querySelector(':scope > .connection-field input[type="text"]') : flow.querySelector(
         ':scope > .connection-step > .connection-section > .foldbody > .connection-field input[type="text"]'
       );
-      return { hostImageSwitch, hostModelInput };
+      const modelFoldBody = imageFoldBody ?? hostModelInput?.closest(".foldbody") ?? null;
+      return { modelFoldBody, hostImageSwitch, hostModelInput };
+    }
+    function scheduleHostRefresh(delayMs) {
+      if (syncingHostModel || ctx.signal.aborted) return;
+      if (modelInputDebounce !== void 0) {
+        clearTimeout(modelInputDebounce);
+        modelInputDebounce = void 0;
+      }
+      if (delayMs <= 0) {
+        queueMicrotask(() => {
+          if (!ctx.signal.aborted) void refresh();
+        });
+        return;
+      }
+      modelInputDebounce = setTimeout(() => {
+        modelInputDebounce = void 0;
+        if (!ctx.signal.aborted) void refresh();
+      }, delayMs);
+    }
+    function enhanceHostModelBlock(modelFoldBody) {
+      if (!modelFoldBody || !modelFoldBody.children) return;
+      const directChildren = Array.from(modelFoldBody.children);
+      const modelFieldRow = directChildren.find(
+        (el) => el.classList?.contains("connection-field") && Boolean(el.querySelector?.('input[type="text"]'))
+      );
+      const fetchRow = directChildren.find(
+        (el) => el.classList?.contains("rowbar") && el.classList?.contains("connection-test")
+      );
+      if (modelFieldRow && fetchRow && typeof modelFieldRow.before === "function" && !reorderedModelBodies.has(modelFoldBody) && modelFoldBody.dataset?.ggwReordered !== "1") {
+        reorderedModelBodies.add(modelFoldBody);
+        if (modelFoldBody.dataset) modelFoldBody.dataset.ggwReordered = "1";
+        modelFieldRow.before(fetchRow);
+      }
+      if (!modelFoldBody.querySelector?.(".ggw-host-advanced")) {
+        const currentChildren = Array.from(modelFoldBody.children);
+        const optionalNodes = [];
+        let firstOptional = null;
+        for (let i = 0; i < currentChildren.length; i++) {
+          const el = currentChildren[i];
+          const isNumericField = Boolean(
+            el.classList?.contains("connection-field") && el.querySelector?.('input[type="number"]')
+          );
+          if (isNumericField) {
+            firstOptional ??= el;
+            optionalNodes.push(el);
+            const nextEl = currentChildren[i + 1];
+            if (nextEl?.classList?.contains("msgline")) {
+              optionalNodes.push(nextEl);
+              i++;
+            }
+          }
+        }
+        if (firstOptional && optionalNodes.length > 0 && typeof firstOptional.before === "function") {
+          const wrap = ui.h("div", "ggw-host-advanced");
+          const advFold = ui.h("details", "ggw-fold");
+          const advSummary = ui.h("summary", "");
+          if (typeof document !== "undefined") {
+            advSummary.append(svgIcon(document, "nori-caret-right", 13, "ggw-fold-caret"));
+          }
+          const advTail = ui.h("span", "ggw-fold-tail");
+          advSummary.append(
+            ui.h(
+              "span",
+              "ggw-fold-label",
+              en ? "Advanced generation parameters" : zhHant ? "\u9032\u968E\u751F\u6210\u53C3\u6578" : "\u9AD8\u7EA7\u751F\u6210\u53C2\u6570"
+            ),
+            advTail
+          );
+          const advBody = ui.h("div", "ggw-fold-body");
+          advBody.append(
+            ui.h(
+              "p",
+              "ggw-desc",
+              en ? "Optional temperature, max output tokens, and context window overrides. Blank fields use model defaults." : zhHant ? "\u6EAB\u5EA6\u3001\u6700\u5927\u8F38\u51FA\u8207\u4E0A\u4E0B\u6587\u4E0A\u9650\u7B49\u53EF\u9078\u8986\u5BEB\uFF1B\u7559\u7A7A\u6642\u6CBF\u7528\u6A21\u578B\u9810\u8A2D\u503C\u3002" : "\u6E29\u5EA6\u3001\u6700\u5927\u8F93\u51FA\u4E0E\u4E0A\u4E0B\u6587\u4E0A\u9650\u7B49\u53EF\u9009\u8986\u5199\uFF1B\u7559\u7A7A\u65F6\u6CBF\u7528\u6A21\u578B\u9ED8\u8BA4\u503C\u3002"
+            )
+          );
+          firstOptional.before(wrap);
+          for (const node of optionalNodes) advBody.append(node);
+          advFold.append(advSummary, advBody);
+          wrap.append(advFold);
+          const numericInputs = optionalNodes.map((node) => node.querySelector?.('input[type="number"]') ?? null).filter((el) => Boolean(el));
+          const updateCustomBadge = () => {
+            const hasAny = numericInputs.some((input) => input.value.trim() !== "");
+            advTail.replaceChildren();
+            if (hasAny) {
+              advTail.append(
+                ui.h("span", "ggw-tag primary", en ? "Custom" : zhHant ? "\u5DF2\u81EA\u8A02" : "\u5DF2\u81EA\u5B9A\u4E49")
+              );
+            }
+          };
+          refreshHostAdvancedBadge = updateCustomBadge;
+          for (const input of numericInputs) {
+            if (boundHostElements.has(input)) continue;
+            boundHostElements.add(input);
+            input.addEventListener("input", () => {
+              updateCustomBadge();
+              scheduleHostRefresh(180);
+            }, { signal: ctx.signal });
+            input.addEventListener("change", () => {
+              updateCustomBadge();
+              scheduleHostRefresh(0);
+            }, { signal: ctx.signal });
+          }
+          updateCustomBadge();
+        }
+      } else {
+        refreshHostAdvancedBadge?.();
+      }
     }
     function syncHostImageSwitch(enabled, notifyDraft = true) {
       const { hostImageSwitch } = findHostControls();
@@ -215,7 +365,8 @@ var modelSettingsPanel = {
       }
     }
     function bindHostControls() {
-      const { hostImageSwitch, hostModelInput } = findHostControls();
+      const { modelFoldBody, hostImageSwitch, hostModelInput } = findHostControls();
+      enhanceHostModelBlock(modelFoldBody);
       if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
         boundHostElements.add(hostImageSwitch);
         hostImageSwitch.addEventListener("change", () => {
@@ -231,25 +382,11 @@ var modelSettingsPanel = {
       }
       if (hostModelInput && !boundHostElements.has(hostModelInput)) {
         boundHostElements.add(hostModelInput);
-        const scheduleRefresh = (delayMs) => {
-          if (syncingHostModel || ctx.signal.aborted) return;
-          if (modelInputDebounce !== void 0) {
-            clearTimeout(modelInputDebounce);
-            modelInputDebounce = void 0;
-          }
-          if (delayMs <= 0) {
-            queueMicrotask(() => {
-              if (!ctx.signal.aborted) void refresh();
-            });
-            return;
-          }
-          modelInputDebounce = setTimeout(() => {
-            modelInputDebounce = void 0;
-            if (!ctx.signal.aborted) void refresh();
-          }, delayMs);
-        };
-        hostModelInput.addEventListener("input", () => scheduleRefresh(180), { signal: ctx.signal });
-        hostModelInput.addEventListener("change", () => scheduleRefresh(0), { signal: ctx.signal });
+        hostModelInput.addEventListener("input", () => scheduleHostRefresh(180), { signal: ctx.signal });
+        hostModelInput.addEventListener("change", () => {
+          refreshHostAdvancedBadge?.();
+          scheduleHostRefresh(0);
+        }, { signal: ctx.signal });
       }
     }
     ctx.signal.addEventListener("abort", () => {
@@ -702,6 +839,8 @@ var modelSettingsPanel = {
             paint(next, { skipPricingFields: jsonDirty || rateDirty });
             if (method === "quota-telemetry-save") {
               broadcastPanelSync({ kind: "telemetry", instanceName: name, enabled: next.robinQuotaTelemetry === true });
+            } else if (method === "robin-session-save") {
+              broadcastPanelSync({ kind: "robin-session", instanceName: name, enabled: next.robinStatefulSession === true });
             }
             status.textContent = en ? "Connection draft updated (click Save below)" : "\u5DF2\u66F4\u65B0\u7AEF\u70B9\u8349\u7A3F\uFF08\u8BF7\u70B9\u51FB\u9875\u9762\u5E95\u90E8\u300C\u4FDD\u5B58\u300D\u751F\u6548\uFF09";
             status.classList.remove("bad");
@@ -816,46 +955,14 @@ var modelSettingsPanel = {
   }
 };
 
-// src/webui/icons-data.ts
-var PHOSPHOR_ICONS = {
-  "arrows-clockwise": [["M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z", "0.2"], ["M224,48V96a8,8,0,0,1-8,8H168a8,8,0,0,1,0-16h28.69L182.06,73.37a79.56,79.56,0,0,0-56.13-23.43h-.45A79.52,79.52,0,0,0,69.59,72.71,8,8,0,0,1,58.41,61.27a96,96,0,0,1,135,.79L208,76.69V48a8,8,0,0,1,16,0ZM186.41,183.29a80,80,0,0,1-112.47-.66L59.31,168H88a8,8,0,0,0,0-16H40a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V179.31l14.63,14.63A95.43,95.43,0,0,0,130,222.06h.53a95.36,95.36,0,0,0,67.07-27.33,8,8,0,0,0-11.18-11.44Z"]],
-  "calendar-dots": [["M216,48V88H40V48a8,8,0,0,1,8-8H208A8,8,0,0,1,216,48Z", "0.2"], ["M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Zm-68-76a12,12,0,1,1-12-12A12,12,0,0,1,140,132Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,184,132ZM96,172a12,12,0,1,1-12-12A12,12,0,0,1,96,172Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,140,172Zm44,0a12,12,0,1,1-12-12A12,12,0,0,1,184,172Z"]],
-  "caret-left": [["M160,48V208L80,128Z", "0.2"], ["M163.06,40.61a8,8,0,0,0-8.72,1.73l-80,80a8,8,0,0,0,0,11.32l80,80A8,8,0,0,0,168,208V48A8,8,0,0,0,163.06,40.61ZM152,188.69,91.31,128,152,67.31Z"]],
-  "caret-right": [["M176,128,96,208V48Z", "0.2"], ["M181.66,122.34l-80-80A8,8,0,0,0,88,48V208a8,8,0,0,0,13.66,5.66l80-80A8,8,0,0,0,181.66,122.34ZM104,188.69V67.31L164.69,128Z"]],
-  "chart-line-up": [["M224,64V208H32V48H208A16,16,0,0,1,224,64Z", "0.2"], ["M232,208a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V48a8,8,0,0,1,16,0V156.69l50.34-50.35a8,8,0,0,1,11.32,0L128,132.69,180.69,80H160a8,8,0,0,1,0-16h40a8,8,0,0,1,8,8v40a8,8,0,0,1-16,0V91.31l-58.34,58.35a8,8,0,0,1-11.32,0L96,123.31l-56,56V200H224A8,8,0,0,1,232,208Z"]],
-  "clock-countdown": [["M224,128a96,96,0,1,1-96-96A96,96,0,0,1,224,128Z", "0.2"], ["M232,136.66A104.12,104.12,0,1,1,119.34,24,8,8,0,0,1,120.66,40,88.12,88.12,0,1,0,216,135.34,8,8,0,0,1,232,136.66ZM120,72v56a8,8,0,0,0,8,8h56a8,8,0,0,0,0-16H136V72a8,8,0,0,0-16,0Zm40-24a12,12,0,1,0-12-12A12,12,0,0,0,160,48Zm36,24a12,12,0,1,0-12-12A12,12,0,0,0,196,72Zm24,36a12,12,0,1,0-12-12A12,12,0,0,0,220,108Z"]]
-};
-
-// src/webui/icons.ts
-var SVG_NS = "http://www.w3.org/2000/svg";
-function renderPathsSvg(doc, paths, size = 18, className = "") {
-  const svg = doc.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 256 256");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "currentColor");
-  svg.setAttribute("aria-hidden", "true");
-  if (className) svg.setAttribute("class", className);
-  for (const entry of paths) {
-    const path = doc.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", entry[0]);
-    if (entry.length > 1 && entry[1]) path.setAttribute("opacity", entry[1]);
-    svg.appendChild(path);
-  }
-  return svg;
-}
-function svgIcon(doc, id, size = 18, className = "") {
-  return renderPathsSvg(doc, PHOSPHOR_ICONS[id], size, className);
-}
-
 // src/webui/quota-chart.ts
 var SVG_NS2 = "http://www.w3.org/2000/svg";
 var MAIN_CHART_W = 600;
-var MAIN_CHART_H = 200;
-var MAIN_PAD_L = 44;
+var MAIN_CHART_H = 224;
+var MAIN_PAD_L = 46;
 var MAIN_PAD_R = 16;
-var MAIN_PAD_T = 32;
-var MAIN_PAD_B = 26;
+var MAIN_PAD_T = 40;
+var MAIN_PAD_B = 30;
 var MAIN_PLOT_W = MAIN_CHART_W - MAIN_PAD_L - MAIN_PAD_R;
 var MIN_ZOOM_SPAN_5H_MS = 5 * 6e4;
 var MIN_ZOOM_SPAN_WEEKLY_MS = 30 * 6e4;
@@ -1038,8 +1145,8 @@ function createQuotaHistoryView(options) {
   card.open = readPersistedOpen(storageKey, options.defaultOpen === true);
   const summary = ui.h("summary", "ggw-qh-summary");
   const summaryLead = ui.h("span", "ggw-qh-title-wrap");
-  const caretIcon = svgIcon(doc, "caret-right", 12, "ggw-qh-caret");
-  const titleIcon = svgIcon(doc, "chart-line-up", 15, "ggw-qh-icon");
+  const caretIcon = svgIcon(doc, "nori-caret-right", 13, "ggw-qh-caret");
+  const titleIcon = svgIcon(doc, "nori-trend", 16, "ggw-qh-icon");
   const titleText = ui.h("span", "ggw-qh-title", pick("\u989D\u5EA6\u53D8\u5316\u66F2\u7EBF", "\u984D\u5EA6\u8B8A\u5316\u66F2\u7DDA", "Quota Trajectory"));
   summaryLead.append(caretIcon, titleIcon, titleText);
   const summaryMeta = ui.h("span", "ggw-qh-summary-meta");
@@ -1054,15 +1161,15 @@ function createQuotaHistoryView(options) {
     btn.type = "button";
     btn.setAttribute("role", "radio");
     btn.setAttribute("data-period", period);
-    btn.append(svgIcon(doc, iconId, 13, "ggw-qh-btn-icon"), ui.h("span", "", label));
+    btn.append(svgIcon(doc, iconId, 14, "ggw-qh-btn-icon"), ui.h("span", "", label));
     btn.addEventListener("click", () => {
       if (busy || lastData?.period === period) return;
       options.onPeriodChange(period);
     }, { signal });
     return btn;
   };
-  const fiveHourBtn = makePeriodBtn("fiveHour", "clock-countdown", pick("5 \u5C0F\u65F6", "5 \u5C0F\u6642", "5-hour"));
-  const weeklyBtn = makePeriodBtn("weekly", "calendar-dots", pick("\u5468", "\u9031", "Weekly"));
+  const fiveHourBtn = makePeriodBtn("fiveHour", "nori-countdown", pick("5 \u5C0F\u65F6", "5 \u5C0F\u6642", "5-hour"));
+  const weeklyBtn = makePeriodBtn("weekly", "nori-calendar", pick("\u5468", "\u9031", "Weekly"));
   periodSeg.append(fiveHourBtn, weeklyBtn);
   const rightTools = ui.h("div", "ggw-qh-tools-right");
   const yScaleSeg = ui.h("div", "ggw-seg");
@@ -1115,7 +1222,7 @@ function createQuotaHistoryView(options) {
   prevBtn.type = "button";
   prevBtn.setAttribute("aria-label", pick("\u4E0A\u4E00\u5468\u671F", "\u4E0A\u4E00\u9031\u671F", "Previous window"));
   prevBtn.title = pick("\u67E5\u770B\u4E0A\u4E00\u5468\u671F", "\u6AA2\u8996\u4E0A\u4E00\u9031\u671F", "View previous window");
-  prevBtn.append(svgIcon(doc, "caret-left", 14));
+  prevBtn.append(svgIcon(doc, "nori-caret-left", 14));
   prevBtn.addEventListener("click", () => {
     if (!busy && lastData?.hasOlder) options.onNavigate(1);
   }, { signal });
@@ -1127,7 +1234,7 @@ function createQuotaHistoryView(options) {
   nextBtn.type = "button";
   nextBtn.setAttribute("aria-label", pick("\u4E0B\u4E00\u5468\u671F", "\u4E0B\u4E00\u9031\u671F", "Next window"));
   nextBtn.title = pick("\u67E5\u770B\u4E0B\u4E00\u5468\u671F", "\u6AA2\u8996\u4E0B\u4E00\u9031\u671F", "View newer window");
-  nextBtn.append(svgIcon(doc, "caret-right", 14));
+  nextBtn.append(svgIcon(doc, "nori-caret-right", 14));
   nextBtn.addEventListener("click", () => {
     if (!busy && lastData?.hasNewer) options.onNavigate(-1);
   }, { signal });
@@ -1135,7 +1242,7 @@ function createQuotaHistoryView(options) {
   refreshBtn.type = "button";
   refreshBtn.setAttribute("aria-label", pick("\u5237\u65B0\u66F2\u7EBF", "\u91CD\u65B0\u6574\u7406\u66F2\u7DDA", "Refresh chart"));
   refreshBtn.title = pick("\u5237\u65B0\u672C\u5730\u989D\u5EA6\u66F2\u7EBF", "\u91CD\u65B0\u6574\u7406\u672C\u6A5F\u984D\u5EA6\u66F2\u7DDA", "Refresh local quota history");
-  refreshBtn.append(svgIcon(doc, "arrows-clockwise", 14));
+  refreshBtn.append(svgIcon(doc, "nori-petal-refresh", 14));
   refreshBtn.addEventListener("click", () => {
     if (!busy) options.onRefresh();
   }, { signal });
@@ -1627,7 +1734,8 @@ function createQuotaHistoryView(options) {
       const pct = Math.min(Math.max(showRemaining ? pt.remainingPct : pt.usedPct, 0), 100);
       return padT + (1 - (pct - yMin) / ySpan) * plotH;
     };
-    const clipId = `ggw-qh-clip-${++clipSeq}`;
+    const clipSeqId = ++clipSeq;
+    const clipId = `ggw-qh-clip-${clipSeqId}`;
     const svg = svgEl(doc, "svg", {
       viewBox: `0 0 ${W} ${H}`,
       class: vp.isZoomed ? "ggw-qh-svg is-zoomed" : "ggw-qh-svg",
@@ -1637,12 +1745,46 @@ function createQuotaHistoryView(options) {
     const defs = svgEl(doc, "defs");
     const clipPath = svgEl(doc, "clipPath", { id: clipId });
     clipPath.append(svgEl(doc, "rect", {
-      x: padL - 2,
-      y: padT - 6,
-      width: plotW + 4,
-      height: plotH + 12
+      x: padL - 6,
+      y: padT - 8,
+      width: plotW + 12,
+      height: plotH + 16
     }));
     defs.append(clipPath);
+    const singleVisible = visibleSeries.length === 1;
+    const gradIds = /* @__PURE__ */ new Map();
+    for (let sIdx = 0; sIdx < visibleSeries.length; sIdx += 1) {
+      const s = visibleSeries[sIdx];
+      const gradId = `ggw-qh-grad-${clipSeqId}-${sIdx}`;
+      gradIds.set(s.accountTag, gradId);
+      const color = seriesColorVar(s.colorIndex);
+      const grad = svgEl(doc, "linearGradient", {
+        id: gradId,
+        x1: "0",
+        y1: String(padT),
+        x2: "0",
+        y2: String(padT + plotH),
+        gradientUnits: "userSpaceOnUse"
+      });
+      grad.append(
+        svgEl(doc, "stop", {
+          offset: "0%",
+          "stop-color": color,
+          "stop-opacity": singleVisible ? "0.18" : "0.09"
+        }),
+        svgEl(doc, "stop", {
+          offset: "75%",
+          "stop-color": color,
+          "stop-opacity": singleVisible ? "0.03" : "0.015"
+        }),
+        svgEl(doc, "stop", {
+          offset: "100%",
+          "stop-color": color,
+          "stop-opacity": "0"
+        })
+      );
+      defs.append(grad);
+    }
     svg.append(defs);
     const unitCaption = svgEl(doc, "text", {
       x: padL,
@@ -1669,12 +1811,12 @@ function createQuotaHistoryView(options) {
         x2: W - padR,
         y1: y.toFixed(1),
         y2: y.toFixed(1),
-        class: isMajor ? "ggw-qh-grid" : "ggw-qh-grid-minor"
+        class: ratio === 0 ? "ggw-qh-grid is-base" : isMajor ? "ggw-qh-grid" : "ggw-qh-grid-minor"
       }));
       if (isMajor) {
         const val = yMin + ratio * ySpan;
         const label = svgEl(doc, "text", {
-          x: padL - 6,
+          x: padL - 8,
           y: (y + 3.5).toFixed(1),
           "text-anchor": "end",
           class: "ggw-qh-axis"
@@ -1684,20 +1826,29 @@ function createQuotaHistoryView(options) {
       }
     }
     const tickCount = 5;
+    const baseLineY = padT + plotH;
     for (let i = 0; i < tickCount; i += 1) {
       const ratio = i / (tickCount - 1);
       const ts = vp.startMs + ratio * viewSpanMs;
       const x = padL + ratio * plotW;
+      svg.append(svgEl(doc, "line", {
+        x1: x.toFixed(1),
+        x2: x.toFixed(1),
+        y1: baseLineY.toFixed(1),
+        y2: (baseLineY + 4).toFixed(1),
+        class: "ggw-qh-xtick"
+      }));
       const textAnchor = i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle";
       const label = svgEl(doc, "text", {
         x: x.toFixed(1),
-        y: H - 7,
+        y: H - 10,
         "text-anchor": textAnchor,
         class: "ggw-qh-axis"
       });
       label.textContent = formatAxisTick(ts, data.period, viewSpanMs);
       svg.append(label);
     }
+    const annotationY = padT - 11;
     let nowX;
     if (data.nowMs > vp.startMs + viewSpanMs * 0.01 && data.nowMs < vp.endMs - viewSpanMs * 0.01) {
       nowX = xOf(data.nowMs);
@@ -1705,12 +1856,12 @@ function createQuotaHistoryView(options) {
         x1: nowX.toFixed(1),
         x2: nowX.toFixed(1),
         y1: padT,
-        y2: padT + plotH,
+        y2: baseLineY,
         class: "ggw-qh-now-line"
       }));
       const nowLabel = svgEl(doc, "text", {
         x: nowX.toFixed(1),
-        y: padT - 6,
+        y: annotationY.toFixed(1),
         "text-anchor": nowX > W - padR - 30 ? "end" : nowX < padL + 30 ? "start" : "middle",
         class: "ggw-qh-now-label"
       });
@@ -1719,39 +1870,40 @@ function createQuotaHistoryView(options) {
     }
     const multiAccount = data.series.length > 1;
     let lastLabelX = -100;
-    let staggerLevel = 0;
     for (const marker of data.resetMarkers) {
       if (!visibleTagSet.has(marker.accountTag)) continue;
       if (marker.ts < vp.startMs || marker.ts > vp.endMs) continue;
       const x = xOf(marker.ts);
-      const strokeColor = multiAccount ? seriesColorVar(marker.colorIndex) : marker.source === "observed" ? "var(--ok)" : "var(--ink-dim)";
+      const strokeColor = multiAccount ? seriesColorVar(marker.colorIndex) : marker.source === "observed" ? "var(--accent)" : "var(--ink-dim)";
       const g = svgEl(doc, "g", { class: "ggw-qh-reset-group" });
       const line = svgEl(doc, "line", {
         x1: x.toFixed(1),
         x2: x.toFixed(1),
-        y1: padT - 3,
-        y2: padT + plotH,
+        y1: padT,
+        y2: baseLineY,
         stroke: strokeColor,
         class: marker.source === "observed" ? "ggw-qh-reset-line is-observed" : "ggw-qh-reset-line"
       });
       g.append(line);
-      const dot = svgEl(doc, "circle", {
-        cx: x.toFixed(1),
-        cy: padT - 3,
-        r: marker.source === "observed" ? 3 : 2.5,
-        fill: strokeColor
+      const dSize = marker.source === "observed" ? 3.2 : 2.5;
+      const diamond = svgEl(doc, "polygon", {
+        points: [
+          `${x.toFixed(1)},${(padT - dSize).toFixed(1)}`,
+          `${(x + dSize).toFixed(1)},${padT.toFixed(1)}`,
+          `${x.toFixed(1)},${(padT + dSize).toFixed(1)}`,
+          `${(x - dSize).toFixed(1)},${padT.toFixed(1)}`
+        ].join(" "),
+        fill: strokeColor,
+        class: "ggw-qh-reset-tick"
       });
-      g.append(dot);
+      g.append(diamond);
       const nearNow = nowX !== void 0 && Math.abs(x - nowX) < 38;
-      const closeToPrev = x - lastLabelX < 52;
-      if (!closeToPrev) staggerLevel = 0;
-      else staggerLevel += 1;
-      if (!nearNow && staggerLevel < 2) {
+      const closeToPrev = x - lastLabelX < 46;
+      if (!nearNow && !closeToPrev) {
         const anchor = x > W - padR - 42 ? "end" : x < padL + 42 ? "start" : "middle";
-        const labelY = padT - 8 - staggerLevel * 10;
         const tagText = svgEl(doc, "text", {
           x: x.toFixed(1),
-          y: labelY.toFixed(1),
+          y: annotationY.toFixed(1),
           "text-anchor": anchor,
           fill: strokeColor,
           class: "ggw-qh-reset-label"
@@ -1774,34 +1926,49 @@ function createQuotaHistoryView(options) {
       hit.append(titleNode);
       hit.addEventListener("mouseenter", () => {
         inspector.textContent = detail;
+        inspector.classList.add("is-hovering");
       }, { signal: localSignal });
       hit.addEventListener("mouseleave", () => {
         inspector.textContent = defaultSummaryText(data);
+        inspector.classList.remove("is-hovering");
       }, { signal: localSignal });
       g.append(hit);
       svg.append(g);
     }
     const plotGroup = svgEl(doc, "g", { "clip-path": `url(#${clipId})` });
-    const singleVisible = visibleSeries.length === 1;
+    const crosshair = svgEl(doc, "line", {
+      x1: padL,
+      x2: padL,
+      y1: padT,
+      y2: baseLineY,
+      class: "ggw-qh-crosshair"
+    });
+    const hoverHalo = svgEl(doc, "circle", {
+      cx: padL,
+      cy: padT,
+      r: 7,
+      class: "ggw-qh-hover-halo"
+    });
+    plotGroup.append(crosshair, hoverHalo);
     for (const s of visibleSeries) {
       if (!s.points.length) continue;
       const color = seriesColorVar(s.colorIndex);
+      const gradId = gradIds.get(s.accountTag);
       const coords = s.points.map((pt) => ({ x: xOf(pt.ts), y: yOf(pt), pt }));
-      if (singleVisible && coords.length >= 2) {
-        const baseY = padT + plotH;
+      if (coords.length >= 2 && gradId) {
         let runStart = 0;
         const emitAreaRun = (startIdx, endIdx) => {
           if (endIdx - startIdx < 1) return;
           const run = coords.slice(startIdx, endIdx + 1);
           const d = [
-            `M ${run[0].x.toFixed(1)} ${baseY.toFixed(1)}`,
+            `M ${run[0].x.toFixed(1)} ${baseLineY.toFixed(1)}`,
             ...run.map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`),
-            `L ${run[run.length - 1].x.toFixed(1)} ${baseY.toFixed(1)}`,
+            `L ${run[run.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)}`,
             "Z"
           ].join(" ");
           plotGroup.append(svgEl(doc, "path", {
             d,
-            fill: color,
+            fill: `url(#${gradId})`,
             class: "ggw-qh-area"
           }));
         };
@@ -1827,22 +1994,34 @@ function createQuotaHistoryView(options) {
           class: curr.pt.reset ? "ggw-qh-line-reset-jump" : "ggw-qh-line"
         }));
       }
-      const inViewCount = coords.filter((c) => c.pt.ts >= vp.startMs && c.pt.ts <= vp.endMs).length;
-      const nodeRadius = inViewCount > 48 ? 2.2 : 3.2;
-      for (const c of coords) {
-        if (c.pt.ts < vp.startMs || c.pt.ts > vp.endMs) continue;
+      const inViewCoords = coords.filter((c) => c.pt.ts >= vp.startMs && c.pt.ts <= vp.endMs);
+      const latestCoord = inViewCoords[inViewCoords.length - 1];
+      if (latestCoord) {
+        plotGroup.append(svgEl(doc, "circle", {
+          cx: latestCoord.x.toFixed(1),
+          cy: latestCoord.y.toFixed(1),
+          r: 6,
+          fill: color,
+          class: "ggw-qh-latest-halo"
+        }));
+      }
+      for (const c of inViewCoords) {
+        const isLatest = c === latestCoord;
+        const classes = ["ggw-qh-node"];
+        if (c.pt.reset) classes.push("is-reset");
+        if (isLatest) classes.push("is-latest");
         const dot = svgEl(doc, "circle", {
           cx: c.x.toFixed(1),
           cy: c.y.toFixed(1),
-          r: c.pt.reset ? nodeRadius + 0.8 : nodeRadius,
-          stroke: color,
-          class: c.pt.reset ? "ggw-qh-node is-reset" : "ggw-qh-node"
+          r: isLatest ? 2.9 : 3.2,
+          fill: color,
+          class: classes.join(" ")
         });
         plotGroup.append(dot);
         const hit = svgEl(doc, "circle", {
           cx: c.x.toFixed(1),
           cy: c.y.toFixed(1),
-          r: 7,
+          r: 8,
           fill: "transparent",
           tabindex: 0,
           class: "ggw-qh-hit"
@@ -1851,13 +2030,27 @@ function createQuotaHistoryView(options) {
         const titleNode = svgEl(doc, "title");
         titleNode.textContent = detail;
         hit.append(titleNode);
+        const restRadius = isLatest ? "2.9" : "3.2";
         const show = () => {
           dot.classList.add("is-active");
+          dot.setAttribute("r", "4");
+          crosshair.setAttribute("x1", c.x.toFixed(1));
+          crosshair.setAttribute("x2", c.x.toFixed(1));
+          crosshair.classList.add("is-visible");
+          hoverHalo.setAttribute("cx", c.x.toFixed(1));
+          hoverHalo.setAttribute("cy", c.y.toFixed(1));
+          hoverHalo.setAttribute("fill", color);
+          hoverHalo.classList.add("is-visible");
           inspector.textContent = detail;
+          inspector.classList.add("is-hovering");
         };
         const hide = () => {
           dot.classList.remove("is-active");
+          dot.setAttribute("r", restRadius);
+          crosshair.classList.remove("is-visible");
+          hoverHalo.classList.remove("is-visible");
           inspector.textContent = defaultSummaryText(data);
+          inspector.classList.remove("is-hovering");
         };
         hit.addEventListener("mouseenter", show, { signal: localSignal });
         hit.addEventListener("focus", show, { signal: localSignal });
@@ -1955,9 +2148,11 @@ function createQuotaHistoryView(options) {
         stub.append(titleNode);
         stub.addEventListener("mouseenter", () => {
           inspector.textContent = detail;
+          inspector.classList.add("is-hovering");
         }, { signal: opts.localSignal });
         stub.addEventListener("mouseleave", () => {
           inspector.textContent = defaultSummaryText(opts.data);
+          inspector.classList.remove("is-hovering");
         }, { signal: opts.localSignal });
         svg.append(stub);
       } else if (activeSegs.length > 0) {
@@ -1999,9 +2194,11 @@ function createQuotaHistoryView(options) {
         hit.append(titleNode);
         hit.addEventListener("mouseenter", () => {
           inspector.textContent = detail;
+          inspector.classList.add("is-hovering");
         }, { signal: opts.localSignal });
         hit.addEventListener("mouseleave", () => {
           inspector.textContent = defaultSummaryText(opts.data);
+          inspector.classList.remove("is-hovering");
         }, { signal: opts.localSignal });
         g.append(hit);
         svg.append(g);
@@ -2021,9 +2218,11 @@ function createQuotaHistoryView(options) {
         rect.append(titleNode);
         rect.addEventListener("mouseenter", () => {
           inspector.textContent = detail;
+          inspector.classList.add("is-hovering");
         }, { signal: opts.localSignal });
         rect.addEventListener("mouseleave", () => {
           inspector.textContent = defaultSummaryText(opts.data);
+          inspector.classList.remove("is-hovering");
         }, { signal: opts.localSignal });
         svg.append(rect);
       }
@@ -3837,53 +4036,114 @@ var gatewayPanel = {
       ],
       onChange: (value) => void saveOptions({ authMode: value })
     });
-    const authModeField = ui.field(t("\u8BA4\u8BC1\u6A21\u5F0F", "Auth mode"), authModeSelect);
-    const tempCheck = ui.checkbox(t("\u542F\u7528\u65E0\u75D5\u4F1A\u8BDD\u6807\u5FD7 (temporary_chat)", "Send temporary_chat flag"), {
+    authModeSelect.setAttribute("aria-label", t("\u8BA4\u8BC1\u6A21\u5F0F", "Auth mode"));
+    const authModeHead = ui.h("div", "ggw-adv-field-head");
+    authModeHead.append(ui.h("span", "ggw-adv-field-label", t("\u8BA4\u8BC1\u6A21\u5F0F", "Auth mode")));
+    const authModeField = ui.h("div", "ggw-adv-field");
+    authModeField.append(authModeHead, authModeSelect);
+    const maxConcurrencySelect = ui.select({
+      options: [
+        { value: "1", label: t("\u5173\u95ED \xB7 \u4E32\u884C 1\uFF08\u9ED8\u8BA4\uFF09", "Off \xB7 Serial 1 (Default)") },
+        { value: "2", label: t("\u5F00\u542F \xB7 2 \u5E76\u53D1\uFF08\u6309\u9700\uFF09", "Enabled \xB7 2 concurrent (Optional)") },
+        { value: "3", label: t("\u5F00\u542F \xB7 3 \u5E76\u53D1\uFF08\u4E0A\u9650\uFF09", "Enabled \xB7 3 concurrent (Max)") }
+      ],
+      onChange: (value) => void saveOptions({ maxConcurrency: Number(value) })
+    });
+    maxConcurrencySelect.setAttribute("aria-label", t("\u591A\u8BF7\u6C42\u5E76\u53D1\u4E0A\u9650", "Concurrent requests"));
+    const maxConcurrencyBadge = ui.h("span", "ggw-tag", t("\u9ED8\u8BA4\u5173\u95ED", "Off"));
+    const maxConcurrencyHead = ui.h("div", "ggw-adv-field-head");
+    maxConcurrencyHead.append(
+      ui.h("span", "ggw-adv-field-label", t("\u591A\u8BF7\u6C42\u5E76\u53D1\u4E0A\u9650", "Concurrent requests")),
+      maxConcurrencyBadge
+    );
+    const maxConcurrencyHint = ui.h("p", "ggw-desc");
+    const maxConcurrencyField = ui.h("div", "ggw-adv-field");
+    maxConcurrencyField.append(maxConcurrencyHead, maxConcurrencySelect, maxConcurrencyHint);
+    const advGrid = ui.h("div", "ggw-adv-grid");
+    advGrid.append(authModeField, maxConcurrencyField);
+    const advSelects = ui.h("div", "ggw-adv-selects");
+    advSelects.append(advGrid);
+    const makeOptionSwitchRow = (opts) => {
+      const row = ui.h("div", opts.diag ? "ggw-option-row is-diag" : "ggw-option-row");
+      if (opts.tooltip) row.title = opts.tooltip;
+      const main = ui.h("div", "ggw-option-main");
+      const head = ui.h("div", "ggw-option-head");
+      head.append(ui.h("span", "ggw-option-title", opts.title));
+      if (opts.badge) {
+        head.append(ui.h("span", opts.badge.tone ? `ggw-tag ${opts.badge.tone}` : "ggw-tag", opts.badge.text));
+      }
+      main.append(head, ui.h("p", opts.dangerDesc ? "ggw-option-desc is-danger" : "ggw-option-desc", opts.desc));
+      const input = ui.h("input", "connection-switch");
+      input.type = "checkbox";
+      input.setAttribute("role", "switch");
+      input.setAttribute("aria-label", opts.title);
+      input.addEventListener("change", () => opts.onChange(input.checked), { signal });
+      const ctrl = ui.h("div", "ggw-option-control");
+      ctrl.append(input);
+      row.append(main, ctrl);
+      return { row, input };
+    };
+    const tempOpt = makeOptionSwitchRow({
+      title: t("\u65E0\u75D5\u4F1A\u8BDD\u6807\u5FD7", "Temporary chat flag"),
+      badge: { text: "temporary_chat" },
+      desc: t(
+        "\u4E0D\u5199\u5165\u4E0A\u6E38\u7F51\u9875\u5BF9\u8BDD\u8BB0\u5F55\uFF1B\u975E\u5B98\u65B9\u6A21\u5F0F\u7684\u65E0\u72B6\u6001\u5E76\u53D1\u4F9D\u8D56\u6B64\u9879\u3002",
+        "Avoids saving turns to upstream web history; required for stateless concurrency on non-official endpoints."
+      ),
       onChange: () => void saveOptions()
     });
-    const fastCutCheck = ui.checkbox(
-      t(
-        "\u5B8C\u6210\u5BBD\u9650\u622A\u65AD 50ms\uFF08\u6D4B\u8BD5\u529F\u80FD\uFF0C\u4EC5\u672C\u8FDB\u7A0B\u751F\u6548\uFF09",
-        "Truncate completion grace to 50ms (test-only, process-local)"
+    const longGraceOpt = makeOptionSwitchRow({
+      title: t("\u957F\u6587\u672C\u5BBD\u9650\u6A21\u5F0F", "Long-writing grace"),
+      badge: { text: t("\u4E34\u65F6 \xB7 600s", "Temporary \xB7 600s"), tone: "warn" },
+      desc: t(
+        "\u672C\u8FDB\u7A0B Robin \u5355\u8F6E\u9884\u7B97\u63D0\u5347\u81F3 600s\uFF0C\u4E0D\u843D\u76D8\uFF0C\u91CD\u542F\u5373\u6062\u590D\u9ED8\u8BA4 180s\u3002",
+        "Raises the Robin per-turn budget to 600s for this process only; not persisted and resets to 180s on restart."
       ),
-      {
-        title: t(
-          "\u4EC5\u4F9B\u6392\u67E5\u6D4B\u8BD5\uFF0C\u7A33\u5B9A\u6027\u4F4E\u4E8E Beta\uFF1A\u5F00\u542F\u540E\u6BCF\u6B21 Robin \u6D41\u5728 completed \u540E 50ms \u6536\u5C3E\u5E76\u7981\u7528\u4F1A\u8BDD\u6E38\u6807\u7B49\u5F85\uFF0C\u4EC5\u5F53\u524D\u5BBF\u4E3B\u8FDB\u7A0B\u751F\u6548\uFF0C\u91CD\u542F\u6216\u91CD\u8F7D\u6269\u5C55\u540E\u81EA\u52A8\u5173\u95ED\u3002",
-          "For diagnostic testing only \u2014 less stable than Beta: closes each Robin stream 50ms after completed and disables session-cursor grace. Process-local only; resets on restart/reload."
-        ),
-        onChange: (checked) => void toggleTestFastCut(checked)
-      }
-    );
-    const fastCutBadge = ui.h(
-      "span",
-      "ggw-tag bad",
-      t("\u4EC5\u9650\u6D4B\u8BD5 \xB7 \u7A33\u5B9A\u6027\u4F4E\u4E8E Beta", "TEST ONLY \xB7 Below Beta")
-    );
-    const fastCutRow = ui.h("div", "ggw-fastcut-row");
-    fastCutRow.append(fastCutCheck.el, fastCutBadge);
-    const fastCutHint = ui.h(
-      "p",
-      "ggw-desc ggw-fastcut-note",
-      t(
-        "\u4EC5\u4F9B\u6392\u67E5\u590D\u73B0\u4F7F\u7528\uFF0C\u7A33\u5B9A\u6027\u751A\u81F3\u4E0D\u5982 Beta \u529F\u80FD\uFF1A\u4F1A\u5F3A\u5236 completed_grace_ms=50 \u4E14\u5173\u95ED session_cursor_grace_ms\uFF0C\u53EF\u80FD\u5BFC\u81F4\u72B6\u6001\u5316\u7EED\u63A5\u5931\u6548\u6216\u672A\u843D\u8D26\u622A\u65AD\uFF1B\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u5373\u590D\u4F4D\uFF0C\u65E5\u5E38\u4F7F\u7528\u8BF7\u52FF\u5F00\u542F\u3002",
-        "Strictly a diagnostic test switch \u2014 even less stable than Beta: forces completed_grace_ms=50 and disables session_cursor_grace_ms, which may break continuation or close turns before upstream commits. Not persisted (resets on restart); leave off for normal use."
-      )
-    );
-    const fastCutBox = ui.h("div", "ggw-fastcut-box");
-    fastCutBox.append(fastCutRow, fastCutHint);
+      tooltip: t(
+        "\u7528\u4E8E\u957F\u6587\u5199\u4F5C\u7B49\u53EF\u80FD\u8D85\u8FC7 180s \u7684\u5355\u8F6E\u8BF7\u6C42\uFF1A\u5F00\u542F\u540E Robin \u5355\u8F6E\u603B\u751F\u6210\u9884\u7B97\u4E34\u65F6\u63D0\u5347\u5230 600s\uFF0C\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u6216\u91CD\u8F7D\u6269\u5C55\u540E\u81EA\u52A8\u5173\u95ED\u3002",
+        "For long-form writing that may exceed 180s: raises the Robin per-turn generation budget to 600s. Process-local only; resets on restart/reload."
+      ),
+      onChange: (checked) => void toggleLongGrace(checked)
+    });
+    const fastCutOpt = makeOptionSwitchRow({
+      title: t("\u5B8C\u6210\u5BBD\u9650\u622A\u65AD", "Completion grace cutoff"),
+      badge: { text: t("\u4EC5\u9650\u6D4B\u8BD5 \xB7 25ms", "TEST ONLY \xB7 25ms"), tone: "bad" },
+      desc: t(
+        "\u5F3A\u5236 25ms \u622A\u65AD\u5E76\u7981\u7528\u6E38\u6807\u7B49\u5F85\uFF0C\u4EC5\u6392\u67E5\u590D\u73B0\u7528\uFF0C\u4E0D\u843D\u76D8\uFF0C\u65E5\u5E38\u8BF7\u52FF\u5F00\u542F\u3002",
+        "Forces a 25ms cutoff and disables cursor grace for diagnostics only. Process-local; leave off for normal use."
+      ),
+      tooltip: t(
+        "\u4EC5\u4F9B\u6392\u67E5\u6D4B\u8BD5\uFF0C\u7A33\u5B9A\u6027\u4F4E\u4E8E\u6B63\u5F0F\u529F\u80FD\uFF1A\u5F00\u542F\u540E\u6BCF\u6B21 Robin \u6D41\u5728 completed \u540E\u9ED8\u8BA4 25ms \u6536\u5C3E\uFF08\u5F00\u5173\u5F00\u542F\u65F6\u53EF\u7528\u73AF\u5883\u53D8\u91CF CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS \u8986\u76D6\uFF09\u5E76\u7981\u7528\u4F1A\u8BDD\u6E38\u6807\u7B49\u5F85\uFF0C\u4EC5\u5F53\u524D\u5BBF\u4E3B\u8FDB\u7A0B\u751F\u6548\uFF0C\u91CD\u542F\u6216\u91CD\u8F7D\u6269\u5C55\u540E\u81EA\u52A8\u5173\u95ED\u3002",
+        "For diagnostic testing only \u2014 less stable than the normal feature: closes each Robin stream 25ms after completed by default (override via CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS while armed) and disables session-cursor grace. Process-local only; resets on restart/reload."
+      ),
+      diag: true,
+      dangerDesc: true,
+      onChange: (checked) => void toggleTestFastCut(checked)
+    });
     const proxyUrlInput = ui.input({
       cls: "mono",
       placeholder: t("\u7559\u7A7A\u8DDF\u968F\u7CFB\u7EDF\u4EE3\u7406\uFF1B\u652F\u6301 7890 \u6216 http://127.0.0.1:7890", "Leave blank for system proxy; e.g. 7890 or http://127.0.0.1:7890"),
       onChange: () => void saveOptions()
     });
     const proxyUrlField = ui.field(t("\u72EC\u7ACB\u4EE3\u7406\u5730\u5740", "Dedicated proxy URL"), proxyUrlInput);
-    const advancedDetails = ui.h("details", "ggw-details");
-    advancedDetails.append(
-      ui.h("summary", "", t("\u9AD8\u7EA7\u8FDE\u63A5\u9009\u9879", "Advanced connection options")),
-      authModeField,
-      tempCheck.el,
-      fastCutBox
+    const advancedDetails = ui.h("details", "ggw-fold");
+    const advancedSummary = ui.h("summary", "");
+    if (typeof document !== "undefined") {
+      advancedSummary.append(svgIcon(document, "nori-caret-right", 13, "ggw-fold-caret"));
+    }
+    const advancedTail = ui.h("span", "ggw-fold-tail");
+    advancedSummary.append(
+      ui.h("span", "ggw-fold-label", t("\u9AD8\u7EA7\u8FDE\u63A5\u9009\u9879", "Advanced connection options")),
+      advancedTail
     );
+    const advancedBody = ui.h("div", "ggw-adv-body");
+    advancedBody.append(
+      advSelects,
+      tempOpt.row,
+      longGraceOpt.row,
+      fastCutOpt.row
+    );
+    advancedDetails.append(advancedSummary, advancedBody);
     const testRow = ui.rowbar();
     const testBtn = ui.button(t("\u6D4B\u8BD5\u8FDE\u63A5", "Test connection"), {
       size: "sm",
@@ -3904,7 +4164,80 @@ var gatewayPanel = {
     let saving = false;
     let currentProtocol = "robin";
     let currentOfficial = false;
+    let currentTemporaryChat = true;
+    let currentMaxConcurrency = 1;
+    let currentRobinStatefulSession = false;
+    let currentLongGrace = false;
+    let currentTestFastCut = false;
     let lastSavedProxyUrl = "";
+    function updateAdvancedSummaryTail(concurrencyPill) {
+      const pills = [];
+      if (concurrencyPill) {
+        pills.push(ui.h("span", `ggw-tag ${concurrencyPill.tone}`, concurrencyPill.text));
+      }
+      if (currentProtocol === "robin" && currentLongGrace) {
+        pills.push(ui.h("span", "ggw-tag warn", t("\u5BBD\u9650 600s", "600s grace")));
+      }
+      if (currentProtocol === "robin" && currentTestFastCut) {
+        pills.push(ui.h("span", "ggw-tag bad", t("\u6D4B\u8BD5\u622A\u65AD", "Fast-cut")));
+      }
+      advancedTail.replaceChildren(...pills);
+    }
+    function updateConcurrencyHint() {
+      const configured = Math.max(1, Math.min(3, Math.trunc(currentMaxConcurrency || 1)));
+      maxConcurrencySelect.value = String(configured);
+      maxConcurrencyBadge.classList.remove("warn", "ok", "bad");
+      if (configured <= 1) {
+        maxConcurrencyBadge.textContent = t("\u9ED8\u8BA4\u5173\u95ED", "Off");
+        maxConcurrencyHint.textContent = t(
+          "\u9ED8\u8BA4\u4E32\u884C\uFF1B\u4EC5\u591A\u7FA4\u6216\u591A\u4F1A\u8BDD\u5E76\u884C\u8C03\u7528\u65F6\u6309\u9700\u9009 2 \u6216 3\u3002",
+          "Serial by default; choose 2 or 3 only for parallel chats."
+        );
+        updateAdvancedSummaryTail();
+        return;
+      }
+      if (currentOfficial) {
+        const label2 = t(`\u5E76\u53D1 ${configured}`, `${configured} concurrent`);
+        maxConcurrencyBadge.classList.add("ok");
+        maxConcurrencyBadge.textContent = label2;
+        maxConcurrencyHint.textContent = t(
+          `\u5DF2\u5F00\u542F ${configured} \u8DEF\u5E76\u53D1\uFF08\u5B98\u65B9 Gemini REST \u5929\u7136\u65E0\u72B6\u6001\uFF09\u3002`,
+          `Up to ${configured} concurrent requests (Official Gemini REST is stateless).`
+        );
+        updateAdvancedSummaryTail({ text: label2, tone: "ok" });
+        return;
+      }
+      if (currentProtocol === "robin" && currentRobinStatefulSession) {
+        const label2 = t("\u5DF2\u56DE\u843D\u4E32\u884C 1", "Serial fallback");
+        maxConcurrencyBadge.classList.add("warn");
+        maxConcurrencyBadge.textContent = label2;
+        maxConcurrencyHint.textContent = t(
+          `\u5DF2\u8BBE\u4E0A\u9650 ${configured}\uFF0C\u56E0\u5F00\u542F\u300C\u540C\u4F1A\u8BDD\u589E\u91CF\u7EED\u63A5\u300D\u81EA\u52A8\u56DE\u843D\u4E32\u884C 1\uFF1B\u5982\u9700\u5E76\u53D1\u8BF7\u5148\u5728\u4E0B\u65B9\u5173\u95ED\u7EED\u63A5\u3002`,
+          `Limit ${configured} falls back to serial 1 while "Stateful continuation" is on; disable it below to unlock concurrency.`
+        );
+        updateAdvancedSummaryTail({ text: label2, tone: "warn" });
+        return;
+      }
+      if (!currentTemporaryChat) {
+        const label2 = t("\u5DF2\u56DE\u843D\u4E32\u884C 1", "Serial fallback");
+        maxConcurrencyBadge.classList.add("warn");
+        maxConcurrencyBadge.textContent = label2;
+        maxConcurrencyHint.textContent = t(
+          `\u5DF2\u8BBE\u4E0A\u9650 ${configured}\uFF0C\u56E0\u5173\u95ED\u65E0\u75D5\u4F1A\u8BDD\u6807\u5FD7\u81EA\u52A8\u56DE\u843D\u4E32\u884C 1\u3002`,
+          `Limit ${configured} falls back to serial 1 while temporary_chat is off.`
+        );
+        updateAdvancedSummaryTail({ text: label2, tone: "warn" });
+        return;
+      }
+      const label = t(`\u5E76\u53D1 ${configured}`, `${configured} concurrent`);
+      maxConcurrencyBadge.classList.add("warn");
+      maxConcurrencyBadge.textContent = label;
+      maxConcurrencyHint.textContent = t(
+        `\u5DF2\u5F00\u542F ${configured} \u8DEF\u65E0\u72B6\u6001\u5E76\u53D1\uFF1B\u5355\u8D26\u53F7\u5E76\u53D1\u4F1A\u63D0\u9AD8\u9650\u6D41\u4E0E\u98CE\u63A7\u98CE\u9669\u3002`,
+        `Up to ${configured} stateless concurrent requests; single-account concurrency raises rate-limit risk.`
+      );
+      updateAdvancedSummaryTail({ text: label, tone: "warn" });
+    }
     function modeDescription(protocol, isOfficialGemini) {
       if (protocol === "robin") return t("Robin HTTP/2 gRPC", "Robin HTTP/2 gRPC");
       if (isOfficialGemini) return t("\u5B98\u65B9 Gemini v1beta REST SSE", "Official Gemini v1beta REST SSE");
@@ -3921,6 +4254,9 @@ var gatewayPanel = {
       const wasOpen = riskBanner.open;
       const summary = ui.h("summary", "ggw-risk-summary");
       const lead = ui.h("span", "ggw-risk-lead");
+      if (typeof document !== "undefined") {
+        lead.append(svgIcon(document, "nori-star-warning", 14, "ggw-risk-icon"));
+      }
       lead.append(
         ui.h("span", "ggw-risk-label", t("\u975E\u5B98\u65B9 API \u98CE\u9669", "Unofficial API risk")),
         ui.h("span", "", t("\u5B58\u5728\u9650\u6D41\u3001\u505C\u7528\u6216\u5C01\u7981\u98CE\u9669\uFF0C\u8BF7\u52FF\u7ED1\u5B9A\u4E3B\u529B\u53F7", "Suspension / ban risk; avoid primary accounts"))
@@ -3946,17 +4282,25 @@ var gatewayPanel = {
       updateRiskBanner(state);
       currentProtocol = state.protocol;
       currentOfficial = state.isOfficialGemini;
+      currentTemporaryChat = state.temporaryChat;
+      currentMaxConcurrency = state.maxConcurrency ?? 1;
+      currentRobinStatefulSession = state.robinStatefulSession === true;
+      currentLongGrace = state.longGrace === true;
+      currentTestFastCut = state.testFastCut === true;
       robinBtn.classList.toggle("primary", state.protocol === "robin");
       officialBtn.classList.toggle("primary", state.isOfficialGemini);
       geminiBtn.classList.toggle("primary", state.protocol === "gemini" && !state.isOfficialGemini);
       rpcBtn.classList.toggle("primary", state.protocol === "rpc");
       authModeSelect.value = state.authMode;
       authModeField.hidden = state.isOfficialGemini;
-      tempCheck.setChecked(state.temporaryChat);
-      tempCheck.el.hidden = state.isOfficialGemini;
-      fastCutCheck.setChecked(state.testFastCut);
-      fastCutBox.hidden = state.protocol !== "robin";
-      advancedDetails.hidden = state.isOfficialGemini;
+      tempOpt.input.checked = state.temporaryChat;
+      tempOpt.row.hidden = state.isOfficialGemini;
+      longGraceOpt.input.checked = currentLongGrace;
+      longGraceOpt.row.hidden = state.protocol !== "robin";
+      fastCutOpt.input.checked = currentTestFastCut;
+      fastCutOpt.row.hidden = state.protocol !== "robin";
+      updateConcurrencyHint();
+      advancedDetails.hidden = false;
       lastSavedProxyUrl = state.proxyUrl ?? "";
       proxyUrlInput.value = lastSavedProxyUrl;
       baseUrlField.hidden = state.protocol === "robin" || state.isOfficialGemini;
@@ -4019,11 +4363,13 @@ var gatewayPanel = {
       message.textContent = "";
       message.classList.remove("bad");
       try {
+        const nextMaxConcurrency = overrides.maxConcurrency ?? Number(maxConcurrencySelect.value || "1");
         const state = await ctx.invoke("save-options", [{
           name,
           protocol: currentProtocol,
           authMode: currentOfficial ? "api-key" : overrides.authMode ?? authModeSelect.value,
-          temporaryChat: currentOfficial ? false : tempCheck.checked,
+          temporaryChat: currentOfficial ? false : tempOpt.input.checked,
+          maxConcurrency: Number.isInteger(nextMaxConcurrency) ? nextMaxConcurrency : 1,
           proxyUrl: proxyUrlInput.value,
           ...currentProtocol !== "robin" && !currentOfficial ? { baseUrl: baseUrlInput.value } : {}
         }]);
@@ -4050,6 +4396,30 @@ var gatewayPanel = {
         saving = false;
       }
     }
+    async function toggleLongGrace(armed) {
+      if (saving || signal.aborted) return;
+      saving = true;
+      message.textContent = "";
+      message.classList.remove("bad");
+      try {
+        const next = await ctx.invoke("long-grace", [{ name, armed }]);
+        if (!signal.aborted) {
+          fill(next);
+          message.textContent = armed ? t(
+            "\u5DF2\u5F00\u542F\u957F\u6587\u672C\u5BBD\u9650\u6A21\u5F0F\uFF08600s\uFF0C\u4EC5\u5F53\u524D\u8FDB\u7A0B\u751F\u6548\u3001\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u5373\u590D\u4F4D\uFF09\u3002",
+            "Long-writing grace mode armed (600s, process-local, not persisted; resets on restart)."
+          ) : t("\u5DF2\u6062\u590D\u9ED8\u8BA4 180s \u751F\u6210\u9884\u7B97\u3002", "Default 180s generation budget restored.");
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          longGraceOpt.input.checked = !armed;
+          message.textContent = err instanceof Error ? err.message : String(err);
+          message.classList.add("bad");
+        }
+      } finally {
+        saving = false;
+      }
+    }
     async function toggleTestFastCut(armed) {
       if (saving || signal.aborted) return;
       saving = true;
@@ -4060,13 +4430,13 @@ var gatewayPanel = {
         if (!signal.aborted) {
           fill(next);
           message.textContent = armed ? t(
-            "\u5DF2\u5F00\u542F\u3010\u4EC5\u9650\u6D4B\u8BD5\uFF5C\u7A33\u5B9A\u6027\u4F4E\u4E8E Beta\u301150ms \u5B8C\u6210\u5BBD\u9650\u622A\u65AD\uFF08\u4EC5\u5F53\u524D\u8FDB\u7A0B\u751F\u6548\u3001\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u5373\u590D\u4F4D\uFF09\u3002",
-            "Armed [TEST ONLY | Below Beta] 50ms completion cutoff (process-local, not persisted; resets on restart)."
+            "\u5DF2\u5F00\u542F\u3010\u4EC5\u9650\u6D4B\u8BD5\uFF5C\u7A33\u5B9A\u6027\u8F83\u4F4E\u3011\u5B8C\u6210\u5BBD\u9650\u622A\u65AD\uFF08\u9ED8\u8BA4 25ms\uFF0C\u73AF\u5883\u53D8\u91CF\u53EF\u8986\u76D6\uFF1B\u4EC5\u5F53\u524D\u8FDB\u7A0B\u751F\u6548\u3001\u4E0D\u5199\u5165\u914D\u7F6E\uFF0C\u91CD\u542F\u5373\u590D\u4F4D\uFF09\u3002",
+            "Armed [TEST ONLY | Experimental] completion cutoff (25ms default, env-overridable; process-local, not persisted; resets on restart)."
           ) : t("\u5DF2\u6062\u590D\u9ED8\u8BA4\u5B8C\u6210\u5BBD\u9650\u3002", "Default completion grace restored.");
         }
       } catch (err) {
         if (!signal.aborted) {
-          fastCutCheck.setChecked(!armed);
+          fastCutOpt.input.checked = !armed;
           message.textContent = err instanceof Error ? err.message : String(err);
           message.classList.add("bad");
         }
@@ -4097,6 +4467,13 @@ var gatewayPanel = {
         testBtn.disabled = false;
       }
     }
+    subscribePanelSync((ev) => {
+      if (ev.instanceName !== name || signal.aborted) return;
+      if (ev.kind === "robin-session") {
+        currentRobinStatefulSession = ev.enabled;
+        updateConcurrencyHint();
+      }
+    }, signal);
     void load();
   }
 };

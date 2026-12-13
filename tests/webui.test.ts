@@ -150,6 +150,15 @@ describe('gateway WebUI browser OAuth, persistence, direct call, and quota panel
       expect(currentEntry.spec?.model).toBe('gemini-2.5-pro');
       expect(typeof currentEntry.options?.oauthProfile).toBe('string');
 
+      // 1a. Long-writing grace is process-local, defaults off, and is not persisted.
+      expect(gatewayState.longGrace).toBe(false);
+      const graceArmed = await ui.invoke!('gateway', 'long-grace', [{ name: 'draft', armed: true }]) as GatewayPanelState;
+      expect(graceArmed.longGrace).toBe(true);
+      expect(currentEntry.options?.longGrace).toBeUndefined();
+      const graceDisarmed = await ui.invoke!('gateway', 'long-grace', [{ name: 'draft', armed: false }]) as GatewayPanelState;
+      expect(graceDisarmed.longGrace).toBe(false);
+      await expect(ui.invoke!('gateway', 'long-grace', [{ name: 'draft', armed: 'yes' }])).rejects.toThrow();
+
       // 1b. Quota query before sign-in returns authRequired without hitting upstream.
       const beforeLogin = await ui.invoke!('quota', 'query', [{ name: 'draft' }]) as QuotaSnapshot;
       expect(beforeLogin.supported).toBe(true);

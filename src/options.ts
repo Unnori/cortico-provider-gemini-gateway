@@ -6,6 +6,7 @@ import type { GatewayClientOptions } from './client.ts';
 import { readStoredApiKey } from './api-key.ts';
 import { parseProxyUrlInput } from './http.ts';
 import { OAUTH_ACCOUNTS_FILE, OAUTH_CONFIG_FILE, OAUTH_TOKENS_FILE } from './oauth.ts';
+import { MAX_GATEWAY_CONCURRENCY } from './queue.ts';
 import type { GatewayProtocol } from './shim.ts';
 import { httpUrl, stringMap } from './state.ts';
 
@@ -71,6 +72,19 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
   if (temporaryChat !== undefined && typeof temporaryChat !== 'boolean') {
     throw new Error('temporaryChat must be a boolean');
   }
+  const rawMaxConcurrency = entry.options?.maxConcurrency;
+  if (
+    rawMaxConcurrency !== undefined
+    && (
+      typeof rawMaxConcurrency !== 'number'
+      || !Number.isInteger(rawMaxConcurrency)
+      || rawMaxConcurrency < 1
+      || rawMaxConcurrency > MAX_GATEWAY_CONCURRENCY
+    )
+  ) {
+    throw new Error(`Gateway option maxConcurrency must be an integer between 1 and ${MAX_GATEWAY_CONCURRENCY}`);
+  }
+  const maxConcurrency = rawMaxConcurrency;
   const generationEndpoint = option(entry, 'generationEndpoint');
   const uploadEndpoint = option(entry, 'uploadEndpoint');
   const deleteEndpoint = option(entry, 'deleteEndpoint');
@@ -115,6 +129,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     return val;
   };
   const robinTimeoutKeys = [
+    'robinTimeoutMs',
     'robinFirstProgressTimeoutMs',
     'robinCompletedGraceMs',
     'robinTextIdleTimeoutMs',
@@ -144,6 +159,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     quotaEndpoint,
     proxyUrl,
     temporaryChat,
+    ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
     headers,
     secretHeaders,
     conversationHeader: option(entry, 'conversationHeader'),
@@ -162,7 +178,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     inputFiles: boolOpt('inputFiles'),
     mirrorSubscriptionSpend: boolOpt('mirrorSubscriptionSpend'),
     estimateRobinTokens: boolOpt('estimateRobinTokens'),
-    robinStatefulSession: boolOpt('robinStatefulSession'),
+    robinStatefulSession: boolOpt('robinStatefulSession') ?? (protocol === 'robin' ? true : undefined),
     robinQuotaTelemetry: boolOpt('robinQuotaTelemetry'),
     robinIdleShadow: boolOpt('robinIdleShadow'),
     ...robinTimeouts,

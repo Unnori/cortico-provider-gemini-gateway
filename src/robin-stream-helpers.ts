@@ -62,7 +62,22 @@ export function routingReceipt(observation: RobinRoutingObservation): RobinAttem
   };
 }
 
+/** Total generation budget for Robin streams unless `robinTimeoutMs` overrides it. */
+export const ROBIN_DEFAULT_GENERATION_TIMEOUT_MS = 180_000;
+/** Temporary long-writing budget armed from the WebUI; process-local and never persisted. */
+export const ROBIN_LONG_GRACE_TIMEOUT_MS = 600_000;
+
+export function resolveRobinGenerationTimeoutMs(
+  options: { robinTimeoutMs?: number },
+  longGrace = false,
+): number {
+  return longGrace
+    ? ROBIN_LONG_GRACE_TIMEOUT_MS
+    : (options.robinTimeoutMs ?? ROBIN_DEFAULT_GENERATION_TIMEOUT_MS);
+}
+
 export interface RobinIdleTimeoutOverrides {
+  robinTimeoutMs?: number;
   robinFirstProgressTimeoutMs?: number;
   robinCompletedGraceMs?: number;
   robinTextIdleTimeoutMs?: number;
@@ -72,6 +87,7 @@ export interface RobinIdleTimeoutOverrides {
 }
 
 export interface ResolvedRobinStreamTimeouts {
+  timeoutMs?: number;
   firstProgressTimeoutMs?: number;
   completedGraceMs?: number;
   textIdleTimeoutMs?: number;
@@ -97,6 +113,7 @@ export function resolveRobinStreamTimeouts(
   mode: { strict: boolean; acceptRoutedOutput: boolean },
 ): ResolvedRobinStreamTimeouts {
   const base = {
+    timeoutMs: resolveRobinGenerationTimeoutMs(options),
     ...(options.robinFirstProgressTimeoutMs !== undefined ? { firstProgressTimeoutMs: options.robinFirstProgressTimeoutMs } : {}),
     ...(options.robinCompletedGraceMs !== undefined ? { completedGraceMs: options.robinCompletedGraceMs } : {}),
   };

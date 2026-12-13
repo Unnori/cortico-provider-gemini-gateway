@@ -1,48 +1,138 @@
 import { maskEmail } from './redact.ts';
 import { record } from './state.ts';
 
-interface Waiter {
+export const MAX_GATEWAY_CONCURRENCY = 3;
+
+export function normalizeMaxConcurrency(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 1;
+  return Math.max(1, Math.min(MAX_GATEWAY_CONCURRENCY, Math.trunc(value)));
+}
+
+interface SemaphoreWaiter {
+  limit: number;
   grant: () => void;
 }
 
-/** An abortable FIFO lock. Callers hold it through stream finalization and cleanup. */
-export class SerialQueue {
-  private locked = false;
-  private readonly waiting = new Set<Waiter>();
+/**
+ * An abortable FIFO counting semaphore.
+ * - `limit <= 1` acts as an exclusive lock (waits for `active === 0` and blocks concurrent entries).
+ * - `limit > 1` permits up to `limit` concurrent holders while preserving FIFO fairness behind any queued waiter.
+ * - `release()` is strictly idempotent and callers hold it through stream finalization and cleanup.
+ */
+export class ConcurrencySemaphore {
+  private active = 0;
+  private exclusiveActive = false;
+  private readonly waiting = new Set<SemaphoreWaiter>();
+  private readonly defaultLimit: () => number;
 
-  async acquire(signal?: AbortSignal): Promise<() => void> {
+  constructor(maxConcurrency: number | (() => number) = 1) {
+    this.defaultLimit = typeof maxConcurrency === 'function'
+      ? () => normalizeMaxConcurrency(maxConcurrency())
+      : () => normalizeMaxConcurrency(maxConcurrency);
+  }
+
+  get activeCount(): number {
+    return this.active;
+  }
+
+  get waitingCount(): number {
+    return this.waiting.size;
+  }
+
+  private canGrant(limit: number): boolean {
+    if (this.exclusiveActive) return false;
+    if (limit <= 1) return this.active === 0;
+    return this.active < limit;
+  }
+
+  private drain(): void {
+    while (this.waiting.size > 0) {
+      const next = this.waiting.values().next().value;
+      if (!next || !this.canGrant(next.limit)) break;
+      this.waiting.delete(next);
+      this.active += 1;
+      if (next.limit <= 1) this.exclusiveActive = true;
+      next.grant();
+    }
+  }
+
+  async acquire(signal?: AbortSignal, maxConcurrency?: number): Promise<() => void> {
     signal?.throwIfAborted();
-    if (!this.locked) {
-      this.locked = true;
-      return this.release();
+    const limit = normalizeMaxConcurrency(maxConcurrency ?? this.defaultLimit());
+    if (this.waiting.size === 0 && this.canGrant(limit)) {
+      this.active += 1;
+      if (limit <= 1) this.exclusiveActive = true;
+      return this.createRelease(limit <= 1);
     }
     return new Promise((resolve, reject) => {
       const abort = () => {
         this.waiting.delete(waiter);
+        this.drain();
         reject(signal?.reason);
       };
-      const waiter: Waiter = { grant: () => {
-        signal?.removeEventListener('abort', abort);
-        resolve(this.release());
-      } };
+      const waiter: SemaphoreWaiter = {
+        limit,
+        grant: () => {
+          signal?.removeEventListener('abort', abort);
+          resolve(this.createRelease(limit <= 1));
+        },
+      };
       this.waiting.add(waiter);
       signal?.addEventListener('abort', abort, { once: true });
     });
   }
 
-  private release(): () => void {
+  private createRelease(wasExclusive: boolean): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      const next = this.waiting.values().next().value;
-      if (next) {
-        this.waiting.delete(next);
-        next.grant();
-      } else {
-        this.locked = false;
-      }
+      this.active = Math.max(0, this.active - 1);
+      if (wasExclusive) this.exclusiveActive = false;
+      this.drain();
     };
+  }
+}
+
+/** An abortable FIFO lock (single-slot semaphore). Callers hold it through stream finalization and cleanup. */
+export class SerialQueue extends ConcurrencySemaphore {
+  constructor() {
+    super(1);
+  }
+}
+
+/** Per-key abortable FIFO serial lock that automatically evicts idle keys. */
+export class KeyedSerialQueue {
+  private readonly queues = new Map<string, SerialQueue>();
+
+  get size(): number {
+    return this.queues.size;
+  }
+
+  async acquire(key: string, signal?: AbortSignal): Promise<() => void> {
+    signal?.throwIfAborted();
+    let queue = this.queues.get(key);
+    if (!queue) {
+      queue = new SerialQueue();
+      this.queues.set(key, queue);
+    }
+    try {
+      const release = await queue.acquire(signal);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        release();
+        if (queue.activeCount === 0 && queue.waitingCount === 0 && this.queues.get(key) === queue) {
+          this.queues.delete(key);
+        }
+      };
+    } catch (error) {
+      if (queue.activeCount === 0 && queue.waitingCount === 0 && this.queues.get(key) === queue) {
+        this.queues.delete(key);
+      }
+      throw error;
+    }
   }
 }
 

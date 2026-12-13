@@ -812,6 +812,40 @@ function formatGrpcErrorDetail(grpcStatus: number, grpcMessage: string, operatio
   return base;
 }
 
+const activeSessionStreams = new WeakMap<http2.ClientHttp2Session, number>();
+const sharedHttp2Sessions = new WeakSet<http2.ClientHttp2Session>();
+
+/** Marks a `ClientHttp2Session` as shared so per-stream completion or cancellation never closes or destroys it. */
+export function markSharedHttp2Session(session: http2.ClientHttp2Session): void {
+  sharedHttp2Sessions.add(session);
+}
+
+function retainHttp2Session(session: http2.ClientHttp2Session): () => void {
+  const prev = activeSessionStreams.get(session) ?? 0;
+  if (prev > 0) {
+    // Concurrent streams detected on the same session; never tear down the shared session on single-stream exit.
+    sharedHttp2Sessions.add(session);
+  }
+  activeSessionStreams.set(session, prev + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = Math.max(0, (activeSessionStreams.get(session) ?? 1) - 1);
+    if (remaining === 0) activeSessionStreams.delete(session);
+    else activeSessionStreams.set(session, remaining);
+    if (remaining === 0 && !sharedHttp2Sessions.has(session)) {
+      // Node's Http2Session.destroy(err) marks `session.destroyed = true` synchronously, closes
+      // streams first, and emits the session 'error' on nextTick. Absorb trailing teardown errors
+      // on dedicated sessions even when `session.destroyed` is already true.
+      if (typeof session.listenerCount === 'function' && session.listenerCount('error') === 0) {
+        session.on('error', () => {});
+      }
+      closeSessionGracefully(session);
+    }
+  };
+}
+
 function closeSessionGracefully(session: http2.ClientHttp2Session | undefined): void {
   if (!session || session.destroyed) return;
   const forceTimer = setTimeout(() => {
@@ -949,6 +983,11 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   options.signal?.throwIfAborted();
   const connector = options.connectHttp2 ?? connectHttp2;
   const session = await connector(origin, { signal: options.signal });
+  const releaseSession = retainHttp2Session(session);
+  if (options.signal?.aborted) {
+    releaseSession();
+    options.signal.throwIfAborted();
+  }
 
   // EOF, grace, idle, cancellation and wire errors record their own cause below.
   // The remaining successful local stop can only be the generation deadline.
@@ -1007,10 +1046,13 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     completedTimer = undefined;
     idleTimer = undefined;
     options.signal?.removeEventListener('abort', onAbort);
+    session.removeListener?.('error', onSessionError);
     try {
-      req?.close(normal ? http2.constants.NGHTTP2_NO_ERROR : http2.constants.NGHTTP2_CANCEL);
+      if (req && !req.closed && !req.destroyed) {
+        req.close(normal ? http2.constants.NGHTTP2_NO_ERROR : http2.constants.NGHTTP2_CANCEL);
+      }
     } catch { /* ignore */ }
-    closeSessionGracefully(session);
+    releaseSession();
     if (shadow && options.onIdleShadow) {
       try { options.onIdleShadow(shadow.finish(performance.now(), shadowEnd)); } catch { /* diagnostics only */ }
     }
@@ -1148,20 +1190,29 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
   };
 
-  session.on('error', err => {
+  const onSessionError = (err: Error) => {
     fail(new GatewayError(502, 'generation', { detail: `HTTP/2 connection failed: ${sanitizeUpstreamText(err.message, 160)}`, cause: err }));
-  });
+  };
+  session.on('error', onSessionError);
 
   const extraHeaders = copySafeGrpcHeaders(options.headers);
-  req = session.request({
-    ...extraHeaders,
-    ':method': 'POST',
-    ':path': path,
-    'content-type': 'application/grpc',
-    te: 'trailers',
-    'grpc-timeout': `${timeoutMs}m`,
-    'user-agent': extraHeaders['user-agent'] || `Gemini/${ROBIN_CLIENT_VERSION}`,
-  });
+  try {
+    req = session.request({
+      ...extraHeaders,
+      ':method': 'POST',
+      ':path': path,
+      'content-type': 'application/grpc',
+      te: 'trailers',
+      'grpc-timeout': `${timeoutMs}m`,
+      'user-agent': extraHeaders['user-agent'] || `Gemini/${ROBIN_CLIENT_VERSION}`,
+    });
+  } catch (err) {
+    stop(false);
+    throw new GatewayError(502, 'generation', {
+      detail: `HTTP/2 stream open failed: ${sanitizeUpstreamText(err instanceof Error ? err.message : String(err), 160)}`,
+      cause: err,
+    });
+  }
 
   timer = setTimeout(() => {
     if (options.keepPartialOnDeadline && sawVisibleText) {
@@ -1326,6 +1377,11 @@ async function unaryRobinGrpc(options: UnaryRobinGrpcOptions): Promise<{ payload
   options.signal?.throwIfAborted();
   const connector = options.connectHttp2 ?? connectHttp2;
   const session = await connector(origin, { signal: options.signal });
+  const releaseSession = retainHttp2Session(session);
+  if (options.signal?.aborted) {
+    releaseSession();
+    options.signal.throwIfAborted();
+  }
 
   return new Promise<{ payload: Buffer; fullUrl: string }>((resolve, reject) => {
     let settled = false;
@@ -1342,15 +1398,21 @@ async function unaryRobinGrpc(options: UnaryRobinGrpcOptions): Promise<{ payload
       settled = true;
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
+      session.removeListener?.('error', onSessionError);
       try {
-        req?.close(err ? http2.constants.NGHTTP2_CANCEL : http2.constants.NGHTTP2_NO_ERROR);
+        if (req && !req.closed && !req.destroyed) {
+          req.close(err ? http2.constants.NGHTTP2_CANCEL : http2.constants.NGHTTP2_NO_ERROR);
+        }
       } catch { /* ignore */ }
-      closeSessionGracefully(session);
+      releaseSession();
       if (err) reject(err);
       else resolve({ payload: payload!, fullUrl });
     };
 
     const onAbort = () => finish(options.signal?.reason ?? new Error('Aborted'));
+    const onSessionError = (err: Error) => {
+      finish(new GatewayError(502, options.operation, { detail: `HTTP/2 connection failed: ${sanitizeUpstreamText(err.message, 160)}`, cause: err }));
+    };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => {
       finish(new GatewayError(504, options.operation, { detail: `Robin ${options.operation} gRPC request timed out` }));
@@ -1375,20 +1437,26 @@ async function unaryRobinGrpc(options: UnaryRobinGrpcOptions): Promise<{ payload
       }
     };
 
-    session.on('error', err => {
-      finish(new GatewayError(502, options.operation, { detail: `HTTP/2 connection failed: ${sanitizeUpstreamText(err.message, 160)}`, cause: err }));
-    });
+    session.on('error', onSessionError);
 
     const extraHeaders = copySafeGrpcHeaders(options.headers);
-    req = session.request({
-      ...extraHeaders,
-      ':method': 'POST',
-      ':path': path,
-      'content-type': 'application/grpc',
-      te: 'trailers',
-      'grpc-timeout': `${timeoutMs}m`,
-      'user-agent': extraHeaders['user-agent'] || `Gemini/${ROBIN_CLIENT_VERSION}`,
-    });
+    try {
+      req = session.request({
+        ...extraHeaders,
+        ':method': 'POST',
+        ':path': path,
+        'content-type': 'application/grpc',
+        te: 'trailers',
+        'grpc-timeout': `${timeoutMs}m`,
+        'user-agent': extraHeaders['user-agent'] || `Gemini/${ROBIN_CLIENT_VERSION}`,
+      });
+    } catch (err) {
+      finish(new GatewayError(502, options.operation, {
+        detail: `HTTP/2 stream open failed: ${sanitizeUpstreamText(err instanceof Error ? err.message : String(err), 160)}`,
+        cause: err,
+      }));
+      return;
+    }
 
     req.on('response', inspectHeaders);
     req.on('trailers', inspectHeaders);
@@ -1862,8 +1930,14 @@ export async function uploadRobinAttachments(options: UploadRobinAttachmentsOpti
   options.signal?.throwIfAborted();
   const connector = options.connectHttp2 ?? connectHttp2;
   const session = await connector(expectedOrigin.origin, { signal: options.signal });
+  const releaseSession = retainHttp2Session(session);
+  if (options.signal?.aborted) {
+    releaseSession();
+    options.signal.throwIfAborted();
+  }
   let sessionError: Error | undefined;
-  session.on('error', err => { sessionError = err; });
+  const onSessionError = (err: Error) => { sessionError = err; };
+  session.on('error', onSessionError);
 
   try {
     const results: RobinUploadedAttachment[] = [];
@@ -1933,7 +2007,8 @@ export async function uploadRobinAttachments(options: UploadRobinAttachmentsOpti
     }
     return results;
   } finally {
-    closeSessionGracefully(session);
+    session.removeListener?.('error', onSessionError);
+    releaseSession();
   }
 }
 

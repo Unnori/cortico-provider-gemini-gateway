@@ -18,10 +18,18 @@ import {
   type GatewayPresetId,
 } from '../options.ts';
 import type { AccountQuotaOption, QuotaBarMode, QuotaSnapshot } from '../quota.ts';
+import { MAX_GATEWAY_CONCURRENCY, normalizeMaxConcurrency } from '../queue.ts';
 import type { QuotaHistoryPeriod, QuotaHistoryResponse } from '../quota-history.ts';
 import { planTierRank } from '../robin-models.ts';
 import type { GatewayProtocol } from '../shim.ts';
-import { httpUrl, isTestFastCutArmed, record, setTestFastCutArmed } from '../state.ts';
+import {
+  httpUrl,
+  isLongGraceArmed,
+  isTestFastCutArmed,
+  record,
+  setLongGraceArmed,
+  setTestFastCutArmed,
+} from '../state.ts';
 import {
   inputCapabilities,
   MODEL_SETTINGS_PANEL,
@@ -68,6 +76,15 @@ export function preservedConnectionOptions(
   }
   for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow', 'robinStatefulSession', 'robinQuotaTelemetry'] as const) {
     if (typeof rawOptions[key] === 'boolean') preserved[key] = rawOptions[key];
+  }
+  const rawConcurrency = rawOptions.maxConcurrency;
+  if (
+    typeof rawConcurrency === 'number'
+    && Number.isInteger(rawConcurrency)
+    && rawConcurrency >= 2
+    && rawConcurrency <= MAX_GATEWAY_CONCURRENCY
+  ) {
+    preserved.maxConcurrency = rawConcurrency;
   }
   return preserved;
 }
@@ -133,9 +150,15 @@ export interface GatewayPanelState {
   quotaEndpoint: string;
   proxyUrl: string;
   temporaryChat: boolean;
+  /** Configured concurrency limit (1 = off / serial default, 2-3 = optional concurrency). */
+  maxConcurrency: number;
+  /** True when Robin stateful session continuation is active (forces effective concurrency back to 1). */
+  robinStatefulSession: boolean;
   authEnabled: boolean;
   /** Process-local TEST switch (fast-cut); never persisted, resets to `false` on host restart. */
   testFastCut: boolean;
+  /** Process-local long-writing grace switch (600s); never persisted, resets to `false` on restart. */
+  longGrace: boolean;
 }
 
 export interface GatewayTestResult {
@@ -173,8 +196,11 @@ function asGatewayState(entry: LLMProviderEntry, authEnabled: boolean): GatewayP
     quotaEndpoint: cfg.quotaEndpoint ?? '',
     proxyUrl: cfg.proxyUrl ?? '',
     temporaryChat: cfg.temporaryChat ?? !isOfficialGemini,
+    maxConcurrency: normalizeMaxConcurrency(cfg.maxConcurrency),
+    robinStatefulSession: cfg.protocol === 'robin' && cfg.robinStatefulSession !== false,
     authEnabled,
     testFastCut: isTestFastCutArmed(),
+    longGrace: isLongGraceArmed(),
   };
 }
 
@@ -410,8 +436,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             throw new Error(en ? 'Invalid Robin stateful session setting' : '无效的 Robin 同会话续接设置');
           }
           const options: Record<string, unknown> = { ...entry.options };
-          if (enabled) options.robinStatefulSession = true;
-          else delete options.robinStatefulSession;
+          options.robinStatefulSession = enabled;
           const next: LLMProviderEntry = { ...entry, options };
           configuration(next);
           host.save(name, next);
@@ -536,6 +561,16 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const control = host.instance(name).control as GatewayInstanceControl;
           return asGatewayState(entry, control.oauth.authEnabled(entry));
         }
+        if (method === 'long-grace') {
+          // Temporary long-writing mode: process-local only, never persisted. A host restart or
+          // extension reload restores the default 180s generation budget.
+          if (typeof raw.armed !== 'boolean') {
+            throw new Error(en ? 'Invalid long-grace flag' : '无效的长文本宽限开关参数');
+          }
+          setLongGraceArmed(raw.armed);
+          const control = host.instance(name).control as GatewayInstanceControl;
+          return asGatewayState(entry, control.oauth.authEnabled(entry));
+        }
         if (method === 'apply-preset') {
           const presetId = raw.preset;
           if (presetId !== 'robin' && presetId !== 'official' && presetId !== 'gemini' && presetId !== 'rpc') {
@@ -579,6 +614,22 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           if (raw.protocol !== undefined) nextOptions.protocol = raw.protocol;
           if (raw.authMode !== undefined) nextOptions.authMode = raw.authMode;
           if (raw.temporaryChat !== undefined) nextOptions.temporaryChat = raw.temporaryChat;
+          if (raw.maxConcurrency !== undefined) {
+            if (
+              typeof raw.maxConcurrency !== 'number'
+              || !Number.isInteger(raw.maxConcurrency)
+              || raw.maxConcurrency < 1
+              || raw.maxConcurrency > MAX_GATEWAY_CONCURRENCY
+            ) {
+              throw new Error(
+                en
+                  ? `Option maxConcurrency must be an integer between 1 and ${MAX_GATEWAY_CONCURRENCY}`
+                  : `并发上限必须是 1 到 ${MAX_GATEWAY_CONCURRENCY} 之间的整数`,
+              );
+            }
+            if (raw.maxConcurrency <= 1) delete nextOptions.maxConcurrency;
+            else nextOptions.maxConcurrency = raw.maxConcurrency;
+          }
           if (raw.proxyUrl !== undefined) {
             if (typeof raw.proxyUrl !== 'string') throw new Error('Option proxyUrl must be a string');
             const normalizedProxy = parseProxyUrlInput(raw.proxyUrl);

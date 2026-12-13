@@ -115,6 +115,7 @@ export interface AccountRuntimeInfo {
   userStatus?: RobinUserStatus;
   quota?: QuotaSnapshot;
   cooldownUntil?: number;
+  cooldownSetAt?: number;
   cooldownReason?: string;
   authInvalid?: boolean;
   authInvalidReason?: string;
@@ -132,6 +133,7 @@ interface AccountRuntimeState {
   plan?: { plan?: string; userTier?: string; expiresAt: number };
   quota?: QuotaSnapshot;
   cooldownUntil?: number;
+  cooldownSetAt?: number;
   cooldownReason?: string;
   consecutiveDowngrades?: number;
   lastDowngradeAt?: number;
@@ -263,6 +265,7 @@ export class GatewayControl {
     if (!rt?.cooldownUntil) return undefined;
     if (rt.cooldownUntil <= now) {
       rt.cooldownUntil = undefined;
+      rt.cooldownSetAt = undefined;
       rt.cooldownReason = undefined;
       return undefined;
     }
@@ -427,6 +430,7 @@ export class GatewayControl {
     ) {
       rt.authInvalid = undefined;
       rt.cooldownUntil = undefined;
+      rt.cooldownSetAt = undefined;
       rt.cooldownReason = undefined;
       rt.lastError = undefined;
       rt.quotaError = undefined;
@@ -445,6 +449,7 @@ export class GatewayControl {
       since: Date.now(),
     };
     rt.cooldownUntil = undefined;
+    rt.cooldownSetAt = undefined;
     rt.cooldownReason = undefined;
     rt.lastError = cleanReason;
   }
@@ -454,6 +459,7 @@ export class GatewayControl {
     if (!rt) return;
     rt.authInvalid = undefined;
     rt.cooldownUntil = undefined;
+    rt.cooldownSetAt = undefined;
     rt.cooldownReason = undefined;
     rt.lastError = undefined;
     rt.quotaError = undefined;
@@ -461,8 +467,10 @@ export class GatewayControl {
 
   markAccountCooldown(accountId: string, durationMs: number, reason: string): void {
     const rt = this.ensureRuntime(accountId);
-    const until = Date.now() + Math.max(1_000, durationMs);
+    const now = Date.now();
+    const until = now + Math.max(1_000, durationMs);
     rt.cooldownUntil = Math.max(rt.cooldownUntil ?? 0, until);
+    rt.cooldownSetAt = now;
     rt.cooldownReason = reason;
     rt.lastError = reason;
   }
@@ -575,16 +583,35 @@ export class GatewayControl {
     }
   }
 
-  clearAccountCooldown(accountId: string): void {
+  clearAccountCooldown(accountId: string, attemptStartedAt?: number): void {
     const rt = this.ensureRuntime(accountId);
+    const now = Date.now();
+    // Under concurrency, a slower stream started before a sibling recorded a fresh
+    // authInvalid or cooldown verdict must not wipe that newer failure state.
+    if (attemptStartedAt !== undefined) {
+      if (rt.authInvalid && rt.authInvalid.since > attemptStartedAt) {
+        rt.lastUsedAt = now;
+        return;
+      }
+      if (
+        rt.cooldownUntil
+        && rt.cooldownUntil > now
+        && rt.cooldownSetAt !== undefined
+        && rt.cooldownSetAt > attemptStartedAt
+      ) {
+        rt.lastUsedAt = now;
+        return;
+      }
+    }
     rt.authInvalid = undefined;
     rt.cooldownUntil = undefined;
+    rt.cooldownSetAt = undefined;
     rt.cooldownReason = undefined;
     rt.consecutiveDowngrades = 0;
     rt.lastDowngradeAt = undefined;
     rt.lastDowngradeIsQuota = undefined;
     rt.lastError = undefined;
-    rt.lastUsedAt = Date.now();
+    rt.lastUsedAt = now;
   }
 
   recordAccountError(accountId: string, message: string): void {

@@ -5,6 +5,7 @@ import type { QuotaHistoryPeriod, QuotaHistoryResponse } from '../quota-history.
 import { maskEmail } from '../redact.ts';
 import { robinTierContextHint } from '../robin-tier.ts';
 import type { GatewayProtocol } from '../shim.ts';
+import { svgIcon } from './icons.ts';
 import { modelSettingsPanel } from './model-panel.ts';
 import { broadcastPanelSync, subscribePanelSync, type PanelSyncEvent } from './panel-sync.ts';
 import { createQuotaHistoryView } from './quota-chart.ts';
@@ -1801,42 +1802,108 @@ const gatewayPanel: WebUiPanel = {
       ],
       onChange: value => void saveOptions({ authMode: value as AuthMode }),
     });
-    const authModeField = ui.field(t('认证模式', 'Auth mode'), authModeSelect);
-    const tempCheck = ui.checkbox(t('启用无痕会话标志 (temporary_chat)', 'Send temporary_chat flag'), {
+    authModeSelect.setAttribute('aria-label', t('认证模式', 'Auth mode'));
+    const authModeHead = ui.h('div', 'ggw-adv-field-head');
+    authModeHead.append(ui.h('span', 'ggw-adv-field-label', t('认证模式', 'Auth mode')));
+    const authModeField = ui.h('div', 'ggw-adv-field');
+    authModeField.append(authModeHead, authModeSelect);
+
+    const maxConcurrencySelect = ui.select({
+      options: [
+        { value: '1', label: t('关闭 · 串行 1（默认）', 'Off · Serial 1 (Default)') },
+        { value: '2', label: t('开启 · 2 并发（按需）', 'Enabled · 2 concurrent (Optional)') },
+        { value: '3', label: t('开启 · 3 并发（上限）', 'Enabled · 3 concurrent (Max)') },
+      ],
+      onChange: value => void saveOptions({ maxConcurrency: Number(value) }),
+    });
+    maxConcurrencySelect.setAttribute('aria-label', t('多请求并发上限', 'Concurrent requests'));
+    const maxConcurrencyBadge = ui.h('span', 'ggw-tag', t('默认关闭', 'Off'));
+    const maxConcurrencyHead = ui.h('div', 'ggw-adv-field-head');
+    maxConcurrencyHead.append(
+      ui.h('span', 'ggw-adv-field-label', t('多请求并发上限', 'Concurrent requests')),
+      maxConcurrencyBadge,
+    );
+    const maxConcurrencyHint = ui.h('p', 'ggw-desc');
+    const maxConcurrencyField = ui.h('div', 'ggw-adv-field');
+    maxConcurrencyField.append(maxConcurrencyHead, maxConcurrencySelect, maxConcurrencyHint);
+
+    const advGrid = ui.h('div', 'ggw-adv-grid');
+    advGrid.append(authModeField, maxConcurrencyField);
+    const advSelects = ui.h('div', 'ggw-adv-selects');
+    advSelects.append(advGrid);
+
+    const makeOptionSwitchRow = (opts: {
+      title: string;
+      desc: string;
+      badge?: { text: string; tone?: '' | 'primary' | 'warn' | 'bad' };
+      tooltip?: string;
+      diag?: boolean;
+      dangerDesc?: boolean;
+      onChange: (checked: boolean) => void;
+    }) => {
+      const row = ui.h('div', opts.diag ? 'ggw-option-row is-diag' : 'ggw-option-row');
+      if (opts.tooltip) row.title = opts.tooltip;
+      const main = ui.h('div', 'ggw-option-main');
+      const head = ui.h('div', 'ggw-option-head');
+      head.append(ui.h('span', 'ggw-option-title', opts.title));
+      if (opts.badge) {
+        head.append(ui.h('span', opts.badge.tone ? `ggw-tag ${opts.badge.tone}` : 'ggw-tag', opts.badge.text));
+      }
+      main.append(head, ui.h('p', opts.dangerDesc ? 'ggw-option-desc is-danger' : 'ggw-option-desc', opts.desc));
+
+      const input = ui.h('input', 'connection-switch');
+      input.type = 'checkbox';
+      input.setAttribute('role', 'switch');
+      input.setAttribute('aria-label', opts.title);
+      input.addEventListener('change', () => opts.onChange(input.checked), { signal });
+
+      const ctrl = ui.h('div', 'ggw-option-control');
+      ctrl.append(input);
+      row.append(main, ctrl);
+      return { row, input };
+    };
+
+    const tempOpt = makeOptionSwitchRow({
+      title: t('无痕会话标志', 'Temporary chat flag'),
+      badge: { text: 'temporary_chat' },
+      desc: t(
+        '不写入上游网页对话记录；非官方模式的无状态并发依赖此项。',
+        'Avoids saving turns to upstream web history; required for stateless concurrency on non-official endpoints.',
+      ),
       onChange: () => void saveOptions(),
     });
 
+    // Process-local long-writing grace: temporary 600s budget, never persisted.
+    const longGraceOpt = makeOptionSwitchRow({
+      title: t('长文本宽限模式', 'Long-writing grace'),
+      badge: { text: t('临时 · 600s', 'Temporary · 600s'), tone: 'warn' },
+      desc: t(
+        '本进程 Robin 单轮预算提升至 600s，不落盘，重启即恢复默认 180s。',
+        'Raises the Robin per-turn budget to 600s for this process only; not persisted and resets to 180s on restart.',
+      ),
+      tooltip: t(
+        '用于长文写作等可能超过 180s 的单轮请求：开启后 Robin 单轮总生成预算临时提升到 600s，不写入配置，重启或重载扩展后自动关闭。',
+        'For long-form writing that may exceed 180s: raises the Robin per-turn generation budget to 600s. Process-local only; resets on restart/reload.',
+      ),
+      onChange: checked => void toggleLongGrace(checked),
+    });
+
     // TEST ONLY: process-local fast-cut arm. Never persisted; resets to off on host restart/reload.
-    const fastCutCheck = ui.checkbox(
-      t(
-        '完成宽限截断 50ms（测试功能，仅本进程生效）',
-        'Truncate completion grace to 50ms (test-only, process-local)',
+    const fastCutOpt = makeOptionSwitchRow({
+      title: t('完成宽限截断', 'Completion grace cutoff'),
+      badge: { text: t('仅限测试 · 25ms', 'TEST ONLY · 25ms'), tone: 'bad' },
+      desc: t(
+        '强制 25ms 截断并禁用游标等待，仅排查复现用，不落盘，日常请勿开启。',
+        'Forces a 25ms cutoff and disables cursor grace for diagnostics only. Process-local; leave off for normal use.',
       ),
-      {
-        title: t(
-          '仅供排查测试，稳定性低于 Beta：开启后每次 Robin 流在 completed 后 50ms 收尾并禁用会话游标等待，仅当前宿主进程生效，重启或重载扩展后自动关闭。',
-          'For diagnostic testing only — less stable than Beta: closes each Robin stream 50ms after completed and disables session-cursor grace. Process-local only; resets on restart/reload.',
-        ),
-        onChange: checked => void toggleTestFastCut(checked),
-      },
-    );
-    const fastCutBadge = ui.h(
-      'span',
-      'ggw-tag bad',
-      t('仅限测试 · 稳定性低于 Beta', 'TEST ONLY · Below Beta'),
-    );
-    const fastCutRow = ui.h('div', 'ggw-fastcut-row');
-    fastCutRow.append(fastCutCheck.el, fastCutBadge);
-    const fastCutHint = ui.h(
-      'p',
-      'ggw-desc ggw-fastcut-note',
-      t(
-        '仅供排查复现使用，稳定性甚至不如 Beta 功能：会强制 completed_grace_ms=50 且关闭 session_cursor_grace_ms，可能导致状态化续接失效或未落账截断；不写入配置，重启即复位，日常使用请勿开启。',
-        'Strictly a diagnostic test switch — even less stable than Beta: forces completed_grace_ms=50 and disables session_cursor_grace_ms, which may break continuation or close turns before upstream commits. Not persisted (resets on restart); leave off for normal use.',
+      tooltip: t(
+        '仅供排查测试，稳定性低于正式功能：开启后每次 Robin 流在 completed 后默认 25ms 收尾（开关开启时可用环境变量 CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS 覆盖）并禁用会话游标等待，仅当前宿主进程生效，重启或重载扩展后自动关闭。',
+        'For diagnostic testing only — less stable than the normal feature: closes each Robin stream 25ms after completed by default (override via CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS while armed) and disables session-cursor grace. Process-local only; resets on restart/reload.',
       ),
-    );
-    const fastCutBox = ui.h('div', 'ggw-fastcut-box');
-    fastCutBox.append(fastCutRow, fastCutHint);
+      diag: true,
+      dangerDesc: true,
+      onChange: checked => void toggleTestFastCut(checked),
+    });
 
     const proxyUrlInput = ui.input({
       cls: 'mono',
@@ -1845,13 +1912,24 @@ const gatewayPanel: WebUiPanel = {
     });
     const proxyUrlField = ui.field(t('独立代理地址', 'Dedicated proxy URL'), proxyUrlInput);
 
-    const advancedDetails = ui.h('details', 'ggw-details');
-    advancedDetails.append(
-      ui.h('summary', '', t('高级连接选项', 'Advanced connection options')),
-      authModeField,
-      tempCheck.el,
-      fastCutBox,
+    const advancedDetails = ui.h('details', 'ggw-fold');
+    const advancedSummary = ui.h('summary', '');
+    if (typeof document !== 'undefined') {
+      advancedSummary.append(svgIcon(document, 'nori-caret-right', 13, 'ggw-fold-caret'));
+    }
+    const advancedTail = ui.h('span', 'ggw-fold-tail');
+    advancedSummary.append(
+      ui.h('span', 'ggw-fold-label', t('高级连接选项', 'Advanced connection options')),
+      advancedTail,
     );
+    const advancedBody = ui.h('div', 'ggw-adv-body');
+    advancedBody.append(
+      advSelects,
+      tempOpt.row,
+      longGraceOpt.row,
+      fastCutOpt.row,
+    );
+    advancedDetails.append(advancedSummary, advancedBody);
 
     const testRow = ui.rowbar();
     const testBtn = ui.button(t('测试连接', 'Test connection'), {
@@ -1876,7 +1954,82 @@ const gatewayPanel: WebUiPanel = {
     let saving = false;
     let currentProtocol: GatewayPanelState['protocol'] = 'robin';
     let currentOfficial = false;
+    let currentTemporaryChat = true;
+    let currentMaxConcurrency = 1;
+    let currentRobinStatefulSession = false;
+    let currentLongGrace = false;
+    let currentTestFastCut = false;
     let lastSavedProxyUrl = '';
+
+    function updateAdvancedSummaryTail(concurrencyPill?: { text: string; tone: 'ok' | 'warn' }) {
+      const pills: HTMLElement[] = [];
+      if (concurrencyPill) {
+        pills.push(ui.h('span', `ggw-tag ${concurrencyPill.tone}`, concurrencyPill.text));
+      }
+      if (currentProtocol === 'robin' && currentLongGrace) {
+        pills.push(ui.h('span', 'ggw-tag warn', t('宽限 600s', '600s grace')));
+      }
+      if (currentProtocol === 'robin' && currentTestFastCut) {
+        pills.push(ui.h('span', 'ggw-tag bad', t('测试截断', 'Fast-cut')));
+      }
+      advancedTail.replaceChildren(...pills);
+    }
+
+    function updateConcurrencyHint() {
+      const configured = Math.max(1, Math.min(3, Math.trunc(currentMaxConcurrency || 1)));
+      maxConcurrencySelect.value = String(configured);
+      maxConcurrencyBadge.classList.remove('warn', 'ok', 'bad');
+      if (configured <= 1) {
+        maxConcurrencyBadge.textContent = t('默认关闭', 'Off');
+        maxConcurrencyHint.textContent = t(
+          '默认串行；仅多群或多会话并行调用时按需选 2 或 3。',
+          'Serial by default; choose 2 or 3 only for parallel chats.',
+        );
+        updateAdvancedSummaryTail();
+        return;
+      }
+      if (currentOfficial) {
+        const label = t(`并发 ${configured}`, `${configured} concurrent`);
+        maxConcurrencyBadge.classList.add('ok');
+        maxConcurrencyBadge.textContent = label;
+        maxConcurrencyHint.textContent = t(
+          `已开启 ${configured} 路并发（官方 Gemini REST 天然无状态）。`,
+          `Up to ${configured} concurrent requests (Official Gemini REST is stateless).`,
+        );
+        updateAdvancedSummaryTail({ text: label, tone: 'ok' });
+        return;
+      }
+      if (currentProtocol === 'robin' && currentRobinStatefulSession) {
+        const label = t('已回落串行 1', 'Serial fallback');
+        maxConcurrencyBadge.classList.add('warn');
+        maxConcurrencyBadge.textContent = label;
+        maxConcurrencyHint.textContent = t(
+          `已设上限 ${configured}，因开启「同会话增量续接」自动回落串行 1；如需并发请先在下方关闭续接。`,
+          `Limit ${configured} falls back to serial 1 while "Stateful continuation" is on; disable it below to unlock concurrency.`,
+        );
+        updateAdvancedSummaryTail({ text: label, tone: 'warn' });
+        return;
+      }
+      if (!currentTemporaryChat) {
+        const label = t('已回落串行 1', 'Serial fallback');
+        maxConcurrencyBadge.classList.add('warn');
+        maxConcurrencyBadge.textContent = label;
+        maxConcurrencyHint.textContent = t(
+          `已设上限 ${configured}，因关闭无痕会话标志自动回落串行 1。`,
+          `Limit ${configured} falls back to serial 1 while temporary_chat is off.`,
+        );
+        updateAdvancedSummaryTail({ text: label, tone: 'warn' });
+        return;
+      }
+      const label = t(`并发 ${configured}`, `${configured} concurrent`);
+      maxConcurrencyBadge.classList.add('warn');
+      maxConcurrencyBadge.textContent = label;
+      maxConcurrencyHint.textContent = t(
+        `已开启 ${configured} 路无状态并发；单账号并发会提高限流与风控风险。`,
+        `Up to ${configured} stateless concurrent requests; single-account concurrency raises rate-limit risk.`,
+      );
+      updateAdvancedSummaryTail({ text: label, tone: 'warn' });
+    }
 
     function modeDescription(protocol: GatewayPanelState['protocol'], isOfficialGemini: boolean): string {
       if (protocol === 'robin') return t('Robin HTTP/2 gRPC', 'Robin HTTP/2 gRPC');
@@ -1895,6 +2048,9 @@ const gatewayPanel: WebUiPanel = {
       const wasOpen = riskBanner.open;
       const summary = ui.h('summary', 'ggw-risk-summary');
       const lead = ui.h('span', 'ggw-risk-lead');
+      if (typeof document !== 'undefined') {
+        lead.append(svgIcon(document, 'nori-star-warning', 14, 'ggw-risk-icon'));
+      }
       lead.append(
         ui.h('span', 'ggw-risk-label', t('非官方 API 风险', 'Unofficial API risk')),
         ui.h('span', '', t('存在限流、停用或封禁风险，请勿绑定主力号', 'Suspension / ban risk; avoid primary accounts')),
@@ -1926,6 +2082,11 @@ const gatewayPanel: WebUiPanel = {
       updateRiskBanner(state);
       currentProtocol = state.protocol;
       currentOfficial = state.isOfficialGemini;
+      currentTemporaryChat = state.temporaryChat;
+      currentMaxConcurrency = state.maxConcurrency ?? 1;
+      currentRobinStatefulSession = state.robinStatefulSession === true;
+      currentLongGrace = state.longGrace === true;
+      currentTestFastCut = state.testFastCut === true;
       robinBtn.classList.toggle('primary', state.protocol === 'robin');
       officialBtn.classList.toggle('primary', state.isOfficialGemini);
       geminiBtn.classList.toggle('primary', state.protocol === 'gemini' && !state.isOfficialGemini);
@@ -1933,12 +2094,15 @@ const gatewayPanel: WebUiPanel = {
 
       authModeSelect.value = state.authMode;
       authModeField.hidden = state.isOfficialGemini;
-      tempCheck.setChecked(state.temporaryChat);
-      tempCheck.el.hidden = state.isOfficialGemini;
-      fastCutCheck.setChecked(state.testFastCut);
+      tempOpt.input.checked = state.temporaryChat;
+      tempOpt.row.hidden = state.isOfficialGemini;
+      longGraceOpt.input.checked = currentLongGrace;
+      longGraceOpt.row.hidden = state.protocol !== 'robin';
+      fastCutOpt.input.checked = currentTestFastCut;
       // Only meaningful for the Robin HTTP/2 gRPC stream; hide it elsewhere to avoid dead knobs.
-      fastCutBox.hidden = state.protocol !== 'robin';
-      advancedDetails.hidden = state.isOfficialGemini;
+      fastCutOpt.row.hidden = state.protocol !== 'robin';
+      updateConcurrencyHint();
+      advancedDetails.hidden = false;
       lastSavedProxyUrl = state.proxyUrl ?? '';
       proxyUrlInput.value = lastSavedProxyUrl;
 
@@ -2004,17 +2168,19 @@ const gatewayPanel: WebUiPanel = {
       }
     }
 
-    async function saveOptions(overrides: { authMode?: AuthMode } = {}): Promise<boolean> {
+    async function saveOptions(overrides: { authMode?: AuthMode; maxConcurrency?: number } = {}): Promise<boolean> {
       if (saving || signal.aborted) return false;
       saving = true;
       message.textContent = '';
       message.classList.remove('bad');
       try {
+        const nextMaxConcurrency = overrides.maxConcurrency ?? Number(maxConcurrencySelect.value || '1');
         const state = await ctx.invoke<GatewayPanelState>('save-options', [{
           name,
           protocol: currentProtocol,
           authMode: currentOfficial ? 'api-key' : (overrides.authMode ?? authModeSelect.value),
-          temporaryChat: currentOfficial ? false : tempCheck.checked,
+          temporaryChat: currentOfficial ? false : tempOpt.input.checked,
+          maxConcurrency: Number.isInteger(nextMaxConcurrency) ? nextMaxConcurrency : 1,
           proxyUrl: proxyUrlInput.value,
           ...(currentProtocol !== 'robin' && !currentOfficial ? { baseUrl: baseUrlInput.value } : {}),
         }]);
@@ -2042,6 +2208,33 @@ const gatewayPanel: WebUiPanel = {
       }
     }
 
+    async function toggleLongGrace(armed: boolean) {
+      if (saving || signal.aborted) return;
+      saving = true;
+      message.textContent = '';
+      message.classList.remove('bad');
+      try {
+        const next = await ctx.invoke<GatewayPanelState>('long-grace', [{ name, armed }]);
+        if (!signal.aborted) {
+          fill(next);
+          message.textContent = armed
+            ? t(
+              '已开启长文本宽限模式（600s，仅当前进程生效、不写入配置，重启即复位）。',
+              'Long-writing grace mode armed (600s, process-local, not persisted; resets on restart).',
+            )
+            : t('已恢复默认 180s 生成预算。', 'Default 180s generation budget restored.');
+        }
+      } catch (err) {
+        if (!signal.aborted) {
+          longGraceOpt.input.checked = !armed;
+          message.textContent = err instanceof Error ? err.message : String(err);
+          message.classList.add('bad');
+        }
+      } finally {
+        saving = false;
+      }
+    }
+
     async function toggleTestFastCut(armed: boolean) {
       if (saving || signal.aborted) return;
       saving = true;
@@ -2053,14 +2246,14 @@ const gatewayPanel: WebUiPanel = {
           fill(next);
           message.textContent = armed
             ? t(
-              '已开启【仅限测试｜稳定性低于 Beta】50ms 完成宽限截断（仅当前进程生效、不写入配置，重启即复位）。',
-              'Armed [TEST ONLY | Below Beta] 50ms completion cutoff (process-local, not persisted; resets on restart).',
+              '已开启【仅限测试｜稳定性较低】完成宽限截断（默认 25ms，环境变量可覆盖；仅当前进程生效、不写入配置，重启即复位）。',
+              'Armed [TEST ONLY | Experimental] completion cutoff (25ms default, env-overridable; process-local, not persisted; resets on restart).',
             )
             : t('已恢复默认完成宽限。', 'Default completion grace restored.');
         }
       } catch (err) {
         if (!signal.aborted) {
-          fastCutCheck.setChecked(!armed);
+          fastCutOpt.input.checked = !armed;
           message.textContent = err instanceof Error ? err.message : String(err);
           message.classList.add('bad');
         }
@@ -2092,6 +2285,14 @@ const gatewayPanel: WebUiPanel = {
         testBtn.disabled = false;
       }
     }
+
+    subscribePanelSync((ev: PanelSyncEvent) => {
+      if (ev.instanceName !== name || signal.aborted) return;
+      if (ev.kind === 'robin-session') {
+        currentRobinStatefulSession = ev.enabled;
+        updateConcurrencyHint();
+      }
+    }, signal);
 
     // Return mount() immediately after skeleton build; fetch gateway state asynchronously.
     void load();

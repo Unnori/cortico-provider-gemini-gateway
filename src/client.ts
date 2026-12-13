@@ -15,7 +15,15 @@ import {
   OFFICIAL_INLINE_HISTORY_SOFT_LIMIT_BYTES,
   pruneHistoricalInlineMedia,
 } from './media-history.ts';
-import { GatewayError, inspectHttpError, isRobinTermsError, SerialQueue, sleepAbortable } from './queue.ts';
+import {
+  ConcurrencySemaphore,
+  GatewayError,
+  inspectHttpError,
+  isRobinTermsError,
+  KeyedSerialQueue,
+  normalizeMaxConcurrency,
+  sleepAbortable,
+} from './queue.ts';
 import {
   isRobinGrpcRoute,
   resolveRobinAttachmentMime,
@@ -42,7 +50,9 @@ import {
   findLatestMediaBatchStart,
   findPlainTextResyncOffset,
   longestCommonPrefix,
+  resolveRobinGenerationTimeoutMs,
   resolveRobinStreamTimeouts,
+  ROBIN_LONG_GRACE_TIMEOUT_MS,
   RobinAttemptTracker,
   shouldHoldRobinCannedCandidate,
   type RobinAttemptRouting,
@@ -53,7 +63,7 @@ import {
   type GatewayEvent, type GatewayProtocol, type GeminiChunk, type GeminiPart, type GeminiRequest,
   type ToolCallRepairStrategy, type UploadAttachment,
 } from './shim.ts';
-import { httpUrl, isTestFastCutArmed, record } from './state.ts';
+import { httpUrl, isLongGraceArmed, isTestFastCutArmed, record } from './state.ts';
 
 export {
   classifyRobinCannedRejection,
@@ -69,8 +79,8 @@ export interface GatewayAuthProvider {
   selectAccounts?: (model?: string, signal?: AbortSignal) => string[] | Promise<string[]>;
   isAccountCoolingDown?: (accountId: string) => boolean;
   isAccountStickyHealthy?: (accountId: string, model?: string) => boolean;
-  accessTokenFor?: (accountId: string, force?: boolean) => Promise<string>;
-  onAccountSuccess?: (accountId: string, preserveHardStatus?: boolean) => void;
+  accessTokenFor?: (accountId: string, force?: boolean, failedToken?: string) => Promise<string>;
+  onAccountSuccess?: (accountId: string, preserveHardStatus?: boolean, attemptStartedAt?: number) => void;
   onAccountFailure?: (accountId: string, status: number | null, detail?: string) => void;
   onAccountDowngrade?: (accountId: string, detail: string) => void;
 }
@@ -89,6 +99,8 @@ export interface GatewayClientOptions {
   authHeader?: string;
   authPrefix?: string;
   temporaryChat?: boolean;
+  /** Optional concurrency limit (1 = serial default; 2-3 allowed only for stateless temporary chats or Official Gemini REST). */
+  maxConcurrency?: number;
   historyMedia?: HistoryMediaMode;
   uploadAttachment?: UploadAttachment;
   deleteConversation?: (conversationId: string) => Promise<void>;
@@ -121,6 +133,7 @@ export interface GatewayClientOptions {
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
   onCleanupError?: (error: unknown) => void;
   proxyUrl?: string;
+  robinTimeoutMs?: number;
   robinFirstProgressTimeoutMs?: number;
   robinIdleShadow?: boolean;
   onRobinIdleShadow?: (sample: RobinIdleSample) => void;
@@ -153,6 +166,8 @@ export interface GatewayStreamOptions {
   onAttempt?: (attempt: GatewayAttempt) => void;
   session?: RobinSessionDescriptor;
   onSessionCandidate?: (handle: RobinSessionCommitHandle) => void;
+  /** True when the caller (e.g. CustomGeminiProvider) already holds `acquireSessionLock(session.sessionKey)`. */
+  sessionLockHeld?: boolean;
 }
 
 function endpoint(base: string, route: string): URL {
@@ -179,14 +194,27 @@ const ROBIN_STATEFUL_CURSOR_GRACE_MS = 6_000;
 
 /**
  * TEST-ONLY fast-cut hook, armed either by the WebUI advanced-connection toggle (process-local) or
- * by env `CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT=1`. When active every Robin stream closes 50ms after
- * `completed: true` and the session-cursor grace is dropped, so a turn can end before Robin commits
- * it. It exists solely to reproduce an upstream billing/accounting discrepancy for a bug report; it
- * is intentionally absent from the persisted config schema, `describe.json` and the marketplace UI.
+ * by env `CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT=1`. When active every Robin stream closes 25ms after
+ * `completed: true` (`CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS` overrides the value while armed) and
+ * the session-cursor grace is dropped, so a turn can end before Robin commits it. It exists solely to reproduce an
+ * upstream billing/accounting discrepancy for a bug report; it is intentionally absent from the
+ * persisted config schema, `describe.json` and the marketplace UI.
  */
 const TEST_FAST_CUT_ENV = 'CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT';
-const TEST_FAST_CUT_GRACE_MS = 50;
+export const TEST_FAST_CUT_GRACE_ENV = 'CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS';
+export const TEST_FAST_CUT_GRACE_MS = 25;
+const TEST_FAST_CUT_MAX_GRACE_MS = 60_000;
 let testFastCutAnnounced = false;
+let longGraceAnnounced = false;
+
+/** Resolve the test-only fast-cut grace from env; unset/invalid values keep the 25ms default. */
+export function resolveTestFastCutGraceMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[TEST_FAST_CUT_GRACE_ENV]?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return TEST_FAST_CUT_GRACE_MS;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed)) return TEST_FAST_CUT_GRACE_MS;
+  return Math.min(parsed, TEST_FAST_CUT_MAX_GRACE_MS);
+}
 
 class RobinTransientError extends GatewayError {
   constructor(status: number, detail: string) {
@@ -214,7 +242,8 @@ class RobinContinuationFallbackError extends Error {
 }
 
 export class GatewayClient {
-  private readonly queue = new SerialQueue();
+  private readonly queue = new ConcurrencySemaphore();
+  private readonly sessionLocks = new KeyedSerialQueue();
   private readonly request: typeof fetch;
   private readonly h2Connector: Http2Connector;
   private readonly protocol: GatewayProtocol;
@@ -241,26 +270,56 @@ export class GatewayClient {
   }
 
   isRobinStatefulSessionEnabled(): boolean {
-    return typeof this.options.robinStatefulSession === 'function'
-      ? Boolean(this.options.robinStatefulSession())
-      : Boolean(this.options.robinStatefulSession);
+    const enabled = typeof this.options.robinStatefulSession === 'function'
+      ? this.options.robinStatefulSession()
+      : this.options.robinStatefulSession;
+    return this.protocol === 'robin' && enabled !== false;
+  }
+
+  get configuredMaxConcurrency(): number {
+    return normalizeMaxConcurrency(this.options.maxConcurrency);
+  }
+
+  isTemporaryChatEnabled(): boolean {
+    return this.options.temporaryChat ?? true;
+  }
+
+  resolveEffectiveConcurrency(): number {
+    const configured = this.configuredMaxConcurrency;
+    if (configured <= 1) return 1;
+    // Official Gemini REST API is inherently stateless (presets set temporaryChat: false).
+    if (this.protocol === 'gemini' && isOfficialGeminiBaseUrl(this.base)) {
+      return configured;
+    }
+    // Strict anti-cross-talk gate: only stateless temporary chats may exceed concurrency 1.
+    if (this.isTemporaryChatEnabled() && !this.isRobinStatefulSessionEnabled()) {
+      return configured;
+    }
+    return 1;
+  }
+
+  acquireSessionLock(sessionKey: string, signal?: AbortSignal): Promise<() => void> {
+    return this.sessionLocks.acquire(sessionKey, signal);
   }
 
   get sessionCache(): RobinSessionCache {
     return this.robinSessions;
   }
 
-  private async headers(force: boolean, accountId?: string): Promise<Headers> {
+  private async headers(force: boolean, accountId?: string, failedToken?: string): Promise<{ headers: Headers; token?: string }> {
     const headers = this.options.resolveHeaders
       ? new Headers(this.options.resolveHeaders())
       : new Headers(this.options.headers);
+    let token: string | undefined;
     if (this.options.auth && (!this.options.auth.enabled || this.options.auth.enabled())) {
-      const token = accountId && this.options.auth.accessTokenFor
-        ? await this.options.auth.accessTokenFor(accountId, force)
+      token = accountId && this.options.auth.accessTokenFor
+        ? (force && failedToken
+          ? await this.options.auth.accessTokenFor(accountId, force, failedToken)
+          : await this.options.auth.accessTokenFor(accountId, force))
         : await this.options.auth.accessToken(force);
       headers.set(this.options.authHeader ?? 'Authorization', `${this.options.authPrefix ?? 'Bearer '}${token}`);
     }
-    return headers;
+    return { headers, token };
   }
 
   private upload(headers: Headers, signal: AbortSignal): UploadAttachment | undefined {
@@ -402,10 +461,18 @@ export class GatewayClient {
 
     const now = Date.now();
     this.pruneRobinAttachmentCache(now);
+    // Keep every resolved blobId in a request-local map so concurrent cache eviction or 401 clears
+    // on another stream can never cause a missing-entry crash when rewriting this request's parts.
+    const resolvedBlobs = new Map<string, { blobId: string; mimeType: string }>();
     const toUpload: { cacheKey: string; data: Buffer; mimeType: string }[] = [];
     const seenUploadKeys = new Set<string>();
     for (const candidate of keptList) {
-      if (this.robinAttachmentCache.has(candidate.cacheKey) || seenUploadKeys.has(candidate.cacheKey)) continue;
+      if (resolvedBlobs.has(candidate.cacheKey) || seenUploadKeys.has(candidate.cacheKey)) continue;
+      const cached = this.robinAttachmentCache.get(candidate.cacheKey);
+      if (cached && cached.expiresAt > now) {
+        resolvedBlobs.set(candidate.cacheKey, { blobId: cached.blobId, mimeType: cached.mimeType });
+        continue;
+      }
       seenUploadKeys.add(candidate.cacheKey);
       toUpload.push({ cacheKey: candidate.cacheKey, data: candidate.bytes, mimeType: candidate.mimeType! });
     }
@@ -419,11 +486,9 @@ export class GatewayClient {
       });
       const expiresAt = Date.now() + ROBIN_UPLOAD_CACHE_TTL_MS;
       for (let i = 0; i < toUpload.length; i++) {
-        this.robinAttachmentCache.set(toUpload[i].cacheKey, {
-          blobId: uploaded[i].blobId,
-          mimeType: uploaded[i].mimeType,
-          expiresAt,
-        });
+        const entry = { blobId: uploaded[i].blobId, mimeType: uploaded[i].mimeType };
+        resolvedBlobs.set(toUpload[i].cacheKey, entry);
+        this.robinAttachmentCache.set(toUpload[i].cacheKey, { ...entry, expiresAt });
       }
       this.pruneRobinAttachmentCache();
     }
@@ -446,8 +511,11 @@ export class GatewayClient {
             : (candidate.mimeType.startsWith('image/') ? 'oversized or excess image omitted' : 'oversized or excess attachment omitted');
           return { text: `[Attachment omitted: ${reason}]` };
         }
-        const cached = this.robinAttachmentCache.get(candidate.cacheKey)!;
-        return { fileData: { fileUri: cached.blobId, mimeType: cached.mimeType } };
+        const resolved = resolvedBlobs.get(candidate.cacheKey);
+        if (!resolved) {
+          throw new GatewayError(502, 'attachment upload', { detail: 'Missing resolved Robin attachment blob ID' });
+        }
+        return { fileData: { fileUri: resolved.blobId, mimeType: resolved.mimeType } };
       });
 
     const rewritten: GeminiRequest = {
@@ -526,6 +594,7 @@ export class GatewayClient {
     strict = false,
     acceptRoutedOutput = false,
     session?: { plan: RobinSessionPlan; fallbackFrom?: string },
+    temporaryChat = this.isTemporaryChatEnabled(),
   ): AsyncGenerator<GeminiChunk> {
     const startedAt = performance.now();
     const thinkingCfg = record(input.generationConfig?.thinkingConfig);
@@ -545,10 +614,10 @@ export class GatewayClient {
       ? await toRobinContinuationRequest(
         prepared.request,
         prepared.uploader,
-        this.options.temporaryChat ?? true,
+        temporaryChat,
         { hasTools: hasDeclaredTools },
       )
-      : await toRobinRequest(prepared.request, prepared.uploader, this.options.temporaryChat ?? true);
+      : await toRobinRequest(prepared.request, prepared.uploader, temporaryChat);
     signal.throwIfAborted();
     const attachments: RobinUploadedAttachment[] = (prompt.query.attachments ?? [])
       .map(att => ({ blobId: att.id, mimeType: canonicalMime(att.mimeType) }))
@@ -659,12 +728,20 @@ export class GatewayClient {
     });
 
     const streamTimeouts = resolveRobinStreamTimeouts(this.options, { strict, acceptRoutedOutput });
+    if (isLongGraceArmed()) {
+      streamTimeouts.timeoutMs = ROBIN_LONG_GRACE_TIMEOUT_MS;
+      if (!longGraceAnnounced) {
+        longGraceAnnounced = true;
+        console.info(`[gemini-gateway] long-writing grace armed: Robin generation budget ${ROBIN_LONG_GRACE_TIMEOUT_MS}ms (process-local, resets on restart)`);
+      }
+    }
     const testFastCut = isTestFastCutArmed() || process.env[TEST_FAST_CUT_ENV] === '1';
     if (testFastCut) {
-      streamTimeouts.completedGraceMs = TEST_FAST_CUT_GRACE_MS;
+      const fastCutGraceMs = resolveTestFastCutGraceMs();
+      streamTimeouts.completedGraceMs = fastCutGraceMs;
       if (!testFastCutAnnounced) {
         testFastCutAnnounced = true;
-        console.warn(`[gemini-gateway] TEST fast-cut armed: completed grace forced to ${TEST_FAST_CUT_GRACE_MS}ms, session-cursor grace disabled (TEST ONLY, may drop the turn before Robin commits it)`);
+        console.warn(`[gemini-gateway] TEST fast-cut armed: completed grace forced to ${fastCutGraceMs}ms (env ${TEST_FAST_CUT_GRACE_ENV} optional), session-cursor grace disabled (TEST ONLY, may drop the turn before Robin commits it)`);
       }
     }
     const expectedContinuationCid = session?.plan.mode === 'continue'
@@ -686,7 +763,7 @@ export class GatewayClient {
       thinking: includeThoughts,
       reasoningEffort,
       overrideModeCategory,
-      temporaryChat: this.options.temporaryChat ?? true,
+      temporaryChat,
       ...(session?.plan.mode === 'continue' ? { continuation: session.plan.continuation } : {}),
       signal,
       ...streamTimeouts,
@@ -1015,10 +1092,21 @@ export class GatewayClient {
   }
 
   async *stream(input: GeminiRequest, options: GatewayStreamOptions = {}): AsyncGenerator<GeminiChunk> {
-    const release = await this.queue.acquire(options.signal);
+    const route = this.resolveGenerationRoute();
+    const useRobinGrpc = this.protocol === 'robin' && isRobinGrpcRoute(route) && !this.options.encodeRequest && !this.options.decodeEvent;
+    const temporaryChat = this.isTemporaryChatEnabled();
+    const sessionDescriptor = options.session;
+    const statefulEnabled = useRobinGrpc
+      && this.isRobinStatefulSessionEnabled()
+      && Boolean(sessionDescriptor && !sessionDescriptor.diagnostic);
+    const effectiveConcurrency = this.resolveEffectiveConcurrency();
+    // Strict lock ordering: per-sessionKey serial lock -> global semaphore, avoiding deadlocks and slot starvation.
+    const releaseSession = statefulEnabled && sessionDescriptor && !options.sessionLockHeld
+      ? await this.sessionLocks.acquire(sessionDescriptor.sessionKey, options.signal)
+      : undefined;
+    let releaseQueue: (() => void) | undefined;
     try {
-      const route = this.resolveGenerationRoute();
-      const useRobinGrpc = this.protocol === 'robin' && isRobinGrpcRoute(route) && !this.options.encodeRequest && !this.options.decodeEvent;
+      releaseQueue = await this.queue.acquire(options.signal, effectiveConcurrency);
       const acceptRoutedOutput = useRobinGrpc && this.options.acceptRoutedOutput === true;
       const strict = this.protocol === 'robin' && this.options.strictModelRouting === true && !acceptRoutedOutput;
       if (strict && !useRobinGrpc) {
@@ -1034,17 +1122,18 @@ export class GatewayClient {
             : toRpcRequest
       );
       const decode = this.options.decodeEvent ?? decodeGatewayEvent;
-      const deadline = AbortSignal.timeout(300_000);
+      // Robin may spend several minutes thinking on very large contexts; keep the outer cleanup
+      // deadline above the inner generation budget so it never preempts `streamRobinGrpc`.
+      const generationTimeoutMs = this.protocol === 'robin'
+        ? resolveRobinGenerationTimeoutMs(this.options, isLongGraceArmed())
+        : 300_000;
+      const deadline = AbortSignal.timeout(this.protocol === 'robin' ? generationTimeoutMs + 300_000 : generationTimeoutMs);
       const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
       const authActive = Boolean(this.options.auth && (!this.options.auth.enabled || this.options.auth.enabled()));
       const selectedIds = authActive && this.options.auth?.selectAccounts
         ? await this.options.auth.selectAccounts(input.model, signal)
         : [];
       const accountCandidates: (string | undefined)[] = selectedIds.length > 0 ? [...selectedIds] : [undefined];
-      const sessionDescriptor = options.session;
-      const statefulEnabled = useRobinGrpc
-        && this.isRobinStatefulSessionEnabled()
-        && Boolean(sessionDescriptor && !sessionDescriptor.diagnostic);
       const thinkingCfg = record(input.generationConfig?.thinkingConfig);
       const sessionThinkingLevel = resolveRobinMode(
         input.model,
@@ -1097,6 +1186,7 @@ export class GatewayClient {
         let body: string | undefined;
         let failoverToNext = false;
         let forceRefresh = false;
+        let failedTokenForRefresh: string | undefined;
         let refreshed401 = false;
         const sessionAccountKey = accountId ?? 'default';
         let forceColdForAccount = false;
@@ -1105,8 +1195,11 @@ export class GatewayClient {
         for (let attempt = 0; attempt < 4; attempt++) {
           signal.throwIfAborted();
           let headers: Headers;
+          let attemptToken: string | undefined;
           try {
-            headers = await this.headers(forceRefresh, accountId);
+            const resolved = await this.headers(forceRefresh, accountId, failedTokenForRefresh);
+            headers = resolved.headers;
+            attemptToken = resolved.token;
           } catch (error) {
             if (accountId && !signal.aborted) {
               this.options.auth?.onAccountFailure?.(
@@ -1169,7 +1262,7 @@ export class GatewayClient {
               }, accountId, allowDowngradeFailover, strict, acceptRoutedOutput, sessionPlan ? {
                 plan: sessionPlan,
                 ...(fallbackFromReason ? { fallbackFrom: fallbackFromReason } : {}),
-              } : undefined)) {
+              } : undefined, temporaryChat)) {
                 const holdTool = acceptRoutedOutput && (pending.length > 0
                   || chunk.candidates?.some(candidate => candidate.content?.parts.some(part => part.functionCall)));
                 if (strict || holdTool) pending.push(chunk);
@@ -1230,11 +1323,11 @@ export class GatewayClient {
                     Boolean(downgradedDetail),
                     readRouting?.().verification === 'confirmed',
                   );
-                  this.options.auth?.onAccountSuccess?.(accountId, true);
+                  this.options.auth?.onAccountSuccess?.(accountId, true, started);
                 } else if (downgradedDetail) {
                   this.options.auth?.onAccountDowngrade?.(accountId, downgradedDetail);
                 } else {
-                  this.options.auth?.onAccountSuccess?.(accountId);
+                  this.options.auth?.onAccountSuccess?.(accountId, false, started);
                 }
               }
               return;
@@ -1246,7 +1339,7 @@ export class GatewayClient {
                 mode: this.effectiveHistoryMedia,
                 maxInlineBytes: upload ? undefined : OFFICIAL_INLINE_HISTORY_SOFT_LIMIT_BYTES,
               });
-              body = requestJson(await encode(preparedInput, upload, this.options.temporaryChat ?? true));
+              body = requestJson(await encode(preparedInput, upload, temporaryChat));
             }
             signal.throwIfAborted();
             headers.set('Content-Type', headers.get('Content-Type') ?? 'application/json');
@@ -1301,7 +1394,7 @@ export class GatewayClient {
             const parts = robinFilter ? [...robinFilter.feed(parserTail), ...robinFilter.finish()] : parserTail;
             completed = true;
             yield { candidates: [{ ...(parts.length ? { content: { role: 'model', parts } } : {}), finishReason: finishReason ?? 'STOP' }] };
-            if (accountId) this.options.auth?.onAccountSuccess?.(accountId);
+            if (accountId) this.options.auth?.onAccountSuccess?.(accountId, false, started);
             return;
           } catch (error) {
             if (error instanceof GatewayError) status = error.status;
@@ -1312,6 +1405,7 @@ export class GatewayClient {
                 && !refreshed401 && authActive && !observed) {
               refreshed401 = true;
               forceRefresh = true;
+              failedTokenForRefresh = attemptToken;
               continue;
             }
             if (sessionPlan?.mode === 'continue' && sessionDescriptor && !observed && !signal.aborted && !forceColdForAccount) {
@@ -1477,7 +1571,8 @@ export class GatewayClient {
         if (!failoverToNext) break;
       }
     } finally {
-      release();
+      releaseQueue?.();
+      releaseSession?.();
     }
   }
 }

@@ -474,8 +474,11 @@ describe('WebUI non-blocking mount, converged polling, cached quota, and process
       authMode: 'oauth',
       authEnabled: true,
       temporaryChat: true,
+      maxConcurrency: 1,
+      robinStatefulSession: false,
       proxyUrl: '',
-      testFastCutArmed: false,
+      testFastCut: false,
+      longGrace: false,
     });
     await new Promise(resolve => setTimeout(resolve, 10));
 

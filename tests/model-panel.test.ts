@@ -55,10 +55,12 @@ class FakeElement {
   readonly classList = new FakeClassList();
   readonly children: FakeElement[] = [];
   readonly attributes = new Map<string, string>();
+  readonly dataset: Record<string, string> = {};
   readonly style: { cssText: string; margin: string } = { cssText: '', margin: '' };
   parent: FakeElement | null = null;
   textContent = '';
   hidden = false;
+  open = false;
   title = '';
   type = '';
   checked = false;
@@ -103,9 +105,29 @@ class FakeElement {
       if (typeof node === 'string') {
         this.textContent += node;
       } else {
+        if (node.parent) {
+          const idx = node.parent.children.indexOf(node);
+          if (idx >= 0) node.parent.children.splice(idx, 1);
+        }
         node.parent = this;
         this.children.push(node);
       }
+    }
+  }
+
+  before(...nodes: Array<FakeElement | string>): void {
+    const parent = this.parent;
+    if (!parent) return;
+    for (const node of nodes) {
+      if (typeof node === 'string') continue;
+      if (node.parent) {
+        const oldIdx = node.parent.children.indexOf(node);
+        if (oldIdx >= 0) node.parent.children.splice(oldIdx, 1);
+      }
+      const targetIdx = parent.children.indexOf(this);
+      if (targetIdx < 0) continue;
+      node.parent = parent;
+      parent.children.splice(targetIdx, 0, node);
     }
   }
 
@@ -899,7 +921,7 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     // Zero Unicode emoji in Robin option hints
     expect(list!.querySelectorAll('.ggw-option-desc').every(el => !el.textContent.includes('⚠'))).toBe(true);
 
-    // Toggle Beta stateful continuation ON -> invokes robin-session-save
+    // Toggle stateful continuation ON -> invokes robin-session-save
     switches[0].checked = true;
     switches[0].dispatchEvent(new Event('change'));
     await new Promise(resolve => setTimeout(resolve, 15));
@@ -942,5 +964,110 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     resolveInitial(makeSettings({ model: 'gemini-4-neon' }));
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(fx.root.querySelector('.ggw-model-label')?.textContent).toContain('gemini-4-neon');
+  });
+
+  it('hoists host Fetch Models bar above Model input and folds optional numeric generation parameters into a collapsed drawer', async () => {
+    const panelUrl = new URL('../src/webui/model-panel.ts', import.meta.url).href;
+    const { modelSettingsPanel } = await import(panelUrl) as {
+      modelSettingsPanel: { mount: (ctx: unknown) => Promise<void> };
+    };
+
+    const flow = new FakeElement('div', 'connection-flow');
+    const stepModel = new FakeElement('div', 'connection-step');
+    const secModel = new FakeElement('div', 'connection-section');
+    const bodyModel = new FakeElement('div', 'foldbody');
+
+    const modelField = new FakeElement('div', 'connection-field');
+    const hostModelInput = new FakeElement('input');
+    hostModelInput.type = 'text';
+    hostModelInput.value = 'gemini-4-neon';
+    modelField.append(hostModelInput);
+
+    const fetchRow = new FakeElement('div', 'rowbar connection-test');
+    fetchRow.append(new FakeElement('button', undefined, '获取模型列表'));
+
+    const reasoningField = new FakeElement('div', 'connection-field');
+    reasoningField.append(new FakeElement('select'));
+
+    const makeNumField = (initialValue: string) => {
+      const wrap = new FakeElement('div', 'connection-field');
+      const input = new FakeElement('input');
+      input.type = 'number';
+      input.value = initialValue;
+      wrap.append(input);
+      return { wrap, input };
+    };
+    const tempField = makeNumField('');
+    const maxTokensField = makeNumField('');
+    const outputNote = new FakeElement('div', 'msgline');
+    const contextField = makeNumField('1048576');
+    const windowNote = new FakeElement('div', 'msgline');
+
+    const imageToggleWrap = new FakeElement('div', 'connection-toggle');
+    const hostImageSwitch = new FakeElement('input', 'connection-switch');
+    hostImageSwitch.type = 'checkbox';
+    imageToggleWrap.append(hostImageSwitch);
+
+    bodyModel.append(
+      modelField,
+      fetchRow,
+      reasoningField,
+      tempField.wrap,
+      maxTokensField.wrap,
+      outputNote,
+      contextField.wrap,
+      windowNote,
+      imageToggleWrap,
+    );
+    secModel.append(bodyModel);
+    stepModel.append(secModel);
+
+    const stepCustom = new FakeElement('div', 'connection-step');
+    const root = new FakeElement('div');
+    stepCustom.append(root);
+    flow.append(stepModel, stepCustom);
+
+    const controller = new AbortController();
+    cleanups.push(() => controller.abort());
+    const invoke = vi.fn(async () => makeSettings({ model: 'gemini-4-neon', configuredContextWindow: 1048576 }));
+
+    await modelSettingsPanel.mount({
+      root,
+      ui: createMockUi(),
+      language: 'zh',
+      scope: { instance: 'gemini-main' },
+      signal: controller.signal,
+      invoke,
+      interval: () => {},
+      guardLeave: () => {},
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // 1. Fetch Models row is moved ahead of the Model input row.
+    expect(bodyModel.children[0]).toBe(fetchRow);
+    expect(bodyModel.children[1]).toBe(modelField);
+    expect(bodyModel.children[2]).toBe(reasoningField);
+
+    // 2. Optional numeric fields + sibling msgline notes are folded inside a collapsed drawer.
+    const advWrap = bodyModel.querySelector('.ggw-host-advanced');
+    expect(advWrap).toBeTruthy();
+    const advFold = advWrap!.querySelector('details.ggw-fold')!;
+    expect(advFold).toBeTruthy();
+    expect(advFold.open).toBe(false);
+    expect(advFold.querySelectorAll('input[type="number"]')).toHaveLength(3);
+    expect(advFold.querySelectorAll('.msgline')).toHaveLength(2);
+    // Numeric fields are no longer direct children of bodyModel.
+    expect(bodyModel.children.includes(tempField.wrap)).toBe(false);
+    expect(bodyModel.children.includes(contextField.wrap)).toBe(false);
+
+    // 3. Live "已自定义" badge tracks whether any numeric field has a value.
+    const advTail = advFold.querySelector('.ggw-fold-tail')!;
+    expect(advTail.querySelector('.ggw-tag')?.textContent).toBe('已自定义');
+    contextField.input.value = '';
+    contextField.input.dispatchEvent(new Event('change'));
+    expect(advTail.children).toHaveLength(0);
+    tempField.input.value = '0.7';
+    tempField.input.dispatchEvent(new Event('input'));
+    expect(advTail.querySelector('.ggw-tag')?.textContent).toBe('已自定义');
   });
 });

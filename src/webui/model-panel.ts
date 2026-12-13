@@ -1,6 +1,7 @@
 import type { WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 import type { HistoryMediaMode } from '../options.ts';
 import type { InputKind, ModelSettings } from './model-settings.ts';
+import { svgIcon } from './icons.ts';
 import { broadcastPanelSync, subscribePanelSync } from './panel-sync.ts';
 
 function formatObservedTime(iso: string | undefined): { short: string; full: string } | undefined {
@@ -111,12 +112,12 @@ export const modelSettingsPanel: WebUiPanel = {
       : zhHant
         ? '同會話增量續接'
         : '同会话增量续接';
-    const statefulBadgeText = 'Beta';
+    const statefulBadgeText = en ? 'Saves quota' : zhHant ? '省額' : '省额';
     const statefulHint = en
-      ? 'Reuses a temporary Robin session on append-only turns to save quota with zero web history; auto cold-rotates on drift, expiry, failover, or <=10% 5h quota.'
+      ? 'Reuses a temporary Robin session on append-only turns to save quota with zero web history (on by default); auto cold-rotates on drift, expiry, failover, or <=10% 5h quota. Turning it off sends the full context every turn.'
       : zhHant
-        ? '前綴與歷史嚴格只追加時復用無痕會話以命中熱快取省額，不留網頁紀錄；漂移、過期、切號或 5h ≤ 10% 時自動冷重建。'
-        : '前缀与历史严格只追加时复用无痕会话以命中热缓存省额，不留网页记录；漂移、过期、切号或 5h ≤ 10% 时自动冷重建。';
+        ? '前綴與歷史嚴格只追加時復用無痕會話以命中熱快取省額（預設開啟），不留網頁紀錄；漂移、過期、切號或 5h ≤ 10% 時自動冷重建。關閉後每輪均按完整上下文冷啟動。'
+        : '前缀与历史严格只追加时复用无痕会话以命中热缓存省额（默认开启），不留网页记录；漂移、过期、切号或 5h ≤ 10% 时自动冷重建。关闭后每轮均按完整上下文冷启动。';
     const telemetryTitle = en
       ? 'Local quota delta telemetry'
       : zhHant
@@ -166,6 +167,8 @@ export const modelSettingsPanel: WebUiPanel = {
     let syncingHostModel = false;
     let modelInputDebounce: ReturnType<typeof setTimeout> | undefined;
     const boundHostElements = new WeakSet<HTMLElement>();
+    const reorderedModelBodies = new WeakSet<HTMLElement>();
+    let refreshHostAdvancedBadge: (() => void) | undefined;
     let mutationChain: Promise<void> = Promise.resolve();
 
     function enqueueMutation(work: () => Promise<void>): Promise<void> {
@@ -174,19 +177,154 @@ export const modelSettingsPanel: WebUiPanel = {
       return next;
     }
 
-    function findHostControls(): { hostImageSwitch: HTMLInputElement | null; hostModelInput: HTMLInputElement | null } {
+    function findHostControls(): {
+      modelFoldBody: HTMLElement | null;
+      hostImageSwitch: HTMLInputElement | null;
+      hostModelInput: HTMLInputElement | null;
+    } {
       const flow = ctx.root.closest('.connection-flow');
-      if (!flow) return { hostImageSwitch: null, hostModelInput: null };
+      if (!flow) return { modelFoldBody: null, hostImageSwitch: null, hostModelInput: null };
       const hostImageSwitch = flow.querySelector<HTMLInputElement>(
         ':scope > .connection-step > .connection-section > .foldbody > .connection-toggle input.connection-switch[type="checkbox"]',
       );
-      const modelFoldBody = hostImageSwitch?.closest('.foldbody');
-      const hostModelInput = modelFoldBody
-        ? modelFoldBody.querySelector<HTMLInputElement>(':scope > .connection-field input[type="text"]')
+      const imageFoldBody = hostImageSwitch?.closest<HTMLElement>('.foldbody') ?? null;
+      const hostModelInput = imageFoldBody
+        ? imageFoldBody.querySelector<HTMLInputElement>(':scope > .connection-field input[type="text"]')
         : flow.querySelector<HTMLInputElement>(
             ':scope > .connection-step > .connection-section > .foldbody > .connection-field input[type="text"]',
           );
-      return { hostImageSwitch, hostModelInput };
+      const modelFoldBody = imageFoldBody ?? hostModelInput?.closest<HTMLElement>('.foldbody') ?? null;
+      return { modelFoldBody, hostImageSwitch, hostModelInput };
+    }
+
+    function scheduleHostRefresh(delayMs: number) {
+      if (syncingHostModel || ctx.signal.aborted) return;
+      if (modelInputDebounce !== undefined) {
+        clearTimeout(modelInputDebounce);
+        modelInputDebounce = undefined;
+      }
+      if (delayMs <= 0) {
+        queueMicrotask(() => { if (!ctx.signal.aborted) void refresh(); });
+        return;
+      }
+      modelInputDebounce = setTimeout(() => {
+        modelInputDebounce = undefined;
+        if (!ctx.signal.aborted) void refresh();
+      }, delayMs);
+    }
+
+    /**
+     * Progressively enhances the host `blocks.model` section (following gemini-enterprise):
+     * 1. Places the "Fetch models" bar at the top above the Model field so users load -> pick naturally.
+     * 2. Folds optional numeric generation parameters (temperature, max output tokens, context window)
+     *    into a collapsed-by-default disclosure drawer with a live "Custom" indicator.
+     */
+    function enhanceHostModelBlock(modelFoldBody: HTMLElement | null) {
+      if (!modelFoldBody || !modelFoldBody.children) return;
+      const directChildren = Array.from(modelFoldBody.children) as HTMLElement[];
+
+      // 1. Move "Fetch models" bar ahead of the Model input row.
+      const modelFieldRow = directChildren.find(
+        el => el.classList?.contains('connection-field') && Boolean(el.querySelector?.('input[type="text"]')),
+      );
+      const fetchRow = directChildren.find(
+        el => el.classList?.contains('rowbar') && el.classList?.contains('connection-test'),
+      );
+      if (
+        modelFieldRow
+        && fetchRow
+        && typeof modelFieldRow.before === 'function'
+        && !reorderedModelBodies.has(modelFoldBody)
+        && modelFoldBody.dataset?.ggwReordered !== '1'
+      ) {
+        reorderedModelBodies.add(modelFoldBody);
+        if (modelFoldBody.dataset) modelFoldBody.dataset.ggwReordered = '1';
+        modelFieldRow.before(fetchRow);
+      }
+
+      // 2. Fold optional numeric generation knobs (Temperature, Max output tokens, Context window).
+      if (!modelFoldBody.querySelector?.('.ggw-host-advanced')) {
+        const currentChildren = Array.from(modelFoldBody.children) as HTMLElement[];
+        const optionalNodes: HTMLElement[] = [];
+        let firstOptional: HTMLElement | null = null;
+        for (let i = 0; i < currentChildren.length; i++) {
+          const el = currentChildren[i];
+          const isNumericField = Boolean(
+            el.classList?.contains('connection-field') && el.querySelector?.('input[type="number"]'),
+          );
+          if (isNumericField) {
+            firstOptional ??= el;
+            optionalNodes.push(el);
+            const nextEl = currentChildren[i + 1];
+            if (nextEl?.classList?.contains('msgline')) {
+              optionalNodes.push(nextEl);
+              i++;
+            }
+          }
+        }
+        if (firstOptional && optionalNodes.length > 0 && typeof firstOptional.before === 'function') {
+          const wrap = ui.h('div', 'ggw-host-advanced');
+          const advFold = ui.h('details', 'ggw-fold');
+          const advSummary = ui.h('summary', '');
+          if (typeof document !== 'undefined') {
+            advSummary.append(svgIcon(document, 'nori-caret-right', 13, 'ggw-fold-caret'));
+          }
+          const advTail = ui.h('span', 'ggw-fold-tail');
+          advSummary.append(
+            ui.h(
+              'span',
+              'ggw-fold-label',
+              en ? 'Advanced generation parameters' : zhHant ? '進階生成參數' : '高级生成参数',
+            ),
+            advTail,
+          );
+          const advBody = ui.h('div', 'ggw-fold-body');
+          advBody.append(
+            ui.h(
+              'p',
+              'ggw-desc',
+              en
+                ? 'Optional temperature, max output tokens, and context window overrides. Blank fields use model defaults.'
+                : zhHant
+                  ? '溫度、最大輸出與上下文上限等可選覆寫；留空時沿用模型預設值。'
+                  : '温度、最大输出与上下文上限等可选覆写；留空时沿用模型默认值。',
+            ),
+          );
+          firstOptional.before(wrap);
+          for (const node of optionalNodes) advBody.append(node);
+          advFold.append(advSummary, advBody);
+          wrap.append(advFold);
+
+          const numericInputs = optionalNodes
+            .map(node => node.querySelector?.<HTMLInputElement>('input[type="number"]') ?? null)
+            .filter((el): el is HTMLInputElement => Boolean(el));
+          const updateCustomBadge = () => {
+            const hasAny = numericInputs.some(input => input.value.trim() !== '');
+            advTail.replaceChildren();
+            if (hasAny) {
+              advTail.append(
+                ui.h('span', 'ggw-tag primary', en ? 'Custom' : zhHant ? '已自訂' : '已自定义'),
+              );
+            }
+          };
+          refreshHostAdvancedBadge = updateCustomBadge;
+          for (const input of numericInputs) {
+            if (boundHostElements.has(input)) continue;
+            boundHostElements.add(input);
+            input.addEventListener('input', () => {
+              updateCustomBadge();
+              scheduleHostRefresh(180);
+            }, { signal: ctx.signal });
+            input.addEventListener('change', () => {
+              updateCustomBadge();
+              scheduleHostRefresh(0);
+            }, { signal: ctx.signal });
+          }
+          updateCustomBadge();
+        }
+      } else {
+        refreshHostAdvancedBadge?.();
+      }
     }
 
     function syncHostImageSwitch(enabled: boolean, notifyDraft = true) {
@@ -219,7 +357,8 @@ export const modelSettingsPanel: WebUiPanel = {
     }
 
     function bindHostControls() {
-      const { hostImageSwitch, hostModelInput } = findHostControls();
+      const { modelFoldBody, hostImageSwitch, hostModelInput } = findHostControls();
+      enhanceHostModelBlock(modelFoldBody);
       if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
         boundHostElements.add(hostImageSwitch);
         hostImageSwitch.addEventListener('change', () => {
@@ -235,23 +374,11 @@ export const modelSettingsPanel: WebUiPanel = {
       }
       if (hostModelInput && !boundHostElements.has(hostModelInput)) {
         boundHostElements.add(hostModelInput);
-        const scheduleRefresh = (delayMs: number) => {
-          if (syncingHostModel || ctx.signal.aborted) return;
-          if (modelInputDebounce !== undefined) {
-            clearTimeout(modelInputDebounce);
-            modelInputDebounce = undefined;
-          }
-          if (delayMs <= 0) {
-            queueMicrotask(() => { if (!ctx.signal.aborted) void refresh(); });
-            return;
-          }
-          modelInputDebounce = setTimeout(() => {
-            modelInputDebounce = undefined;
-            if (!ctx.signal.aborted) void refresh();
-          }, delayMs);
-        };
-        hostModelInput.addEventListener('input', () => scheduleRefresh(180), { signal: ctx.signal });
-        hostModelInput.addEventListener('change', () => scheduleRefresh(0), { signal: ctx.signal });
+        hostModelInput.addEventListener('input', () => scheduleHostRefresh(180), { signal: ctx.signal });
+        hostModelInput.addEventListener('change', () => {
+          refreshHostAdvancedBadge?.();
+          scheduleHostRefresh(0);
+        }, { signal: ctx.signal });
       }
     }
 
@@ -868,6 +995,8 @@ export const modelSettingsPanel: WebUiPanel = {
             paint(next, { skipPricingFields: jsonDirty || rateDirty });
             if (method === 'quota-telemetry-save') {
               broadcastPanelSync({ kind: 'telemetry', instanceName: name, enabled: next.robinQuotaTelemetry === true });
+            } else if (method === 'robin-session-save') {
+              broadcastPanelSync({ kind: 'robin-session', instanceName: name, enabled: next.robinStatefulSession === true });
             }
             status.textContent = en ? 'Connection draft updated (click Save below)' : '已更新端点草稿（请点击页面底部「保存」生效）';
             status.classList.remove('bad');

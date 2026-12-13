@@ -62,22 +62,141 @@
   display: grid;
   gap: 8px;
 }
-.ggw-fastcut-box {
-  display: grid;
-  gap: 4px;
+
+/* 渐进披露折叠抽屉（单层卡片 + 内嵌光学 SVG 旋转箭头，避免盒中盒嵌套） */
+.ggw-fold {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sheet);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
 }
-.ggw-fastcut-box[hidden] {
+.ggw-fold > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  cursor: pointer;
+  font: 500 12.5px/1.35 var(--sans);
+  color: var(--ink-soft);
+  user-select: none;
+}
+.ggw-fold > summary::-webkit-details-marker {
   display: none;
 }
-.ggw-fastcut-row {
-  display: flex;
+.ggw-fold > summary::marker {
+  content: "";
+}
+.ggw-fold > summary:hover {
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 3%, transparent);
+}
+.ggw-fold > summary:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--accent) 55%, transparent);
+  outline-offset: -2px;
+}
+.ggw-fold-caret {
+  flex: none;
+  color: var(--ink-dim);
+  transform-origin: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ggw-fold-caret {
+    transition: transform 0.16s ease, color 0.16s ease;
+  }
+}
+.ggw-fold[open] > summary {
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+.ggw-fold[open] > summary .ggw-fold-caret {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+.ggw-fold-label {
+  min-width: 0;
+}
+.ggw-fold-tail {
+  margin-left: auto;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  justify-content: flex-end;
+  gap: 5px;
 }
-.ggw-fastcut-note {
-  padding-left: 22px;
-  color: color-mix(in srgb, var(--danger) 70%, var(--ink-soft));
+.ggw-fold-tail:empty {
+  display: none;
+}
+.ggw-fold-body {
+  display: grid;
+  gap: 10px;
+  padding: 11px 12px;
+}
+
+/* Step 1 高级连接选项内部扁平分组（无内嵌边框盒） */
+.ggw-adv-body {
+  display: grid;
+}
+.ggw-adv-selects {
+  padding: 11px 12px;
+}
+.ggw-adv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: start;
+}
+.ggw-adv-grid:has(> .ggw-adv-field[hidden]) {
+  grid-template-columns: 1fr;
+}
+.ggw-adv-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.ggw-adv-field[hidden] {
+  display: none;
+}
+.ggw-adv-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+}
+.ggw-adv-field-label {
+  font: 600 12px/1.3 var(--sans);
+  color: var(--ink-soft);
+}
+.ggw-adv-field select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.ggw-adv-body > .ggw-option-row {
+  border-top: 1px solid var(--line);
+}
+.ggw-adv-body > .ggw-option-row.is-diag {
+  border-top: 1px dashed var(--line-2);
+}
+
+/* Step 4 宿主高级生成参数折叠容器 */
+.ggw-host-advanced {
+  width: 100%;
+  margin: 6px 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+.ggw-host-advanced *,
+.ggw-host-advanced *::before,
+.ggw-host-advanced *::after {
+  box-sizing: border-box;
+}
+.ggw-host-advanced .ggw-fold-body > .connection-field {
+  margin: 0;
+}
+.ggw-host-advanced .ggw-fold-body > .msgline:empty {
+  display: none;
 }
 
 .ggw-manual {
@@ -173,9 +292,14 @@
   gap: 6px;
   color: var(--ink);
 }
+.ggw-risk-icon {
+  color: var(--danger);
+  vertical-align: -0.15em;
+  vertical-align: calc(0.5cap - 0.5em - 0.02em);
+}
 .ggw-risk-label {
   font-weight: 600;
-  color: color-mix(in srgb, var(--danger) 80%, var(--ink));
+  color: color-mix(in oklab, var(--danger) 80%, var(--ink));
 }
 .ggw-risk-toggle {
   font-size: 11.5px;
@@ -680,9 +804,9 @@
   opacity: 0.42;
 }
 .ggw-qh-swatch {
-  width: 10px;
-  height: 3px;
-  border-radius: 99px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
   flex: none;
 }
 .ggw-qh-leg-name {
@@ -703,9 +827,9 @@
   letter-spacing: 0.01em;
 }
 .ggw-qh-plan.is-ultra {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
+  background: color-mix(in oklab, var(--accent) 10%, var(--sheet));
 }
 .ggw-qh-leg-delta {
   font-family: var(--mono);
@@ -723,7 +847,7 @@
   display: inline-block;
   width: 0;
   height: 10px;
-  border-left: 1.5px dashed var(--ok);
+  border-left: 1.5px dashed var(--ink-dim);
 }
 .ggw-qh-chart-wrap {
   width: 100%;
@@ -757,12 +881,22 @@
 }
 .ggw-qh-grid {
   stroke: var(--line);
-  stroke-width: 1;
+  stroke-width: 0.9;
+  stroke-opacity: 0.72;
+}
+.ggw-qh-grid.is-base {
+  stroke-opacity: 1;
 }
 .ggw-qh-grid-minor {
   stroke: var(--line-2);
-  stroke-width: 0.8;
-  stroke-dasharray: 2 3;
+  stroke-width: 0.75;
+  stroke-dasharray: 2 4;
+  stroke-opacity: 0.6;
+}
+.ggw-qh-xtick {
+  stroke: var(--line-strong);
+  stroke-width: 0.9;
+  stroke-opacity: 0.7;
 }
 .ggw-qh-axis {
   fill: var(--ink-dim);
@@ -779,52 +913,88 @@
   stroke: var(--line-strong);
   stroke-width: 1;
   stroke-dasharray: 2 3;
-  opacity: 0.8;
+  opacity: 0.75;
 }
 .ggw-qh-now-label {
-  fill: var(--ink-soft);
+  fill: var(--ink-dim);
   font-size: 9.5px;
   font-weight: 500;
   font-family: var(--sans);
 }
 .ggw-qh-reset-line {
-  stroke-width: 1.2;
-  stroke-dasharray: 3 3;
-  opacity: 0.72;
+  stroke-width: 1;
+  stroke-dasharray: 2.5 3.5;
+  opacity: 0.58;
 }
 .ggw-qh-reset-line.is-observed {
-  stroke-width: 1.5;
-  stroke-dasharray: 4 2.5;
-  opacity: 0.92;
+  stroke-width: 1.25;
+  stroke-dasharray: 3.5 2.5;
+  opacity: 0.78;
+}
+.ggw-qh-reset-tick {
+  opacity: 0.9;
 }
 .ggw-qh-reset-label {
   font-size: 9.5px;
   font-weight: 600;
-  font-family: var(--mono);
+  font-family: var(--sans);
+  letter-spacing: 0.01em;
 }
 .ggw-qh-area {
-  opacity: 0.1;
+  pointer-events: none;
 }
 .ggw-qh-line {
-  stroke-width: 2;
+  stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
+  pointer-events: none;
 }
 .ggw-qh-line-reset-jump {
-  stroke-width: 1.3;
-  stroke-dasharray: 3 3;
-  opacity: 0.55;
+  stroke-width: 1.15;
+  stroke-dasharray: 2 3;
+  opacity: 0.42;
+  pointer-events: none;
+}
+.ggw-qh-crosshair {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0;
+  pointer-events: none;
+}
+.ggw-qh-crosshair.is-visible {
+  opacity: 0.85;
+}
+.ggw-qh-hover-halo {
+  opacity: 0;
+  pointer-events: none;
+}
+.ggw-qh-hover-halo.is-visible {
+  opacity: 0.18;
+}
+.ggw-qh-latest-halo {
+  opacity: 0.18;
+  pointer-events: none;
 }
 .ggw-qh-node {
-  fill: var(--sheet);
-  stroke-width: 1.8;
+  stroke: var(--sheet);
+  stroke-width: 1.5;
+  opacity: 0;
+  pointer-events: none;
 }
-.ggw-qh-node.is-reset {
-  fill: var(--ok);
-  stroke-width: 1.6;
+.ggw-qh-node.is-latest {
+  opacity: 1;
 }
 .ggw-qh-node.is-active {
-  stroke-width: 2.6;
+  opacity: 1;
+  stroke-width: 1.9;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ggw-qh-node,
+  .ggw-qh-crosshair,
+  .ggw-qh-hover-halo {
+    transition: opacity 0.12s ease;
+  }
 }
 .ggw-qh-hit {
   cursor: pointer;
@@ -833,12 +1003,19 @@
   outline: none;
 }
 .ggw-qh-inspector {
-  min-height: 18px;
-  font: 500 11.5px/1.45 var(--mono);
+  min-height: 26px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--ink) 3.5%, transparent);
+  font: 500 11.5px/1.5 var(--mono);
   color: var(--ink-soft);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ggw-qh-inspector.is-hovering {
+  background: color-mix(in oklab, var(--accent) 9%, transparent);
+  color: var(--ink);
 }
 .ggw-qh-inspector[hidden] {
   display: none;
@@ -899,7 +1076,7 @@
   height: auto;
 }
 .ggw-qh-bar {
-  fill: color-mix(in srgb, var(--accent) 52%, var(--sheet));
+  fill: color-mix(in oklab, var(--accent) 52%, var(--sheet));
 }
 .ggw-qh-bar.is-peak {
   fill: var(--warn);
@@ -934,7 +1111,7 @@
   border-top: 1px dashed var(--line-2);
 }
 .ggw-qh-empty.bad {
-  color: color-mix(in srgb, var(--danger) 82%, var(--ink));
+  color: color-mix(in oklab, var(--danger) 82%, var(--ink));
 }
 .ggw-qh-empty[hidden] {
   display: none;
@@ -1080,6 +1257,9 @@
   gap: 12px;
   padding: 10px 12px;
 }
+.ggw-option-row[hidden] {
+  display: none;
+}
 .ggw-option-row + .ggw-option-row {
   border-top: 1px solid var(--line);
 }
@@ -1105,6 +1285,9 @@
   line-height: 1.45;
   color: var(--ink-soft);
 }
+.ggw-option-desc.is-danger {
+  color: color-mix(in oklab, var(--danger) 72%, var(--ink-soft));
+}
 .ggw-option-control {
   flex: none;
   padding-top: 1px;
@@ -1122,6 +1305,7 @@
 @container (max-width: 520px) {
   .ggw-quota-cards,
   .ggw-two-col,
+  .ggw-adv-grid,
   .ggw-pricing-grid,
   .ggw-qh-subgrid.is-two {
     grid-template-columns: 1fr;

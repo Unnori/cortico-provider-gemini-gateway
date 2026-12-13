@@ -139,7 +139,7 @@ export function modelSettings(
   const { accepts: _accepts, ...inputs } = inputCapabilities(entry, meta);
   const mirrorSubscriptionSpend = cfg.protocol === 'robin' ? cfg.mirrorSubscriptionSpend === true : null;
   const estimateRobinTokens = cfg.protocol === 'robin' ? cfg.estimateRobinTokens !== false : null;
-  const robinStatefulSession = cfg.protocol === 'robin' ? cfg.robinStatefulSession === true : null;
+  const robinStatefulSession = cfg.protocol === 'robin' ? cfg.robinStatefulSession !== false : null;
   const robinQuotaTelemetry = cfg.protocol === 'robin' ? cfg.robinQuotaTelemetry === true : null;
   const historyMedia: HistoryMediaMode = cfg.historyMedia ?? 'auto';
   const effectiveHistoryMedia = resolveEffectiveHistoryMedia(cfg.protocol, entry.baseUrl, cfg.historyMedia);

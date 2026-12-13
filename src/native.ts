@@ -515,6 +515,7 @@ export class CustomGeminiProvider extends BaseProvider {
       };
     });
     let sessionCommitHandle: RobinSessionCommitHandle | undefined;
+    let releaseSessionLock: (() => void) | undefined;
     try {
       const accepts = this.prepare(model);
       const historyMedia = this.client.effectiveHistoryMedia;
@@ -581,12 +582,18 @@ export class CustomGeminiProvider extends BaseProvider {
         }
       }
       const alwaysMintCallId = this.client.gatewayProtocol !== 'gemini';
+      // Hold the per-sessionKey lock across both stream execution and post-stream cursor commit/invalidation
+      // so a queued sibling request for the same sessionKey can never read a stale cursor before commit().
+      if (sessionDescriptor && !sessionDescriptor.diagnostic) {
+        releaseSessionLock = await this.client.acquireSessionLock(sessionDescriptor.sessionKey, options.signal);
+      }
       for await (const chunk of this.client.stream(input, {
         signal: options.signal,
         onAttempt: attempt => attempts.push(attempt),
         ...(sessionDescriptor ? {
           session: sessionDescriptor,
           onSessionCandidate: handle => { sessionCommitHandle = handle; },
+          ...(releaseSessionLock ? { sessionLockHeld: true } : {}),
         } : {}),
       })) {
         if (chunk.usageMetadata) nativeUsage = chunk.usageMetadata;
@@ -656,6 +663,8 @@ export class CustomGeminiProvider extends BaseProvider {
       }
       const body = error instanceof GatewayError ? error.body : '';
       throw new GenerationError(message, attemptsFor(null), snapshot, origin, status, body, { cause: error });
+    } finally {
+      releaseSessionLock?.();
     }
   }
 }

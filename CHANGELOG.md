@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 · Robin 无痕同会话增量续接转正、可选多并发与 WebUI 焕新
+
+🚀 基于本机 3 天真实额度遥测，**Robin 无痕同会话增量续接**正式转正并默认开启，同步带来可选多并发隔离、长文本宽限与 WebUI / 云纪手绘图标全面焕新：
+
+- **Robin 无痕同会话增量续接转正（默认开启，可显式退出）**：
+  - Robin 未配置 `robinStatefulSession` 时默认开启，可在 WebUI 或 `options.robinStatefulSession: false` 关闭（旧版关闭会删字段，升级后将按新默认开启，如需保持关闭请重新关闭写入 `false`）。
+  - **本机 3 天实测（327 完成轮 / 227 续接轮）**：热缓存命中轮（81/227，约 36%）单轮省额约 **86–90%**；整段合计节省约 **25%** 观测周额度增量（12-08 54.1% / 12-09 22.4% / 12-10 19.4% / 12-11 23.1%）；重复上下文上传减少约 **99.6%**，完成率 94.6% 与冷启动 94.3% 持平。已移除 Beta 徽标与相关表述。
+- **可选多并发支持（`options.maxConcurrency`，默认关闭 / 串行 1）**：
+  - WebUI「高级连接选项」与配置新增 `1`–`3` 并发上限（默认 `1` 不落盘，正常单宿主无需开启）；官方 Gemini REST 天然无状态放行，其余模式仅在 `temporaryChat: true` 且关闭「同会话增量续接」时放行，否则自动回落串行 `1`。
+  - 补齐 5 条防串隔离与竞态护栏：可取消 FIFO 信号量 `ConcurrencySemaphore`、按 `sessionKey` 串行锁覆盖至 `commit()/invalidate()`、附件缓存按 `accountId` 隔离、OAuth 同号刷新 single-flight 合流（含 `failedToken` 去重与重读合并）、冷却时间戳 `cooldownSetAt` 防旧流误清、HTTP/2 取消仅关单流 `NGHTTP2_CANCEL` 不毁共享 Session。
+- **WebUI 面板、额度折线图与云纪手绘图标焕新**：
+  - 「高级连接选项」重构为单层 `.ggw-fold` 抽屉 + 双列下拉 + 原生开关行；「4 模型与生成」将「获取模型列表」置顶，并将温度/最大输出/上下文上限默认收纳进「高级生成参数」抽屉（含 `已自定义` 胶囊）。
+  - 额度折线图取消常驻空心圆环，改为垂直渐隐面积填充、实心末端锚点、悬浮十字准星与不裁切 X 轴，重置标记升级为细虚线 + 顶部菱形与独立注释带。
+  - 应用内图标全量换为「云纪手绘 · 樱夜来信」双尺寸光学 SVG（7 对，`≤ 18px` 自动 `-mini`，移除旧 Phosphor 资产，风险条补 `nori-star-warning`），随包携带 `assets/icons/nori/LICENSE.txt` 并在 `ASSETS_LICENSE.md` 声明 `CC BY-NC-SA 4.0` 与源码 MIT 分层。
+- **Robin 长文本宽限与测试开关**：
+  - 默认单轮总预算保持 **180s**（可用 `robinTimeoutMs` 覆写），WebUI 新增进程内「长文本宽限模式」开关临时提至 **600s**（不落盘、重启复位）；完成宽限截断测试开关默认调至 **25ms**（支持 `CORTICO_GEMINI_GATEWAY_TEST_FAST_CUT_MS` 覆盖，不落盘）。
+
 ## 0.2.18 · 本地额度快照可视化、WebUI 零阻塞秒开与 Robin 稳态修复
 
 📊 新增高精度本地额度快照与多账号叠画趋势图，全面消除 WebUI 面板首帧阻塞，并合入社区 PR [#13](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/13) 与择优吸收 PR [#14](https://github.com/Unnori/cortico-provider-gemini-gateway/pull/14) 通用稳态修复（致谢 [@rtmhjx](https://github.com/rtmhjx)）：

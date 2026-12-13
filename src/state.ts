@@ -45,7 +45,7 @@ export function stringMap(value: unknown, name: string): Record<string, string> 
 
 /**
  * TEST-ONLY, process-local switch (never serialized). When armed it forces
- * `completedGraceMs = 50` and disables the session-cursor grace for every Robin stream, so a turn
+ * `completedGraceMs = 25` and disables the session-cursor grace for every Robin stream, so a turn
  * can be closed before Robin commits it — used to reproduce an upstream accounting discrepancy.
  * It lives in module memory on purpose: a host restart or extension reload resets it to `false`.
  */
@@ -58,5 +58,21 @@ export function setTestFastCutArmed(armed: boolean): boolean {
 
 export function isTestFastCutArmed(): boolean {
   return testFastCutArmed;
+}
+
+/**
+ * Process-local long-writing grace switch (never serialized). When armed it temporarily raises the
+ * Robin per-turn generation budget to 600s for long-form writing. It lives in module memory, so a
+ * host restart or extension reload resets it to `false`.
+ */
+let longGraceArmed = false;
+
+export function setLongGraceArmed(armed: boolean): boolean {
+  longGraceArmed = armed === true;
+  return longGraceArmed;
+}
+
+export function isLongGraceArmed(): boolean {
+  return longGraceArmed;
 }
 

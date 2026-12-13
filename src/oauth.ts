@@ -513,16 +513,20 @@ export class DesktopOAuth {
 
     if (previous) {
       const idx = accounts.findIndex(a => a.id === previous.id);
+      if (idx < 0) {
+        // Account was removed while refresh was in flight; never resurrect it on disk.
+        return raw.access_token;
+      }
+      const latest = accounts[idx];
       const updated: StoredAccountTokens = {
-        ...previous,
+        ...latest,
         profile: this.profile,
         accessToken: raw.access_token,
         refreshToken,
         expiresAt,
         ...(fetchedEmail ? { email: fetchedEmail } : {}),
       };
-      if (idx >= 0) accounts[idx] = updated;
-      else accounts.push(updated);
+      accounts[idx] = updated;
       nextPrimary ??= updated.id;
       updatedAccountId = updated.id;
     } else {
@@ -567,23 +571,32 @@ export class DesktopOAuth {
     return raw.access_token;
   }
 
-  async accessTokenFor(accountId: string, force = false): Promise<string> {
+  async accessTokenFor(accountId: string, force = false, failedToken?: string): Promise<string> {
     const inflight = this.refreshingByAccount.get(accountId);
     if (inflight) return inflight;
     const store = this.readStore();
     const account = store.accounts.find(a => a.id === accountId);
     if (!account) throw new Error('Complete desktop OAuth login for this endpoint first');
-    if (!force && account.expiresAt > Date.now() + 60_000) return account.accessToken;
+    const now = Date.now();
+    if (!force && account.expiresAt > now + 60_000) return account.accessToken;
+    // If a concurrent stream already rotated away from the 401 token, reuse the fresh token instead of refreshing twice.
+    if (force && failedToken && account.accessToken !== failedToken && account.expiresAt > now + 60_000) {
+      return account.accessToken;
+    }
     const promise = this.exchange({ grant_type: 'refresh_token', refresh_token: account.refreshToken }, account)
-      .finally(() => { this.refreshingByAccount.delete(accountId); });
+      .finally(() => {
+        if (this.refreshingByAccount.get(accountId) === promise) {
+          this.refreshingByAccount.delete(accountId);
+        }
+      });
     this.refreshingByAccount.set(accountId, promise);
     return promise;
   }
 
-  async accessToken(force = false): Promise<string> {
+  async accessToken(force = false, failedToken?: string): Promise<string> {
     const store = this.readStore();
     if (!store.primaryId) throw new Error('Complete desktop OAuth login for this endpoint first');
-    return this.accessTokenFor(store.primaryId, force);
+    return this.accessTokenFor(store.primaryId, force, failedToken);
   }
 
   private closePending(session: PendingSession | undefined): void {

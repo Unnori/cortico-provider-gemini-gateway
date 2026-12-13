@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GatewayClient } from '../src/client.ts';
+import {
+  GatewayClient,
+  resolveTestFastCutGraceMs,
+  TEST_FAST_CUT_GRACE_ENV,
+  TEST_FAST_CUT_GRACE_MS,
+} from '../src/client.ts';
 import { type GeminiRequest } from '../src/shim.ts';
 
 const baseUrl = 'http://gateway.test/';
@@ -188,5 +193,23 @@ describe('serialized gateway client', () => {
       message: expect.stringContaining('PERMISSION_DENIED'),
       body: expect.stringContaining('Permission denied on the service.'),
     });
+  });
+});
+
+describe('TEST-ONLY fast-cut grace', () => {
+  it.each([
+    ['unset', undefined, TEST_FAST_CUT_GRACE_MS],
+    ['empty', '', TEST_FAST_CUT_GRACE_MS],
+    ['integer', '40', 40],
+    ['zero', '0', 0],
+    ['padded integer', ' 15 ', 15],
+    ['negative', '-1', TEST_FAST_CUT_GRACE_MS],
+    ['fraction', '1.5', TEST_FAST_CUT_GRACE_MS],
+    ['text', 'abc', TEST_FAST_CUT_GRACE_MS],
+    ['oversized', '60001', 60_000],
+    ['unsafe integer', '99999999999999999999', TEST_FAST_CUT_GRACE_MS],
+  ])('resolves %s to %i ms', (_label, value, expected) => {
+    const env = value === undefined ? {} : { [TEST_FAST_CUT_GRACE_ENV]: value };
+    expect(resolveTestFastCutGraceMs(env)).toBe(expected);
   });
 });

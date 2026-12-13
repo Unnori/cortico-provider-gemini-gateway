@@ -761,15 +761,22 @@ describe('Robin stateful temporary-session continuation', () => {
     }
   });
 
-  it('defaults robinStatefulSession to off and wires Step 3 WebUI robin-session-save cleanly', async () => {
+  it('defaults robinStatefulSession to on, supports explicit opt-out, and wires Step 3 WebUI robin-session-save cleanly', async () => {
     const robinEntry: LLMProviderEntry = {
       kind: 'gemini-gateway',
       baseUrl: 'https://robinfrontend-pa.googleapis.com',
       spec: { model: 'gemini-4-neon', thinking: true },
       options: { protocol: 'robin', authMode: 'oauth', temporaryChat: true },
     };
-    expect(configuration(robinEntry).robinStatefulSession).toBeUndefined();
-    expect(modelSettings(robinEntry, undefined).robinStatefulSession).toBe(false);
+    expect(configuration(robinEntry).robinStatefulSession).toBe(true);
+    expect(modelSettings(robinEntry, undefined).robinStatefulSession).toBe(true);
+
+    const optOutEntry: LLMProviderEntry = {
+      ...robinEntry,
+      options: { ...robinEntry.options, robinStatefulSession: false },
+    };
+    expect(configuration(optOutEntry).robinStatefulSession).toBe(false);
+    expect(modelSettings(optOutEntry, undefined).robinStatefulSession).toBe(false);
 
     const officialEntry: LLMProviderEntry = {
       kind: 'gemini-gateway',
@@ -802,7 +809,11 @@ describe('Robin stateful temporary-session continuation', () => {
 
       const disabledRes = await ui.invoke!('model-settings', 'robin-session-save', [{ name: 'robin', enabled: false }]) as { robinStatefulSession: boolean };
       expect(disabledRes.robinStatefulSession).toBe(false);
-      expect('robinStatefulSession' in (savedEntry.options ?? {})).toBe(false);
+      expect(savedEntry.options?.robinStatefulSession).toBe(false);
+
+      const reenabledRes = await ui.invoke!('model-settings', 'robin-session-save', [{ name: 'robin', enabled: true }]) as { robinStatefulSession: boolean };
+      expect(reenabledRes.robinStatefulSession).toBe(true);
+      expect(savedEntry.options?.robinStatefulSession).toBe(true);
 
       // Rejects non-Robin protocol
       savedEntry = officialEntry;

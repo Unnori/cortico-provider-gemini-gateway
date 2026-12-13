@@ -355,6 +355,8 @@ export const GEMINI_GATEWAY = {
       get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
       get strictModelRouting() { return configuration(current()).strictModelRouting; },
       get historyMedia() { return configuration(current()).historyMedia; },
+      get temporaryChat() { return configuration(current()).temporaryChat; },
+      get maxConcurrency() { return configuration(current()).maxConcurrency; },
       get robinStatefulSession() { return configuration(current()).robinStatefulSession === true; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
@@ -379,13 +381,13 @@ export const GEMINI_GATEWAY = {
         },
         isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
         isAccountStickyHealthy: (accountId, model) => oauth.isAccountStickyHealthy(accountId, model),
-        accessTokenFor: (accountId, force) => {
+        accessTokenFor: (accountId, force, failedToken) => {
           oauth.refreshBundledConfig();
           oauth.setProxyUrl(configuration(current()).proxyUrl);
-          return oauth.auth.accessTokenFor(accountId, force);
+          return oauth.auth.accessTokenFor(accountId, force, failedToken);
         },
-        onAccountSuccess: (accountId, preserveHardStatus) => {
-          if (!preserveHardStatus) oauth.clearAccountCooldown(accountId);
+        onAccountSuccess: (accountId, preserveHardStatus, attemptStartedAt) => {
+          if (!preserveHardStatus) oauth.clearAccountCooldown(accountId, attemptStartedAt);
           const cur = current();
           const curCfg = configuration(cur);
           if (curCfg.protocol === 'robin' && (!preserveHardStatus || !oauth.auth.listAccounts().some(a => a.id === accountId && a.termsStatus === 'required'))) {

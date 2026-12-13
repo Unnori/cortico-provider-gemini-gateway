@@ -14,11 +14,11 @@ import { svgIcon } from './icons.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MAIN_CHART_W = 600;
-const MAIN_CHART_H = 200;
-const MAIN_PAD_L = 44;
+const MAIN_CHART_H = 224;
+const MAIN_PAD_L = 46;
 const MAIN_PAD_R = 16;
-const MAIN_PAD_T = 32;
-const MAIN_PAD_B = 26;
+const MAIN_PAD_T = 40;
+const MAIN_PAD_B = 30;
 const MAIN_PLOT_W = MAIN_CHART_W - MAIN_PAD_L - MAIN_PAD_R;
 const MIN_ZOOM_SPAN_5H_MS = 5 * 60_000;
 const MIN_ZOOM_SPAN_WEEKLY_MS = 30 * 60_000;
@@ -268,8 +268,8 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
   // Collapsible summary row: sleek 1-line header + concise live preview when collapsed.
   const summary = ui.h('summary', 'ggw-qh-summary');
   const summaryLead = ui.h('span', 'ggw-qh-title-wrap');
-  const caretIcon = svgIcon(doc, 'caret-right', 12, 'ggw-qh-caret');
-  const titleIcon = svgIcon(doc, 'chart-line-up', 15, 'ggw-qh-icon');
+  const caretIcon = svgIcon(doc, 'nori-caret-right', 13, 'ggw-qh-caret');
+  const titleIcon = svgIcon(doc, 'nori-trend', 16, 'ggw-qh-icon');
   const titleText = ui.h('span', 'ggw-qh-title', pick('额度变化曲线', '額度變化曲線', 'Quota Trajectory'));
   summaryLead.append(caretIcon, titleIcon, titleText);
   const summaryMeta = ui.h('span', 'ggw-qh-summary-meta');
@@ -284,12 +284,12 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
   periodSeg.setAttribute('role', 'radiogroup');
   periodSeg.setAttribute('aria-label', pick('统计周期', '統計週期', 'Quota window period'));
 
-  const makePeriodBtn = (period: QuotaHistoryPeriod, iconId: 'clock-countdown' | 'calendar-dots', label: string) => {
+  const makePeriodBtn = (period: QuotaHistoryPeriod, iconId: 'nori-countdown' | 'nori-calendar', label: string) => {
     const btn = ui.h('button', 'ggw-seg-btn ggw-qh-seg-btn');
     btn.type = 'button';
     btn.setAttribute('role', 'radio');
     btn.setAttribute('data-period', period);
-    btn.append(svgIcon(doc, iconId, 13, 'ggw-qh-btn-icon'), ui.h('span', '', label));
+    btn.append(svgIcon(doc, iconId, 14, 'ggw-qh-btn-icon'), ui.h('span', '', label));
     btn.addEventListener('click', () => {
       if (busy || lastData?.period === period) return;
       options.onPeriodChange(period);
@@ -297,8 +297,8 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
     return btn;
   };
 
-  const fiveHourBtn = makePeriodBtn('fiveHour', 'clock-countdown', pick('5 小时', '5 小時', '5-hour'));
-  const weeklyBtn = makePeriodBtn('weekly', 'calendar-dots', pick('周', '週', 'Weekly'));
+  const fiveHourBtn = makePeriodBtn('fiveHour', 'nori-countdown', pick('5 小时', '5 小時', '5-hour'));
+  const weeklyBtn = makePeriodBtn('weekly', 'nori-calendar', pick('周', '週', 'Weekly'));
   periodSeg.append(fiveHourBtn, weeklyBtn);
 
   const rightTools = ui.h('div', 'ggw-qh-tools-right');
@@ -359,7 +359,7 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
   prevBtn.type = 'button';
   prevBtn.setAttribute('aria-label', pick('上一周期', '上一週期', 'Previous window'));
   prevBtn.title = pick('查看上一周期', '檢視上一週期', 'View previous window');
-  prevBtn.append(svgIcon(doc, 'caret-left', 14));
+  prevBtn.append(svgIcon(doc, 'nori-caret-left', 14));
   prevBtn.addEventListener('click', () => {
     if (!busy && lastData?.hasOlder) options.onNavigate(1);
   }, { signal });
@@ -373,7 +373,7 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
   nextBtn.type = 'button';
   nextBtn.setAttribute('aria-label', pick('下一周期', '下一週期', 'Next window'));
   nextBtn.title = pick('查看下一周期', '檢視下一週期', 'View newer window');
-  nextBtn.append(svgIcon(doc, 'caret-right', 14));
+  nextBtn.append(svgIcon(doc, 'nori-caret-right', 14));
   nextBtn.addEventListener('click', () => {
     if (!busy && lastData?.hasNewer) options.onNavigate(-1);
   }, { signal });
@@ -382,7 +382,7 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
   refreshBtn.type = 'button';
   refreshBtn.setAttribute('aria-label', pick('刷新曲线', '重新整理曲線', 'Refresh chart'));
   refreshBtn.title = pick('刷新本地额度曲线', '重新整理本機額度曲線', 'Refresh local quota history');
-  refreshBtn.append(svgIcon(doc, 'arrows-clockwise', 14));
+  refreshBtn.append(svgIcon(doc, 'nori-petal-refresh', 14));
   refreshBtn.addEventListener('click', () => {
     if (!busy) options.onRefresh();
   }, { signal });
@@ -960,7 +960,8 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
       return padT + (1 - (pct - yMin) / ySpan) * plotH;
     };
 
-    const clipId = `ggw-qh-clip-${++clipSeq}`;
+    const clipSeqId = ++clipSeq;
+    const clipId = `ggw-qh-clip-${clipSeqId}`;
     const svg = svgEl(doc, 'svg', {
       viewBox: `0 0 ${W} ${H}`,
       class: vp.isZoomed ? 'ggw-qh-svg is-zoomed' : 'ggw-qh-svg',
@@ -971,12 +972,47 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
     const defs = svgEl(doc, 'defs');
     const clipPath = svgEl(doc, 'clipPath', { id: clipId });
     clipPath.append(svgEl(doc, 'rect', {
-      x: padL - 2,
-      y: padT - 6,
-      width: plotW + 4,
-      height: plotH + 12,
+      x: padL - 6,
+      y: padT - 8,
+      width: plotW + 12,
+      height: plotH + 16,
     }));
     defs.append(clipPath);
+
+    const singleVisible = visibleSeries.length === 1;
+    const gradIds = new Map<string, string>();
+    for (let sIdx = 0; sIdx < visibleSeries.length; sIdx += 1) {
+      const s = visibleSeries[sIdx];
+      const gradId = `ggw-qh-grad-${clipSeqId}-${sIdx}`;
+      gradIds.set(s.accountTag, gradId);
+      const color = seriesColorVar(s.colorIndex);
+      const grad = svgEl(doc, 'linearGradient', {
+        id: gradId,
+        x1: '0',
+        y1: String(padT),
+        x2: '0',
+        y2: String(padT + plotH),
+        gradientUnits: 'userSpaceOnUse',
+      });
+      grad.append(
+        svgEl(doc, 'stop', {
+          offset: '0%',
+          'stop-color': color,
+          'stop-opacity': singleVisible ? '0.18' : '0.09',
+        }),
+        svgEl(doc, 'stop', {
+          offset: '75%',
+          'stop-color': color,
+          'stop-opacity': singleVisible ? '0.03' : '0.015',
+        }),
+        svgEl(doc, 'stop', {
+          offset: '100%',
+          'stop-color': color,
+          'stop-opacity': '0',
+        }),
+      );
+      defs.append(grad);
+    }
     svg.append(defs);
 
     // Clear Y-axis unit caption at top-left + subtle zoom hint at top-right.
@@ -1014,12 +1050,12 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         x2: W - padR,
         y1: y.toFixed(1),
         y2: y.toFixed(1),
-        class: isMajor ? 'ggw-qh-grid' : 'ggw-qh-grid-minor',
+        class: ratio === 0 ? 'ggw-qh-grid is-base' : isMajor ? 'ggw-qh-grid' : 'ggw-qh-grid-minor',
       }));
       if (isMajor) {
         const val = yMin + ratio * ySpan;
         const label = svgEl(doc, 'text', {
-          x: padL - 6,
+          x: padL - 8,
           y: (y + 3.5).toFixed(1),
           'text-anchor': 'end',
           class: 'ggw-qh-axis',
@@ -1029,22 +1065,33 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
       }
     }
 
-    // X axis time ticks (5 evenly spaced anchors inside the current zoomed/full viewport)
+    // X axis time ticks (5 evenly spaced anchors with crisp baseline ticks and generous bottom margin)
     const tickCount = 5;
+    const baseLineY = padT + plotH;
     for (let i = 0; i < tickCount; i += 1) {
       const ratio = i / (tickCount - 1);
       const ts = vp.startMs + ratio * viewSpanMs;
       const x = padL + ratio * plotW;
+      svg.append(svgEl(doc, 'line', {
+        x1: x.toFixed(1),
+        x2: x.toFixed(1),
+        y1: baseLineY.toFixed(1),
+        y2: (baseLineY + 4).toFixed(1),
+        class: 'ggw-qh-xtick',
+      }));
       const textAnchor = i === 0 ? 'start' : i === tickCount - 1 ? 'end' : 'middle';
       const label = svgEl(doc, 'text', {
         x: x.toFixed(1),
-        y: H - 7,
+        y: H - 10,
         'text-anchor': textAnchor,
         class: 'ggw-qh-axis',
       });
       label.textContent = formatAxisTick(ts, data.period, viewSpanMs);
       svg.append(label);
     }
+
+    // Dedicated annotation band at y = 29 (well below top caption y = 12 and well above top grid padT = 40).
+    const annotationY = padT - 11;
 
     // Subtle "Now" vertical reference hairline when current time falls inside current viewport.
     let nowX: number | undefined;
@@ -1054,12 +1101,12 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         x1: nowX.toFixed(1),
         x2: nowX.toFixed(1),
         y1: padT,
-        y2: padT + plotH,
+        y2: baseLineY,
         class: 'ggw-qh-now-line',
       }));
       const nowLabel = svgEl(doc, 'text', {
         x: nowX.toFixed(1),
-        y: padT - 6,
+        y: annotationY.toFixed(1),
         'text-anchor': nowX > W - padR - 30 ? 'end' : nowX < padL + 30 ? 'start' : 'middle',
         class: 'ggw-qh-now-label',
       });
@@ -1067,46 +1114,47 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
       svg.append(nowLabel);
     }
 
-    // Vertical reset markers inside viewport
+    // Vertical reset markers inside viewport (crisp hairline + tiny diamond anchor, never colliding with top caption)
     const multiAccount = data.series.length > 1;
     let lastLabelX = -100;
-    let staggerLevel = 0;
     for (const marker of data.resetMarkers) {
       if (!visibleTagSet.has(marker.accountTag)) continue;
       if (marker.ts < vp.startMs || marker.ts > vp.endMs) continue;
       const x = xOf(marker.ts);
       const strokeColor = multiAccount
         ? seriesColorVar(marker.colorIndex)
-        : (marker.source === 'observed' ? 'var(--ok)' : 'var(--ink-dim)');
+        : (marker.source === 'observed' ? 'var(--accent)' : 'var(--ink-dim)');
       const g = svgEl(doc, 'g', { class: 'ggw-qh-reset-group' });
       const line = svgEl(doc, 'line', {
         x1: x.toFixed(1),
         x2: x.toFixed(1),
-        y1: padT - 3,
-        y2: padT + plotH,
+        y1: padT,
+        y2: baseLineY,
         stroke: strokeColor,
         class: marker.source === 'observed' ? 'ggw-qh-reset-line is-observed' : 'ggw-qh-reset-line',
       });
       g.append(line);
 
-      const dot = svgEl(doc, 'circle', {
-        cx: x.toFixed(1),
-        cy: padT - 3,
-        r: marker.source === 'observed' ? 3 : 2.5,
+      const dSize = marker.source === 'observed' ? 3.2 : 2.5;
+      const diamond = svgEl(doc, 'polygon', {
+        points: [
+          `${x.toFixed(1)},${(padT - dSize).toFixed(1)}`,
+          `${(x + dSize).toFixed(1)},${padT.toFixed(1)}`,
+          `${x.toFixed(1)},${(padT + dSize).toFixed(1)}`,
+          `${(x - dSize).toFixed(1)},${padT.toFixed(1)}`,
+        ].join(' '),
         fill: strokeColor,
+        class: 'ggw-qh-reset-tick',
       });
-      g.append(dot);
+      g.append(diamond);
 
       const nearNow = nowX !== undefined && Math.abs(x - nowX) < 38;
-      const closeToPrev = x - lastLabelX < 52;
-      if (!closeToPrev) staggerLevel = 0;
-      else staggerLevel += 1;
-      if (!nearNow && staggerLevel < 2) {
+      const closeToPrev = x - lastLabelX < 46;
+      if (!nearNow && !closeToPrev) {
         const anchor = x > W - padR - 42 ? 'end' : x < padL + 42 ? 'start' : 'middle';
-        const labelY = padT - 8 - staggerLevel * 10;
         const tagText = svgEl(doc, 'text', {
           x: x.toFixed(1),
-          y: labelY.toFixed(1),
+          y: annotationY.toFixed(1),
           'text-anchor': anchor,
           fill: strokeColor,
           class: 'ggw-qh-reset-label',
@@ -1130,35 +1178,56 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
       const titleNode = svgEl(doc, 'title');
       titleNode.textContent = detail;
       hit.append(titleNode);
-      hit.addEventListener('mouseenter', () => { inspector.textContent = detail; }, { signal: localSignal });
-      hit.addEventListener('mouseleave', () => { inspector.textContent = defaultSummaryText(data); }, { signal: localSignal });
+      hit.addEventListener('mouseenter', () => {
+        inspector.textContent = detail;
+        inspector.classList.add('is-hovering');
+      }, { signal: localSignal });
+      hit.addEventListener('mouseleave', () => {
+        inspector.textContent = defaultSummaryText(data);
+        inspector.classList.remove('is-hovering');
+      }, { signal: localSignal });
       g.append(hit);
       svg.append(g);
     }
 
-    // Clipped plot group for curves & points so zoomed edges clip cleanly at the Y axis.
+    // Clipped plot group for gradient washes, crisp lines, terminal beacons, and hover crosshair.
     const plotGroup = svgEl(doc, 'g', { 'clip-path': `url(#${clipId})` });
-    const singleVisible = visibleSeries.length === 1;
+    const crosshair = svgEl(doc, 'line', {
+      x1: padL,
+      x2: padL,
+      y1: padT,
+      y2: baseLineY,
+      class: 'ggw-qh-crosshair',
+    });
+    const hoverHalo = svgEl(doc, 'circle', {
+      cx: padL,
+      cy: padT,
+      r: 7,
+      class: 'ggw-qh-hover-halo',
+    });
+    plotGroup.append(crosshair, hoverHalo);
+
     for (const s of visibleSeries) {
       if (!s.points.length) continue;
       const color = seriesColorVar(s.colorIndex);
+      const gradId = gradIds.get(s.accountTag);
       const coords = s.points.map(pt => ({ x: xOf(pt.ts), y: yOf(pt), pt }));
 
-      if (singleVisible && coords.length >= 2) {
-        const baseY = padT + plotH;
+      // Soft vertical gradient wash under every continuous (non-reset) run.
+      if (coords.length >= 2 && gradId) {
         let runStart = 0;
         const emitAreaRun = (startIdx: number, endIdx: number) => {
           if (endIdx - startIdx < 1) return;
           const run = coords.slice(startIdx, endIdx + 1);
           const d = [
-            `M ${run[0].x.toFixed(1)} ${baseY.toFixed(1)}`,
+            `M ${run[0].x.toFixed(1)} ${baseLineY.toFixed(1)}`,
             ...run.map(c => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`),
-            `L ${run[run.length - 1].x.toFixed(1)} ${baseY.toFixed(1)}`,
+            `L ${run[run.length - 1].x.toFixed(1)} ${baseLineY.toFixed(1)}`,
             'Z',
           ].join(' ');
           plotGroup.append(svgEl(doc, 'path', {
             d,
-            fill: color,
+            fill: `url(#${gradId})`,
             class: 'ggw-qh-area',
           }));
         };
@@ -1186,23 +1255,38 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         }));
       }
 
-      const inViewCount = coords.filter(c => c.pt.ts >= vp.startMs && c.pt.ts <= vp.endMs).length;
-      const nodeRadius = inViewCount > 48 ? 2.2 : 3.2;
-      for (const c of coords) {
-        if (c.pt.ts < vp.startMs || c.pt.ts > vp.endMs) continue;
+      // Render solid dots kept hidden at rest (eliminating beaded hollow rings);
+      // only the rightmost terminal point per series shows as a crisp live beacon,
+      // while any point smoothly surfaces with crosshair + halo on hover/focus.
+      const inViewCoords = coords.filter(c => c.pt.ts >= vp.startMs && c.pt.ts <= vp.endMs);
+      const latestCoord = inViewCoords[inViewCoords.length - 1];
+      if (latestCoord) {
+        plotGroup.append(svgEl(doc, 'circle', {
+          cx: latestCoord.x.toFixed(1),
+          cy: latestCoord.y.toFixed(1),
+          r: 6,
+          fill: color,
+          class: 'ggw-qh-latest-halo',
+        }));
+      }
+      for (const c of inViewCoords) {
+        const isLatest = c === latestCoord;
+        const classes = ['ggw-qh-node'];
+        if (c.pt.reset) classes.push('is-reset');
+        if (isLatest) classes.push('is-latest');
         const dot = svgEl(doc, 'circle', {
           cx: c.x.toFixed(1),
           cy: c.y.toFixed(1),
-          r: c.pt.reset ? nodeRadius + 0.8 : nodeRadius,
-          stroke: color,
-          class: c.pt.reset ? 'ggw-qh-node is-reset' : 'ggw-qh-node',
+          r: isLatest ? 2.9 : 3.2,
+          fill: color,
+          class: classes.join(' '),
         });
         plotGroup.append(dot);
 
         const hit = svgEl(doc, 'circle', {
           cx: c.x.toFixed(1),
           cy: c.y.toFixed(1),
-          r: 7,
+          r: 8,
           fill: 'transparent',
           tabindex: 0,
           class: 'ggw-qh-hit',
@@ -1211,13 +1295,27 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         const titleNode = svgEl(doc, 'title');
         titleNode.textContent = detail;
         hit.append(titleNode);
+        const restRadius = isLatest ? '2.9' : '3.2';
         const show = () => {
           dot.classList.add('is-active');
+          dot.setAttribute('r', '4');
+          crosshair.setAttribute('x1', c.x.toFixed(1));
+          crosshair.setAttribute('x2', c.x.toFixed(1));
+          crosshair.classList.add('is-visible');
+          hoverHalo.setAttribute('cx', c.x.toFixed(1));
+          hoverHalo.setAttribute('cy', c.y.toFixed(1));
+          hoverHalo.setAttribute('fill', color);
+          hoverHalo.classList.add('is-visible');
           inspector.textContent = detail;
+          inspector.classList.add('is-hovering');
         };
         const hide = () => {
           dot.classList.remove('is-active');
+          dot.setAttribute('r', restRadius);
+          crosshair.classList.remove('is-visible');
+          hoverHalo.classList.remove('is-visible');
           inspector.textContent = defaultSummaryText(data);
+          inspector.classList.remove('is-hovering');
         };
         hit.addEventListener('mouseenter', show, { signal: localSignal });
         hit.addEventListener('focus', show, { signal: localSignal });
@@ -1342,8 +1440,14 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         const titleNode = svgEl(doc, 'title');
         titleNode.textContent = detail;
         stub.append(titleNode);
-        stub.addEventListener('mouseenter', () => { inspector.textContent = detail; }, { signal: opts.localSignal });
-        stub.addEventListener('mouseleave', () => { inspector.textContent = defaultSummaryText(opts.data); }, { signal: opts.localSignal });
+        stub.addEventListener('mouseenter', () => {
+          inspector.textContent = detail;
+          inspector.classList.add('is-hovering');
+        }, { signal: opts.localSignal });
+        stub.addEventListener('mouseleave', () => {
+          inspector.textContent = defaultSummaryText(opts.data);
+          inspector.classList.remove('is-hovering');
+        }, { signal: opts.localSignal });
         svg.append(stub);
       } else if (activeSegs.length > 0) {
         const totalH = Math.max(4, (totalVal / maxVal) * plotH);
@@ -1382,8 +1486,14 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         const titleNode = svgEl(doc, 'title');
         titleNode.textContent = detail;
         hit.append(titleNode);
-        hit.addEventListener('mouseenter', () => { inspector.textContent = detail; }, { signal: opts.localSignal });
-        hit.addEventListener('mouseleave', () => { inspector.textContent = defaultSummaryText(opts.data); }, { signal: opts.localSignal });
+        hit.addEventListener('mouseenter', () => {
+          inspector.textContent = detail;
+          inspector.classList.add('is-hovering');
+        }, { signal: opts.localSignal });
+        hit.addEventListener('mouseleave', () => {
+          inspector.textContent = defaultSummaryText(opts.data);
+          inspector.classList.remove('is-hovering');
+        }, { signal: opts.localSignal });
         g.append(hit);
         svg.append(g);
       } else {
@@ -1400,8 +1510,14 @@ export function createQuotaHistoryView(options: QuotaChartOptions): QuotaChartCo
         const titleNode = svgEl(doc, 'title');
         titleNode.textContent = detail;
         rect.append(titleNode);
-        rect.addEventListener('mouseenter', () => { inspector.textContent = detail; }, { signal: opts.localSignal });
-        rect.addEventListener('mouseleave', () => { inspector.textContent = defaultSummaryText(opts.data); }, { signal: opts.localSignal });
+        rect.addEventListener('mouseenter', () => {
+          inspector.textContent = detail;
+          inspector.classList.add('is-hovering');
+        }, { signal: opts.localSignal });
+        rect.addEventListener('mouseleave', () => {
+          inspector.textContent = defaultSummaryText(opts.data);
+          inspector.classList.remove('is-hovering');
+        }, { signal: opts.localSignal });
         svg.append(rect);
       }
 

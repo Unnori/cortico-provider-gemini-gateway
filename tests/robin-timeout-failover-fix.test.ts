@@ -23,6 +23,13 @@ import {
   stringField,
   varintField,
 } from '../src/robin-grpc.ts';
+import {
+  resolveRobinGenerationTimeoutMs,
+  resolveRobinStreamTimeouts,
+  ROBIN_DEFAULT_GENERATION_TIMEOUT_MS,
+  ROBIN_LONG_GRACE_TIMEOUT_MS,
+} from '../src/robin-stream-helpers.ts';
+import { isLongGraceArmed, setLongGraceArmed } from '../src/state.ts';
 import { type GeminiPart, type GeminiRequest } from '../src/shim.ts';
 
 function encodeProcessQueryResponse(opts: {
@@ -1082,5 +1089,46 @@ describe('Robin first-progress timeout, 504/502 failover cooldown, and safety re
       }
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it('defaults the Robin generation budget to 180s, forwards robinTimeoutMs, and keeps long grace process-local', () => {
+    const baseEntry: LLMProviderEntry = {
+      kind: 'gemini-gateway',
+      baseUrl: 'https://robinfrontend-pa.googleapis.com',
+      spec: { model: 'gemini-4-neon', thinking: true },
+      options: { protocol: 'robin', authMode: 'oauth' },
+    };
+    const standard = { strict: false, acceptRoutedOutput: false };
+    expect(ROBIN_DEFAULT_GENERATION_TIMEOUT_MS).toBe(180_000);
+    expect(ROBIN_LONG_GRACE_TIMEOUT_MS).toBe(600_000);
+    expect(resolveRobinStreamTimeouts({}, standard).timeoutMs).toBe(180_000);
+    expect(resolveRobinStreamTimeouts({ robinTimeoutMs: 900_000 }, standard).timeoutMs).toBe(900_000);
+    expect(resolveRobinStreamTimeouts({ robinTimeoutMs: 0 }, standard).timeoutMs).toBe(0);
+    expect(resolveRobinStreamTimeouts({ robinTimeoutMs: 900_000 }, { strict: true, acceptRoutedOutput: false }).timeoutMs)
+      .toBe(900_000);
+    expect(resolveRobinStreamTimeouts({ robinTimeoutMs: 900_000 }, { strict: false, acceptRoutedOutput: true }).timeoutMs)
+      .toBe(900_000);
+    expect(resolveRobinGenerationTimeoutMs({}, false)).toBe(180_000);
+    expect(resolveRobinGenerationTimeoutMs({ robinTimeoutMs: 900_000 }, false)).toBe(900_000);
+    expect(resolveRobinGenerationTimeoutMs({ robinTimeoutMs: 900_000 }, true)).toBe(600_000);
+
+    expect(configuration(baseEntry).robinTimeoutMs).toBeUndefined();
+    expect(configuration({
+      ...baseEntry,
+      options: { ...baseEntry.options, robinTimeoutMs: 900_000 },
+    }).robinTimeoutMs).toBe(900_000);
+    expect(() => configuration({
+      ...baseEntry,
+      options: { ...baseEntry.options, robinTimeoutMs: -1 },
+    })).toThrow(/non-negative number/i);
+
+    try {
+      expect(isLongGraceArmed()).toBe(false);
+      setLongGraceArmed(true);
+      expect(isLongGraceArmed()).toBe(true);
+    } finally {
+      setLongGraceArmed(false);
+    }
+    expect(isLongGraceArmed()).toBe(false);
   });
 });

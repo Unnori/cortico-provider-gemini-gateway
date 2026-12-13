@@ -1,6 +1,6 @@
 {
   "name": "cortico-provider-gemini-gateway",
-  "version": "0.2.18",
+  "version": "0.3.0",
   "type": "module",
   "description": "【警示：含非 Google 官方 API 方案，使用可能导致账号受限、停用甚至永久封禁】亦支持官方 Gemini API Key，提供多号调度与双窗口额度看板。",
   "author": "云纪 & 云洄",
@@ -54,13 +54,13 @@
       "unofficial-api"
     ],
     "describe": "describe.json",
-    "webUiClient": "dist/webui-b825a8914da5.js",
-    "webUiStyle": "dist/webui-c59de5044135.css"
+    "webUiClient": "dist/webui-1ff98ac3df8d.js",
+    "webUiStyle": "dist/webui-87c4b926347a.css"
   },
   "files": [
     "assets",
-    "dist/webui-b825a8914da5.js",
-    "dist/webui-c59de5044135.css",
+    "dist/webui-1ff98ac3df8d.js",
+    "dist/webui-87c4b926347a.css",
     "src",
     "resources",
     "describe.json",

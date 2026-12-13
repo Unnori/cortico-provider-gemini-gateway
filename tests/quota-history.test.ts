@@ -963,6 +963,35 @@ describe('Robin quota history aggregation, multi-account overlay, and SVG chart 
       .map(el => el.textContent);
     expect(yLabels[0]).not.toBe('0%');
 
+    // Editorial telemetry chart assertions: per-series gradient area wash, solid terminal-only anchor dots (no resting hollow rings),
+    // interactive crosshair + hover halo on hover, and generous bottom padding so X-axis ticks are never clipped.
+    const viewBoxParts = (mainSvg.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
+    const svgHeight = viewBoxParts[3];
+    const xTickLabels = mainSvg.findAll(
+      el => el.tagName === 'text' && el.classList.contains('ggw-qh-axis') && Number(el.getAttribute('y')) > svgHeight - 25,
+    );
+    expect(xTickLabels).toHaveLength(5);
+    expect(xTickLabels.every(el => Number(el.getAttribute('y')) <= svgHeight - 10)).toBe(true);
+    expect(mainSvg.findAll(el => el.tagName === 'lineargradient').length).toBe(2);
+    expect(mainSvg.findAll(el => el.tagName === 'path' && el.classList.contains('ggw-qh-area')).length).toBeGreaterThanOrEqual(2);
+    const allNodes = mainSvg.findAll(el => el.tagName === 'circle' && el.classList.contains('ggw-qh-node'));
+    const latestNodes = allNodes.filter(el => el.classList.contains('is-latest'));
+    expect(latestNodes).toHaveLength(2);
+    expect(allNodes.every(el => Boolean(el.getAttribute('fill')))).toBe(true);
+    const crosshair = mainSvg.findOne(el => el.tagName === 'line' && el.classList.contains('ggw-qh-crosshair'))!;
+    const hoverHalo = mainSvg.findOne(el => el.tagName === 'circle' && el.classList.contains('ggw-qh-hover-halo'))!;
+    const pointHit = mainSvg.findOne(el => el.tagName === 'circle' && el.classList.contains('ggw-qh-hit'))!;
+    const inspectorBar = view.element.findOne(el => el.classList.contains('ggw-qh-inspector'))!;
+    expect(crosshair.classList.contains('is-visible')).toBe(false);
+    pointHit.dispatch('mouseenter');
+    expect(crosshair.classList.contains('is-visible')).toBe(true);
+    expect(hoverHalo.classList.contains('is-visible')).toBe(true);
+    expect(inspectorBar.classList.contains('is-hovering')).toBe(true);
+    pointHit.dispatch('mouseleave');
+    expect(crosshair.classList.contains('is-visible')).toBe(false);
+    expect(hoverHalo.classList.contains('is-visible')).toBe(false);
+    expect(inspectorBar.classList.contains('is-hovering')).toBe(false);
+
     // Wheel zoom zooms X viewport cleanly, continuous multi-step drag-pan survives SVG re-renders, and double-click resets back to 1x.
     const chartWrap = view.element.findOne(el => el.classList.contains('ggw-qh-chart-wrap'))!;
     chartWrap.dispatch('wheel', { deltaY: -120, clientX: 480 });

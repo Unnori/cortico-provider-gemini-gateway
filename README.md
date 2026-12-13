@@ -108,9 +108,10 @@
 - **路由容错与分层空闲收流（`acceptRoutedOutput: true`）**：换模或未明示归属时直接流式交付已解析正文与思考，完整闭合的工具调用在本轮收束后交付一次，未闭合工具不会执行且缺尾帧时标为 `incomplete`；配套分层空闲收流避免尾部干等到总时限（闭合 `end_turn` 默认 `3s`、闭合普通 `<tool_call>` 默认 `15s`、未闭合 `<tool_call>` 防卡死 `45s`、纯文本默认 `0` 不提前截断）。
 - **被动收流影子观测（`robinIdleShadow: true`）**：以只读单调时钟记录候选收尾窗口命中与晚到帧类别统计，不改变原有超时、切号或输出行为。
 
-### Robin 无痕同会话增量续接（Beta）与单向镜像同步
+### Robin 无痕同会话增量续接与单向镜像同步
 
-- **按需开启、零网页历史污染（`robinStatefulSession: true`）**：默认关闭，可在 WebUI 第 3 步「模型输入与计价」面板勾选开启。开启后继续保持 `temporaryChat: true` 无痕模式，通过 `field 4` 游标复用同一临时会话的服务端热缓存，不往 Gemini 网页左侧写入历史记录，也不读写 Google 跨对话云端黑箱记忆。
+- **默认开启、零网页历史污染（`robinStatefulSession`，可用 `false` 显式关闭）**：默认启用，可在 WebUI 第 3 步「模型输入与计价」面板关闭。开启后继续保持 `temporaryChat: true` 无痕模式，通过 `field 4` 游标复用同一临时会话的服务端热缓存，不往 Gemini 网页左侧写入历史记录，也不读写 Google 跨对话云端黑箱记忆。
+- **本机实测省额（2026-12-08 ~ 12-11，327 个可计量完成轮 / 227 个续接轮）**：命中上游热缓存的续接轮节省约 86–90% 该轮额度；按整段用量折算，约节省 25% 的观测周额度增量（随上游缓存副本负载在 15–55% 间波动）。未命中时与冷启动等价，且仍减少约 99.6% 的重复上下文上传。
 - **单向镜像同步（Cortico 本地唯一真相源）**：并非双向同步——完整对话与记忆 100% 留在 Cortico 本地与 Git 工作区，服务端临时会话只是纯内存游标驱动的只读加速缓存。每轮请求在附件裁剪前计算系统前缀、工具表与历史消息哈希：严格只追加时仅传增量尾部（覆盖单回合工具循环与跨回合 `external_event_frame`）；一旦发生上下文交接、清空、重载前缀、切模或跨渠道切换，网关立刻丢弃旧游标并按本地完整上下文无缝冷重建。
 - **长工具链抗漂移与自愈护栏**：首帧校验 `conversationId` 一致性，若服务端提前回收临时会话静默开新号，立刻零泄露中止并同号冷重发；流截断、过滤边界行或触发畸形 JSON 修复的轮次不推进游标；内置 `30` 分钟空闲 TTL、`25` 轮连续深度上限与累计 `4` 张图片自动冷轮转（防格式漂移与视觉上下文膨胀），有工具声明时在增量末尾附极短 `<tool_call>` 锚定句，且持续按完整逻辑上下文估算回报 `promptTokenCount` 保住宿主自动交接。
 - **多账号健康粘性**：多号池开启后，同一会话在当前账号健康时会保持粘性绑定以稳定命中热缓存；一旦触发冷却、降级、或已知额度偏低（`5h <= 10%` / `weekly <= 5%` 且未重置），自动解除粘性切换至健康备用号并冷重建继续对话。
@@ -159,13 +160,15 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 | `accountRouting` | `'failover'` | 多账号调度：`'failover'` / `'round-robin'` / `'least-used'` / `'least-used-5h'` |
 | `proxyUrl` | 跟随系统代理 | 独立 HTTP/混合代理端口或完整 URL（如 `7890`） |
 | `temporaryChat` | Robin/反代 `true`，官方 `false` | 会话模式是否标记无痕；配置 `deleteEndpoint` 后将在结束或中断后尝试删除 |
+| `maxConcurrency` | `1`（默认串行） | 可选多并发上限（`1`–`3`，默认关闭）；官方 Gemini REST 无状态放行并发，其余模式仅在无痕临时会话且关闭「同会话增量续接」时允许并发，否则自动回落串行 `1` 防游标串台 |
 | `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | 自动随协议启用 | 控制是否发送附件及按媒体类型细分开关 |
 | `historyMedia` | `'auto'` | 历史附件发送策略：`'auto'`（官方 API 保留历史含 18 MB 兜底，Web2API / RPC / Robin 仅发本轮）、`'latest'` 或 `'all'` |
 | `strictModelRouting` | `false` | 按单账号授权目录选号，并在收到完成确认且核对模型归属后再交付可见内容 |
 | `acceptRoutedOutput` | `false` | 换模或归属不明时保留有效正文与闭合工具调用，配合分层空闲收流避免长悬停 |
-| `robinStatefulSession` | `false`（Beta） | 仅 Robin：启用无痕临时会话 `field 4` 增量续接与单向镜像前缀校验（含首帧 `cid` 门禁、30 分钟空闲 TTL、25 轮/4 图冷轮转与健康账号粘性） |
+| `robinStatefulSession` | `true`（可显式关闭） | 仅 Robin：启用无痕临时会话 `field 4` 增量续接与单向镜像前缀校验（含首帧 `cid` 门禁、30 分钟空闲 TTL、25 轮/4 图冷轮转与健康账号粘性） |
 | `robinQuotaTelemetry` | `false` | 仅 Robin：本地脱敏记录高精度 5h / 周额度变化快照（不含密钥与正文），驱动 WebUI 折叠式多账号额度曲线与混档轮数分布图 |
 | `robinIdleShadow` | `false` | 只读记录各窗口候选收尾时机与晚到帧分类统计 |
+| `robinTimeoutMs` | `180000` | Robin 单轮总生成预算（毫秒，默认 180 秒）；可在 Provider 配置中覆盖，WebUI 高级选项的「长文本宽限模式」可临时提升到 600 秒 |
 | `robinFirstProgressTimeoutMs` / `robinTextIdleTimeoutMs` / `robinToolIdleTimeoutMs` / `robinEndTurnIdleTimeoutMs` / `robinOpenToolIdleTimeoutMs` | 按模式自适 | Robin 首帧进展及分层空闲收流超时毫秒数覆写（非负数字，`0` 为关闭对应超时） |
 | `generationEndpoint` / `uploadEndpoint` / `deleteEndpoint` / `quotaEndpoint` | 按预设自动填充 | 自定义 RPC / 反代的四类接口路由，支持 `{model}` 与 `{conversationId}` 占位 |
 | `headers` / `secretHeaders` | `{}` | 明文自定义请求头，以及映射到主机环境变量的密钥头名称 |

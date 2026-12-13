@@ -1,0 +1,52 @@
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+署名-非商业性使用-相同方式共享 4.0 国际许可协议
+
+Artwork: Unnori Hand-Drawn Icons — 「云纪手绘 · 樱夜来信」(Sakura Night Letters)
+Copyright (c) 2026 Unnori Studio (云纪 & 云洄, https://github.com/Unnori)
+
+Canonical License Summary: https://creativecommons.org/licenses/by-nc-sa/4.0/
+Full Legal Code:           https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+
+================================================================================
+Scope & Code/Art Separation (适用范围与代码/美术权属分层)
+================================================================================
+
+1. Covered Assets (受本许可约束的资产):
+   This license governs all "云纪手绘 · 樱夜来信" (Sakura Night Letters) icon
+   artwork by Unnori Studio, including:
+   - Original dual-size SVG source files (`nori-*.svg` and `nori-*-mini.svg`
+     under `assets/icons/nori/`); AND
+   - Compiled vector path data directly derived from those SVGs (including
+     `NORI_ICONS` tables in generated `icons-data.ts` and bundled path arrays
+     emitted into `dist/` WebUI bundles).
+
+2. Separation from Software Source Code (与源代码协议独立):
+   Surrounding software source code and documentation in a repository may be
+   licensed separately (e.g., MIT). That software license does NOT re-license
+   the Nori icon artwork or its compiled SVG path data.
+
+================================================================================
+Summary of Terms (许可条款摘要，以官方 Legal Code 为准)
+================================================================================
+
+You are free to (在遵守下列条件的前提下，您可以):
+- Share (共享): Copy, distribute, install, cache, and render the icons in any
+  medium or format (including normal GitHub / npm / Cortico / Coopanion
+  package installation and runtime display).
+- Adapt (演绎): Remix, transform, and build upon the icon artwork for
+  non-commercial purposes.
+
+Under the following terms (须同时遵守):
+- Attribution (署名 — BY): You must give appropriate credit to
+  "Unnori Studio (云纪 & 云洄)", provide a link to CC BY-NC-SA 4.0, keep this
+  LICENSE.txt alongside the icons, and indicate if changes were made.
+- NonCommercial (非商业性使用 — NC): You may NOT use the icon artwork or
+  derived path data for commercial purposes without prior written permission
+  from Unnori Studio (@Unnori).
+- ShareAlike (相同方式共享 — SA): If you remix, transform, or build upon the
+  icon artwork, you must distribute your contributions under the same
+  CC BY-NC-SA 4.0 license.
+- No additional restrictions: You may not apply legal terms or technological
+  measures that legally restrict others from doing anything the license permits.
+
+For commercial licensing inquiries, please contact @云纪 (GitHub: @Unnori).
