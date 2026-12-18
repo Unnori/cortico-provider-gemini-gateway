@@ -159,6 +159,7 @@ describe('strict Robin model routing', () => {
     ['late conflicting attribution', [{ resolvedModeCategory: 3 }, { modelVersion: 'Used 3.1 Pro model' }]],
     ['observed Hydrogen downgrade', [{ resolvedModeCategory: 1, downgradeReason: 5, modelVersion: 'Used 4 Hydrogen High model' }]],
     ['observed auto downgrade', [{ resolvedModeCategory: 6, downgradeReason: 6, modelVersion: 'Used auto model selection' }]],
+    ['Auto without fallback or downgrade reason', [{ resolvedModeCategory: 6, resolvedThinkingLevel: 1, modelVersion: 'Used auto model selection' }]],
     ['observed legacy downgrade', [{ resolvedModeCategory: 6, downgradeReason: 6, modelVersion: 'Used Legacy model' }]],
     ['explicit legacy attribution despite a matching mode', [{ ...legacyLabel, resolvedModeCategory: 3 }]],
     ['only Legacy attribution through completion', [legacyLabel]],

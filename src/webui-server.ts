@@ -4,10 +4,10 @@ import { validatePrices } from 'cortico/providers/pricebook.ts';
 import { connectionBlocks } from 'cortico/providers/webui/config.ts';
 import type { ProviderWebUiHost } from 'cortico/providers/webui/types.ts';
 import type { WebUiPageContribution } from 'cortico/web/shared/webui-protocol.ts';
-import type { GatewayInstanceControl } from '../index.ts';
-import { geminiBaseline, geminiModelId } from '../catalog.ts';
-import { maskProxyDisplay, parseProxyUrlInput } from '../http.ts';
-import type { AccountTermsStatus } from '../oauth.ts';
+import type { GatewayInstanceControl } from './index.ts';
+import { geminiBaseline, geminiModelId } from './catalog.ts';
+import { maskProxyDisplay, parseProxyUrlInput } from './http.ts';
+import type { AccountTermsStatus } from './oauth.ts';
 import {
   configuration,
   isOfficialGeminiBaseUrl,
@@ -16,12 +16,12 @@ import {
   type AccountRoutingMode,
   type AuthMode,
   type GatewayPresetId,
-} from '../options.ts';
-import type { AccountQuotaOption, QuotaBarMode, QuotaSnapshot } from '../quota.ts';
-import { MAX_GATEWAY_CONCURRENCY, normalizeMaxConcurrency } from '../queue.ts';
-import type { QuotaHistoryPeriod, QuotaHistoryResponse } from '../quota-history.ts';
-import { planTierRank } from '../robin-models.ts';
-import type { GatewayProtocol } from '../shim.ts';
+} from './options.ts';
+import type { AccountQuotaOption, QuotaBarMode, QuotaSnapshot } from './quota.ts';
+import { MAX_GATEWAY_CONCURRENCY, normalizeMaxConcurrency } from './queue.ts';
+import type { QuotaHistoryPeriod, QuotaHistoryResponse } from './quota-history.ts';
+import { planTierRank } from './robin-models.ts';
+import type { GatewayProtocol } from './shim.ts';
 import {
   httpUrl,
   isLongGraceArmed,
@@ -29,14 +29,14 @@ import {
   record,
   setLongGraceArmed,
   setTestFastCutArmed,
-} from '../state.ts';
+} from './state.ts';
 import {
   inputCapabilities,
   MODEL_SETTINGS_PANEL,
   modelSettings,
   type InputCapabilities,
   type ModelSettings,
-} from './model-settings.ts';
+} from './webui/model-settings.ts';
 
 export interface AuthAccountItem {
   id: string;

@@ -17,7 +17,7 @@ import {
   stringField,
   varintField,
 } from '../src/robin-grpc.ts';
-import type { AuthPanelStatus, CustomRoutesState, GatewayPanelState, GatewayTestResult, QuotaAccountLabels } from '../src/webui/server.ts';
+import type { AuthPanelStatus, CustomRoutesState, GatewayPanelState, GatewayTestResult, QuotaAccountLabels } from '../src/webui-server.ts';
 import { resolveHeaders } from '../src/options.ts';
 import { GatewayControl, resolveOAuthDir } from '../src/control.ts';
 

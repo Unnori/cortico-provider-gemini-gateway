@@ -40,6 +40,13 @@ import {
 import { geminiBaseline } from '../src/catalog.ts';
 import type { GeminiRequest } from '../src/shim.ts';
 
+function parseClientGenerate(wire: Buffer) {
+  const [first] = new GrpcMessageReader().push(wire);
+  const initial = parseProtobuf(parseProtobuf(first).find(f => f.number === 1000)!.payload);
+  const wrapper = parseProtobuf(initial.find(f => f.number === 1001)!.payload);
+  return parseProtobuf(wrapper.find(f => f.number === 1)!.payload);
+}
+
 function encodeFloat32Field(fieldNumber: number, value: number): Buffer {
   const key = Buffer.from([(fieldNumber << 3) | 5]);
   const buf = Buffer.alloc(4);
@@ -109,6 +116,34 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     expect(resolveRobinMode('gemini-3.5-flash-lite', true)).toEqual({ modeCategory: 6, smartModelSelection: false, thinkingLevel: 2 });
     expect(resolveRobinMode('gemini-auto', true)).toEqual({ smartModelSelection: true, thinkingLevel: 2 });
     expect(resolveRobinMode('gemini-custom', true, 'low', 6)).toEqual({ modeCategory: 6, smartModelSelection: false, thinkingLevel: 1 });
+  });
+
+  it.each([
+    // model, temporary chat, catalog override, requested mode, field 26
+    ['gemini-4-hydrogen', true, undefined, 1, 41],
+    ['gemini-4-neon', undefined, undefined, 3, 41],
+    ['gemini-4-carbon', true, undefined, 8, 41],
+    ['gemini-catalog-model', true, 3, 3, 41],
+    ['gemini-4-neon', true, 6, 6, undefined],
+    ['gemini-catalog-model', true, 9, 9, undefined],
+    ['gemini-3.5-flash-lite', true, undefined, 6, undefined],
+    ['gemini-auto', true, undefined, undefined, undefined],
+    ['gemini-4-neon', false, undefined, 3, undefined],
+  ] as const)('encodes temporary fixed routing for %s (temporary=%s, override=%s)', (model, temporaryChat, overrideModeCategory, mode, hint) => {
+    const fields = parseClientGenerate(buildProcessQueryWire({
+      userText: 'Hello', model, temporaryChat, overrideModeCategory, reasoningEffort: 'medium',
+    }));
+    const expectField = (number: number, value: number | undefined) => {
+      expect(fields.filter(f => f.number === number).map(f => f.raw))
+        .toEqual(value === undefined ? [] : [varintField(number, value)]);
+    };
+    expectField(15, 1);
+    expectField(26, hint);
+    expectField(31, temporaryChat === false ? undefined : 1);
+    expectField(47, mode);
+    expectField(48, 4);
+    expectField(55, 0);
+    expectField(56, mode === undefined ? 1 : 0);
   });
 
   it('encodes 3-frame ProcessQuery wire payload and decodes response & quota protobufs', () => {
@@ -378,11 +413,7 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       model: 'gemini-4-neon',
       thinking: true,
     });
-    const frames = new GrpcMessageReader().push(wire);
-    const f1 = parseProtobuf(frames[0]);
-    const initial = parseProtobuf(f1.find(f => f.number === 1000)!.payload);
-    const ext1001 = parseProtobuf(initial.find(f => f.number === 1001)!.payload);
-    const template = parseProtobuf(ext1001.find(f => f.number === 1)!.payload);
+    const template = parseClientGenerate(wire);
     const userQuery = parseProtobuf(template.find(f => f.number === 1)!.payload);
     expect(userQuery.find(f => f.number === 1)?.payload.toString('utf8')).toBe('Describe these');
     const att = parseProtobuf(userQuery.find(f => f.number === 3)!.payload);

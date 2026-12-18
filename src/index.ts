@@ -37,7 +37,7 @@ import {
   type RobinRouteSummary,
 } from './robin-models.ts';
 import { acceptsGatewayMime } from './webui/model-settings.ts';
-import { gatewayWebUi } from './webui/server.ts';
+import { gatewayWebUi } from './webui-server.ts';
 
 const MAX_CATALOG_CACHE = 32;
 const catalogs = new Map<string, ModelCatalog>();

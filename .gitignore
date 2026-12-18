@@ -1,6 +1,12 @@
 node_modules/
 .vite/
 test-endpoint/
+scratch/
+data/
+.env
+.env.*
+*.log
+*.bak
 ORIGIN_PATH.txt
 *.tgz
 .DS_Store

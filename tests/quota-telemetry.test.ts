@@ -27,7 +27,7 @@ import {
   varintField,
 } from '../src/robin-grpc.ts';
 import { MODEL_SETTINGS_PANEL, modelSettings, type ModelSettings } from '../src/webui/model-settings.ts';
-import { gatewayWebUi, preservedConnectionOptions } from '../src/webui/server.ts';
+import { gatewayWebUi, preservedConnectionOptions } from '../src/webui-server.ts';
 
 const TEST_OAUTH_CFG: DesktopOAuthConfig = {
   clientId: 'test-client-id',

@@ -27,7 +27,7 @@ import {
 } from '../src/robin-grpc.ts';
 import type { GeminiRequest } from '../src/shim.ts';
 import { writeState } from '../src/state.ts';
-import { gatewayWebUi, preservedConnectionOptions, type GatewayPanelState } from '../src/webui/server.ts';
+import { gatewayWebUi, preservedConnectionOptions, type GatewayPanelState } from '../src/webui-server.ts';
 
 const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 

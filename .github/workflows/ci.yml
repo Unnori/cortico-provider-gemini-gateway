@@ -27,5 +27,35 @@ jobs:
       - name: Build, typecheck, and test
         run: pnpm verify
 
-      - name: Check npm package contents
-        run: npm pack --dry-run
+      - name: Pack and verify npm archive
+        run: |
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, readdirSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          const report = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'pack.json'), 'utf8'));
+          const pack = Array.isArray(report) ? report[0] : report[pkg.name];
+          assert.equal(pack.id, `${pkg.name}@${pkg.version}`);
+          const files = new Map(pack.files.map(({ path, size }) => [path, size]));
+          const icons = 'assets/icons/nori';
+          const required = new Set([
+            pkg.main, pkg.cortico.icon, pkg.cortico.describe, pkg.cortico.webUiClient, pkg.cortico.webUiStyle,
+            'README.md', 'README_en.md', 'CHANGELOG.md', 'ASSETS_LICENSE.md', 'LICENSE', `${icons}/LICENSE.txt`,
+          ]);
+          assert.match(readFileSync(`${icons}/LICENSE.txt`, 'utf8'), /^LicenseRef-Unnori-Icons-1\.0$/m);
+          for (const name of readdirSync(icons).filter(name => name.endsWith('.svg'))) {
+            const id = name.replace(/(?:-mini)?\.svg$/, '');
+            required.add(`${icons}/${id}.svg`);
+            required.add(`${icons}/${id}-mini.svg`);
+          }
+          for (const file of required) {
+            assert(files.get(file.replace(/^\.\//, '')) > 0, `Missing or empty package file: ${file}`);
+          }
+          for (const file of files.keys()) {
+            assert.doesNotMatch(file, /^(?:data|scratch|test-endpoint|tests|docs|assets\/screenshots)\/|(?:^|\/)\.env(?:\.|$)|\.(?:log|bak|tgz)$/i);
+          }
+          console.log(`Verified ${pack.filename}: ${files.size} files, ${pack.size} bytes`);
+          NODE

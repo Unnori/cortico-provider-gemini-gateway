@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 · 修复 Robin 无痕会话手选模型被切到 Auto 的问题
+
+- 修复 Robin 无痕会话中手选 **Hydrogen、Neon 或 Carbon** 却收到 `Used auto model selection` 的问题。首轮和同会话续接均生效，升级后无需改配置。感谢 [gemini-app2api 社区提供的协议线索](https://github.com/ShawTim/gemini-app2api/issues/54#issuecomment-7838612624)。
+- 严格校验仍会拦截模型不符的正文和工具调用。上游若再次换模，扩展仍按原配置告警、换号和冷却。
+- 随包更新「樱夜来信」[图标许可](./assets/icons/nori/LICENSE.txt)：允许非商业使用、修改和分享，署名自愿，禁止商用和投喂生成式 AI。此前已授予的权利不受影响。
+
 ## 0.3.0 · Robin 无痕同会话增量续接转正、可选多并发与 WebUI 焕新
 
 🚀 基于本机 3 天真实额度遥测，**Robin 无痕同会话增量续接**正式转正并默认开启，同步带来可选多并发隔离、长文本宽限与 WebUI / 云纪手绘图标全面焕新：

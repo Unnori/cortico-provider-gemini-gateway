@@ -590,6 +590,11 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
   clientGenerateFields.push(varintField(56, mode.smartModelSelection ? 1 : 0));
   if (mode.modeCategory !== undefined) clientGenerateFields.push(varintField(47, mode.modeCategory));
   clientGenerateFields.push(varintField(48, mode.thinkingLevel));
+  // Without this desktop field Robin can return Auto despite field 56 = 0.
+  // Verified on temporary Hydrogen, Neon and Carbon turns only.
+  if (temporaryChat && (mode.modeCategory === 1 || mode.modeCategory === 3 || mode.modeCategory === 8)) {
+    clientGenerateFields.push(varintField(26, 41));
+  }
 
   const template = Buffer.concat(clientGenerateFields);
   const initial = Buffer.concat([

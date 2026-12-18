@@ -104,6 +104,7 @@
 > <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori 探头观察" />
 > <strong>巡查说明</strong>：Robin 上游在长思考与多工具轮次里偶有不发送结束帧或静默换模的情况；扩展把每次尝试的路由归属、首/末帧耗时与流收尾原因记入真实诊断字段，不靠猜状态硬撑整轮超时。<br clear="left" />
 
+- **无痕会话手选模型**：在 Robin 中选择 Hydrogen、Neon 或 Carbon 后，扩展会在首轮和每次续接时发送你选定的模型与思考档位，包括提交工具回执时。若日志显示 `Used auto model selection`，说明上游返回了 Auto。开启路由容错可以接收这次结果，不能恢复手选模型。
 - **固定模型校验（`strictModelRouting: true`）**：优先匹配近期模型目录中明确授权目标模型的账号，并在收到上游完成信号且核对归属后才交付正文与工具调用；若候选账号权限目录明确未授权，则主动排除，全部不适用时返回 `400`。
 - **路由容错与分层空闲收流（`acceptRoutedOutput: true`）**：换模或未明示归属时直接流式交付已解析正文与思考，完整闭合的工具调用在本轮收束后交付一次，未闭合工具不会执行且缺尾帧时标为 `incomplete`；配套分层空闲收流避免尾部干等到总时限（闭合 `end_turn` 默认 `3s`、闭合普通 `<tool_call>` 默认 `15s`、未闭合 `<tool_call>` 防卡死 `45s`、纯文本默认 `0` 不提前截断）。
 - **被动收流影子观测（`robinIdleShadow: true`）**：以只读单调时钟记录候选收尾窗口命中与晚到帧类别统计，不改变原有超时、切号或输出行为。
@@ -179,7 +180,7 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 ## 🧰 进阶文件、命令行与本地验证
 
 <details>
-<summary>文档索引、命令行登录与本地验证脚本</summary>
+<summary>📋 文档索引、命令行登录与本地验证脚本</summary>
 
 - **设计文档与示例配置**：
   - [docs/DESKTOP_OAUTH.md](./docs/DESKTOP_OAUTH.md)：桌面 OAuth 配置格式与加密/回环细节
@@ -238,12 +239,13 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 </p>
 
 <!-- 5. 折叠微信赞赏区 -->
+<!-- UNNORI-TIP:START -->
 <details>
-<summary>☕ 请猫猫喝杯奶茶（微信赞赏与留言）</summary>
+<summary>☕ 请小狐狸喝杯奶茶（微信赞赏 · 爱发电与鸣谢名单）</summary>
 
 <p align="center">
   <em>“有钱的捧个钱场，没钱的捧个人场～啥都不捧也可以～祝身体倍儿棒！”</em><br/>
-  微信扫码赞赏时<strong>可以选择匿名</strong>，也欢迎顺手<strong>留下一句话</strong>（打个招呼或点播想看的扩展都行～）
+  <strong>优先推荐微信赞赏（0% 平台抽成，直接到账个人钱包）</strong>；微信扫码可<strong>自定义金额</strong>并选择<strong>匿名</strong>或<strong>留言</strong>。
 </p>
 
 <p align="center">
@@ -253,6 +255,21 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 </p>
 
 <p align="center">
+  也可前往官方爱发电支持（约 6% 平台抽成，同样支持自定义与留言）：<a href="https://ifdian.net/a/nori-studio">ifdian.net/a/nori-studio</a><br/>
+  想上鸣谢名单的朋友，请在打赏/发电留言中写下希望展示的昵称；未留言则默认匿名致谢（保护隐私）。
+</p>
+
+<p align="center">
+  <a href="https://readme.sqnori.com/sponsor?from=cortico-provider-gemini-gateway">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/credits?mode=dark" />
+      <img src="https://readme.sqnori.com/svg/credits?mode=light" alt="鸣谢名单（仅展示最新几位）" />
+    </picture>
+  </a>
+</p>
+<p align="center"><sub>独立赞助与完整鸣谢页（双语同步）：<a href="https://readme.sqnori.com/sponsor?from=cortico-provider-gemini-gateway">readme.sqnori.com/sponsor</a></sub></p>
+
+<p align="center">
   <sub>
     右侧表情包画师：米画师 <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> ｜ 约稿人：@云纪<br/>
     允许日常聊天用作表情包，<strong>严禁 AI 生图/训练投喂、冒作个人 OC 或任何商业用途</strong>，完整条款见 <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a> 与 <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>。
@@ -260,6 +277,7 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 </p>
 
 </details>
+<!-- UNNORI-TIP:END -->
 
 <!-- 6. 轻量撒花感谢语 + 三 OC 联名署名章 + 分层版权一行说明 -->
 <p align="center">
@@ -276,6 +294,6 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 
 <p align="center">
   <sub>
-    云纪表情包（<code>Nori_*.webp</code>）画师：米画师 <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a>（约稿人 @云纪，见 <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a>）；其余装饰配图均为 AI 辅助生成（含二创改造形象），详见 <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>。
+    云纪表情包（<code>Nori_*.webp</code>）画师：米画师 <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a>（约稿人 @云纪，见 <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a>）；内置手绘图标遵循<a href="./assets/icons/nori/LICENSE.txt">《樱夜来信》图标许可</a>；其余装饰配图均为 AI 辅助生成（含二创改造形象），详见 <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>。
   </sub>
 </p>

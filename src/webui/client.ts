@@ -16,7 +16,7 @@ import type {
   GatewayPanelState,
   GatewayTestResult,
   QuotaAccountLabels,
-} from './server.ts';
+} from '../webui-server.ts';
 import './style.css';
 
 const isZh = (ctx: WebUiPanelContext) => ctx.language === 'zh' || ctx.language === 'zh-Hant';

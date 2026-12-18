@@ -28,7 +28,7 @@ import {
   stringField,
   varintField,
 } from '../src/robin-grpc.ts';
-import type { AuthPanelStatus, QuotaAccountLabels } from '../src/webui/server.ts';
+import type { AuthPanelStatus, QuotaAccountLabels } from '../src/webui-server.ts';
 
 function encodeFloat32Field(fieldNumber: number, value: number): Buffer {
   const key = Buffer.from([(fieldNumber << 3) | 5]);

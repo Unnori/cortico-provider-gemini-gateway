@@ -39,7 +39,7 @@ import {
   RobinSessionCache,
 } from '../src/robin-session-cache.ts';
 import { modelSettings } from '../src/webui/model-settings.ts';
-import { gatewayWebUi } from '../src/webui/server.ts';
+import { gatewayWebUi } from '../src/webui-server.ts';
 
 const TINY_PNG_BYTES = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -49,6 +49,7 @@ const TINY_PNG_BYTES = Buffer.from(
 interface ParsedWireRequest {
   userText: string;
   temporaryChat: boolean;
+  fixedModeHint?: number;
   continuation?: { cid: string; r2: string; rc: string };
 }
 
@@ -78,7 +79,8 @@ function parseProcessQueryWire(body: Buffer): ParsedWireRequest {
       rc: cf.find(f => f.number === 3)?.payload.toString('utf8') ?? '',
     };
   }
-  return { userText, temporaryChat, continuation };
+  const fixedModeHint = cg.find(f => f.number === 26 && f.wire === 0)?.payload[0];
+  return { userText, temporaryChat, fixedModeHint, continuation };
 }
 
 function encodeRobinResponseFrame(opts: {
@@ -281,6 +283,7 @@ describe('Robin stateful temporary-session continuation', () => {
       const r1 = await provider.respond({ model: 'gemini-4-neon', tools, input: [] }, { sessionId: 'main', context: ctx });
       expect(requests[0].continuation).toBeUndefined();
       expect(requests[0].temporaryChat).toBe(true);
+      expect(requests[0].fixedModeHint).toBe(41);
       expect(requests[0].userText).toContain('<system_instruction>');
       expect(requests[0].userText).toContain('<available_tools>');
       const call1 = r1.response.output.find(item => item.type === 'function_call')!;
@@ -295,6 +298,7 @@ describe('Robin stateful temporary-session continuation', () => {
 
       expect(requests[1].continuation).toEqual({ cid: 'c_sess_1', r2: 'r_turn_1', rc: 'rc_turn_1' });
       expect(requests[1].temporaryChat).toBe(true);
+      expect(requests[1].fixedModeHint).toBe(41);
       expect(requests[1].userText).not.toContain('<system_instruction>');
       expect(requests[1].userText).not.toContain('<available_tools>');
       expect(requests[1].userText).not.toContain('Please check notes.md');

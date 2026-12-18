@@ -1,6 +1,6 @@
 # 美术素材、约稿表情包、矢量图标与配图版权声明（Assets & Art Copyright Notice）
 
-> **权属分层总则**：本仓库内的**源代码与技术文档**遵循仓库根目录 `package.json` 与 `LICENSE` 所声明的 **MIT** 开源协议；页面与文档中引用的**画师约稿素材**独立受著作权与本声明约束，不适用开源代码协议；内置的**「云纪手绘 · 樱夜来信」原创矢量图标及其编译路径数据**遵循 **CC BY-NC-SA 4.0**（独立于源码 MIT）；其余未特别注明的装饰图片均如实说明来源。
+> **权属分层总则**：本仓库内的**源代码与技术文档**遵循仓库根目录 `package.json` 与 `LICENSE` 所声明的 **MIT** 开源协议；页面与文档中引用的**画师约稿素材**独立受著作权与本声明约束，不适用开源代码协议；内置的**「云纪手绘 · 樱夜来信」原创矢量图标及其编译路径数据**遵循[《樱夜来信》图标使用许可协议 1.0](./assets/icons/nori/LICENSE.txt)；其余未特别注明的装饰图片均如实说明来源。
 
 ---
 
@@ -52,13 +52,13 @@
 
 ---
 
-## 四、内置矢量图标版权声明（云纪手绘 · 樱夜来信 · CC BY-NC-SA 4.0）
+## 四、内置矢量图标版权声明（云纪手绘 · 樱夜来信）
 
 本扩展 WebUI 面板内嵌了裁剪后的原创双尺寸手绘矢量图标（位于 `assets/icons/nori/`，并随包附带完整许可说明 [assets/icons/nori/LICENSE.txt](./assets/icons/nori/LICENSE.txt)；全部已用图形均由本套原创图标覆盖，未引入第三方 Phosphor 兜底图标）：
 
 - **来源**：Unnori Studio（云纪 & 云洄）原创双尺寸手绘矢量图标「云纪手绘 · 樱夜来信（Sakura Night Letters）」，经 `tools/unnori-icon-kit` 按需裁剪同步。
-- **许可证**：**[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)**（署名-非商业性使用-相同方式共享 4.0 国际许可协议；完整说明见 [assets/icons/nori/LICENSE.txt](./assets/icons/nori/LICENSE.txt)）。
-- **受约束范围（与源码 MIT 独立分层）**：本许可**同时覆盖** `assets/icons/nori/` 下的双尺寸 SVG 原稿（`nori-*.svg`、`nori-*-mini.svg`）以及由其编译生成的路径数据（如 `src/webui/icons-data.ts` 中的 `NORI_ICONS` 及打包产物 `dist/` 内对应路径数组）。允许随本扩展经 GitHub / npm / Cortico 正常分发、安装与运行，欢迎署名非商业二次创作并按相同协议共享；**商业用途须事先获得 Unnori Studio（`@Unnori`）书面授权**。
+- **统一许可**：[《樱夜来信》图标使用许可协议 1.0](./assets/icons/nori/LICENSE.txt)（`LicenseRef-Unnori-Icons-1.0`）。允许非商业使用、修改和再分发；**署名与鸣谢完全自愿，禁止商用，禁止投喂生成式 AI**。此前已授予的权利不受影响。
+- **适用范围**：涵盖 `assets/icons/nori/` 下的双尺寸 SVG 原稿、渲染图，以及 `src/webui/icons-data.ts` 中的 `NORI_ICONS` 和 `dist/` 内对应的编译路径数据。
 - **渲染方式**：纯路径数组经 `document.createElementNS` + `currentColor` 零外网渲染（`≤ 18px` 自动选用 `-mini` 光学稿，`> 18px` 选用标准稿）。
 - **本包收录图标**：`nori-calendar`、`nori-caret-left`、`nori-caret-right`、`nori-countdown`、`nori-petal-refresh`、`nori-star-warning`、`nori-trend`
 
@@ -85,6 +85,6 @@ Source code in this repository follows its MIT package license (`package.json` /
 3. **WeChat Tip QR Code (`d2f19471e015c047bdeaf020ac6a3ea8.jpg`)**:
    - Strictly for voluntary tipping to `@云纪` (anonymous tips and optional messages are both supported). Tampering or misuse is strictly prohibited (forks must remove personal tip QR codes).
 4. **Bundled Vector Icons — Unnori Hand-Drawn "Sakura Night Letters" (`assets/icons/nori/`, Separate from MIT Source Code)**:
-   - Original dual-size SVG icons by **Unnori Studio (云纪 & 云洄)** under **[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)** (Attribution-NonCommercial-ShareAlike 4.0 International; see [assets/icons/nori/LICENSE.txt](./assets/icons/nori/LICENSE.txt)).
-   - This license governs **both** the dual-size SVG originals (`assets/icons/nori/*.svg`, `std` + `<= 18px mini`) **and** derived vector path data compiled into `src/webui/icons-data.ts` (`NORI_ICONS`) and `dist/` WebUI bundles. Commercial use requires prior written permission from `@Unnori`.
+   - The [Sakura Night Letters Icon License 1.0](./assets/icons/nori/LICENSE.txt) (`LicenseRef-Unnori-Icons-1.0`) covers both SVG sizes by **Unnori Studio (云纪 & 云洄)**, rendered images, and the compiled paths in `src/webui/icons-data.ts` and `dist/`.
+   - Non-commercial use, modification and redistribution are permitted. **Credit is optional. Commercial use and supplying artwork to generative AI are prohibited.** Previously granted rights remain in effect.
    - **Bundled subset**: `nori-calendar`, `nori-caret-left`, `nori-caret-right`, `nori-countdown`, `nori-petal-refresh`, `nori-star-warning`, `nori-trend` (zero third-party Phosphor fallback icons).

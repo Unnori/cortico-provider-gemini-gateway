@@ -104,6 +104,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 > <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori peeking" />
 > <strong>Inspection Note</strong>: Upstream Robin streams occasionally omit final completion frames or silently reroute models during heavy thinking or tool turns. The gateway logs actual observed model attribution and frame timings instead of guessing completion state.<br clear="left" />
 
+- **Model selection in temporary chats**: When you choose Hydrogen, Neon, or Carbon in Robin, the gateway sends your model and thinking level on the first turn and on follow-ups, including tool results. If the log says `Used auto model selection`, Robin reported Auto. Accepting routed output lets you use that reply but cannot restore your selection.
 - **Strict Model Routing (`strictModelRouting: true`)**: Prefers accounts whose recent catalog explicitly authorizes the target model and holds visible text, thinking, and tool calls until upstream confirms completion with matching attribution; accounts explicitly lacking permission are skipped, returning `400` if no candidate qualifies.
 - **Routed Output Acceptance & Tiered Idle Recovery (`acceptRoutedOutput: true`)**: Streams text and thinking cleanly when attribution shifts, commits complete closed tool calls once at turn end without executing unclosed calls, and marks streams lacking completion frames as `incomplete`. Tiered idle timers prevent indefinite tail hangs (`3s` after closed `end_turn`, `15s` after closed `<tool_call>`, `45s` safety cap for open `<tool_call>`, and `0` disabled by default for plain text).
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
@@ -179,7 +180,7 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 ## 🧰 Docs, CLI & Local Verification
 
 <details>
-<summary>Documentation index, command-line OAuth login, and local checks</summary>
+<summary>📋 Documentation index, command-line OAuth login, and local checks</summary>
 
 - **Reference Docs & Examples**:
   - [docs/DESKTOP_OAUTH.md](./docs/DESKTOP_OAUTH.md): Desktop OAuth client schema and loopback flow details
@@ -238,12 +239,13 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 </p>
 
 <!-- 5. Collapsible tip jar -->
+<!-- UNNORI-TIP-EN:START -->
 <details>
-<summary>☕ Buy the Cats a Milk Tea (WeChat Tip &amp; Message)</summary>
+<summary>☕ Buy the Little Fox a Milk Tea (Afdian, WeChat Tip &amp; Credits)</summary>
 
 <p align="center">
   <em>"Support with a tip if you can, or just stop by and say hi—no pressure at all, wishing you good health!"</em><br/>
-  WeChat tips support <strong>anonymous sending</strong> and an optional <strong>note</strong> (say hi or suggest an extension idea!).
+  <strong>Recommended for international users — Afdian:</strong> <a href="https://ifdian.net/a/nori-studio">ifdian.net/a/nori-studio</a> (supports custom amounts &amp; messages; ~6% platform fee, whereas WeChat Pay below has <strong>0% fee</strong>).
 </p>
 
 <p align="center">
@@ -253,6 +255,21 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 </p>
 
 <p align="center">
+  <strong>WeChat Pay (0% platform fee, straight to personal wallet):</strong> supports custom amounts, <strong>anonymous tips</strong>, and optional messages.<br/>
+  Want to be in the credits? Leave your preferred display name in the message — otherwise I'll keep you anonymous to respect your privacy.
+</p>
+
+<p align="center">
+  <a href="https://readme.sqnori.com/sponsor?lang=en&amp;from=cortico-provider-gemini-gateway">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/credits?mode=dark&amp;lang=en" />
+      <img src="https://readme.sqnori.com/svg/credits?mode=light&amp;lang=en" alt="Supporters &amp; Credits (Latest Only)" />
+    </picture>
+  </a>
+</p>
+<p align="center"><sub>Standalone sponsor &amp; full credits page: <a href="https://readme.sqnori.com/sponsor?lang=en&amp;from=cortico-provider-gemini-gateway">readme.sqnori.com/sponsor</a></sub></p>
+
+<p align="center">
   <sub>
     Sticker artist: MihuaShi <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> | Commissioner: @云纪 (Nori)<br/>
     Free for personal chat stickers; <strong>no AI training/generation, no claiming as your own OC, and no commercial use</strong>. See <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a> &amp; <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>.
@@ -260,6 +277,7 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 </p>
 
 </details>
+<!-- UNNORI-TIP-EN:END -->
 
 <!-- 6. Thank-you line + English Studio Crest -->
 <p align="center">
@@ -270,12 +288,12 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/crest?mode=dark&amp;lang=en" />
-    <img src="https://readme.sqnori.com/svg/crest?mode=light&amp;lang=en" alt="Made with love by Nori, Yunhui &amp; Gemini" />
+    <img src="https://readme.sqnori.com/svg/crest?mode=light&amp;lang=en" alt="Made with love by Nori, Yuni &amp; Gemini" />
   </picture>
 </p>
 
 <p align="center">
   <sub>
-    Commissioned Nori stickers (<code>Nori_*.webp</code>) by MihuaShi <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> (commissioned by @云纪, see <a href="https://img.sqnori.com/stickers/LICENSE">stickers/LICENSE</a>); other decorative visuals are AI-generated (including fan-art adaptations)—see <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>.
+    Nori commissioned the stickers (<code>Nori_*.webp</code>) from MihuaShi artist <a href="https://www.mihuashi.com/profiles/368212">@十一飒</a> (see <a href="https://img.sqnori.com/stickers/LICENSE">sticker license</a>). The bundled hand-drawn icons use the <a href="./assets/icons/nori/LICENSE.txt">Sakura Night Letters Icon License</a>. Other decorative images are AI-assisted, including fan-art adaptations. See <a href="./ASSETS_LICENSE.md">ASSETS_LICENSE.md</a>.
   </sub>
 </p>
