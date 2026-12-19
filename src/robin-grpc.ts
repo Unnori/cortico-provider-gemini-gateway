@@ -15,10 +15,17 @@ export const ROBIN_GRPC_ACCEPT_TERMS = '/assistant.mobile.robin.RobinService/Acc
 export const ROBIN_UPLOAD_ORIGIN = 'https://push.clients6.google.com';
 export const ROBIN_UPLOAD_PATH = '/upload/';
 export const ROBIN_CLIENT_VERSION = '1.135.1.1291';
-export const ROBIN_MAX_IMAGES_PER_REQUEST = 4;
+export const ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST = 4;
+// Local ceiling follows Gemini Apps' documented per-prompt limit, shared across media types.
+export const ROBIN_MAX_ATTACHMENTS_PER_REQUEST = 10;
+export const ROBIN_MAX_IMAGES_PER_REQUEST = ROBIN_MAX_ATTACHMENTS_PER_REQUEST;
 export const ROBIN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-export const ROBIN_MAX_ATTACHMENTS_PER_REQUEST = 4;
 export const ROBIN_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+export function isRobinAttachmentLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= ROBIN_MAX_ATTACHMENTS_PER_REQUEST;
+}
+
 export type RobinImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
 export const ROBIN_NATIVE_IMAGE_MIMES: ReadonlySet<string> = new Set<RobinImageMime>([
   'image/png',
@@ -159,7 +166,7 @@ function defaultAttachmentName(mimeType: string, counters: Record<RobinAttachmen
 
 export function encodeRobinAttachments(attachments: readonly RobinUploadedAttachment[] = []): Buffer[] {
   if (attachments.length > ROBIN_MAX_ATTACHMENTS_PER_REQUEST) {
-    throw new RangeError(`Robin ProcessQuery supports at most ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST} attachments per request`);
+    throw new RangeError(`Robin gateway allows at most ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST} attachments per request`);
   }
   const counters: Record<'image' | 'audio' | 'video' | 'file', number> = { image: 0, audio: 0, video: 0, file: 0 };
   return attachments.map(attachment => {
@@ -188,7 +195,7 @@ export function encodeRobinAttachments(attachments: readonly RobinUploadedAttach
 
 export function encodeRobinImageAttachments(images: readonly RobinUploadedImage[] = []): Buffer[] {
   if (images.length > ROBIN_MAX_IMAGES_PER_REQUEST) {
-    throw new RangeError(`Robin ProcessQuery supports at most ${ROBIN_MAX_IMAGES_PER_REQUEST} images per request`);
+    throw new RangeError(`Robin gateway allows at most ${ROBIN_MAX_IMAGES_PER_REQUEST} images per request`);
   }
   for (const image of images) {
     if (!ROBIN_NATIVE_IMAGE_MIMES.has(image.mimeType)) {
@@ -1897,7 +1904,7 @@ export async function uploadRobinAttachments(options: UploadRobinAttachmentsOpti
   if (!options.attachments.length) return [];
   if (options.attachments.length > ROBIN_MAX_ATTACHMENTS_PER_REQUEST) {
     throw new GatewayError(400, 'attachment upload', {
-      detail: `Robin supports at most ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST} attachments per request`,
+      detail: `Robin gateway allows at most ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST} attachments per request`,
     });
   }
 
@@ -2025,7 +2032,7 @@ export async function uploadRobinImages(options: UploadRobinImagesOptions): Prom
   if (!options.images.length) return [];
   if (options.images.length > ROBIN_MAX_IMAGES_PER_REQUEST) {
     throw new GatewayError(400, 'attachment upload', {
-      detail: `Robin supports at most ${ROBIN_MAX_IMAGES_PER_REQUEST} images per request`,
+      detail: `Robin gateway allows at most ${ROBIN_MAX_IMAGES_PER_REQUEST} images per request`,
     });
   }
   let totalBytes = 0;

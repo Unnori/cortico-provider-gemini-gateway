@@ -17,6 +17,20 @@ import {
 } from '../src/webui/model-settings.ts';
 
 describe('model declared formats and automatic pricing (opencode style)', () => {
+  it('lets users toggle undeclared Robin video while respecting format and model limits', () => {
+    const spec = { model: 'gemini-future', thinking: true };
+    for (const inputVideo of [undefined, false, true]) {
+      const entry = { kind: provider.id, baseUrl: 'https://robinfrontend-pa.googleapis.com',
+        spec, options: { protocol: 'robin', authMode: 'oauth', inputVideo } };
+      const caps = inputCapabilities(entry, geminiBaseline(spec.model), ['video/mp4', 'video/unknown']);
+      expect(caps.inputs.find(i => i.kind === 'video')).toMatchObject({
+        declared: false, available: true, enabled: inputVideo !== false,
+      });
+      expect(caps.accepts).toEqual({ 'video/mp4': inputVideo !== false, 'video/unknown': false });
+      expect(provider.accepts(entry, spec, 'video/webm')).toBe(inputVideo !== false);
+      expect(provider.accepts(entry, { ...spec, model: 'gemini-3.5-flash-lite' }, 'video/mp4')).toBe(false);
+    }
+  });
   it('auto-fills built-in Gemini prices including >200K bands and Robin subscription mirror', () => {
     const proAuto = automaticPriceForModel('gemini-2.5-pro', undefined, 'equivalent');
     expect(proAuto).toMatchObject({

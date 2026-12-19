@@ -1,6 +1,6 @@
 import type { LLMProviderEntry } from 'cortico/core/types.ts';
 import type { PriceDefinition } from 'cortico/providers/pricebook.ts';
-import { acceptsMime, canonicalMime, type ModelMetadata } from '../catalog.ts';
+import { acceptsMime, canonicalMime, MULTIMODAL_VIDEO_MIME, type ModelMetadata } from '../catalog.ts';
 import {
   configuration,
   isOfficialGeminiBaseUrl,
@@ -9,7 +9,7 @@ import {
   type HistoryMediaMode,
 } from '../options.ts';
 import { automaticPriceForModel, priceBasisForEntry } from '../pricing.ts';
-import { ROBIN_NATIVE_ATTACHMENT_MIMES } from '../robin-grpc.ts';
+import { ROBIN_MAX_ATTACHMENT_BYTES, ROBIN_MAX_ATTACHMENTS_PER_REQUEST, ROBIN_NATIVE_ATTACHMENT_MIMES } from '../robin-grpc.ts';
 import type { RobinRouteSummary } from '../robin-models.ts';
 
 export const MODEL_SETTINGS_PANEL = 'model-settings';
@@ -20,6 +20,7 @@ export interface InputSetting {
   declared: boolean;
   available: boolean;
   enabled: boolean;
+  inferred?: boolean;
 }
 
 export interface ModelInputs {
@@ -29,6 +30,7 @@ export interface ModelInputs {
   protocol: string;
   attachmentsEnabled: boolean;
   hasUploadEndpoint: boolean;
+  robinAttachmentLimit?: { value: number; max: number; totalMiB?: number };
   catalogSource: ModelMetadata['source'] | 'unknown';
 }
 
@@ -74,6 +76,9 @@ export function acceptsGatewayMime(entry: LLMProviderEntry, meta: ModelMetadata 
   if (type.startsWith('audio/') && cfg.inputAudio === false) return false;
   if (type.startsWith('video/') && cfg.inputVideo === false) return false;
   if (!/^(image|audio|video)\//.test(type) && type !== 'text/plain' && cfg.inputFiles === false) return false;
+  if (cfg.protocol === 'robin' && cfg.robinMaxAttachments && meta?.inferredInputs) {
+    return MULTIMODAL_VIDEO_MIME.some(m => canonicalMime(m) === type);
+  }
   return acceptsMime(meta, type);
 }
 
@@ -103,19 +108,28 @@ export function inputCapabilities(
   const cfg = configuration(entry);
   const model = entry.spec?.model ?? '';
   const input = meta?.inputMimeTypes ?? [];
+  const inferred = Boolean(cfg.protocol === 'robin' && cfg.robinMaxAttachments && meta?.inferredInputs);
   const inputs = (['image', 'audio', 'video', 'file'] as const).map(kind => {
-    const candidates = candidatesForKind(input, kind);
+    const candidates = candidatesForKind(inferred ? MULTIMODAL_VIDEO_MIME : input, kind);
     const available = candidates.some(mime => protocolSupportsMime(entry, representativeMime(mime, kind)));
     const enabled = candidates.some(mime => acceptsGatewayMime(entry, meta, representativeMime(mime, kind)));
-    return { kind, declared: candidates.length > 0, available, enabled };
+    return { kind, declared: !inferred && candidates.length > 0, available, enabled,
+      ...(inferred ? { inferred: true } : {}) };
   });
   return {
     model,
-    input,
+    input: inferred ? [] : input,
     inputs,
     protocol: cfg.protocol,
     attachmentsEnabled: cfg.attachments !== 'off',
     hasUploadEndpoint: Boolean(cfg.uploadEndpoint),
+    ...(cfg.robinMaxAttachments !== undefined ? {
+      robinAttachmentLimit: {
+        value: cfg.robinMaxAttachments,
+        max: ROBIN_MAX_ATTACHMENTS_PER_REQUEST,
+        ...(!cfg.uploadEndpoint ? { totalMiB: ROBIN_MAX_ATTACHMENT_BYTES / (1024 * 1024) } : {}),
+      },
+    } : {}),
     catalogSource: meta?.source ?? 'unknown',
     accepts: Object.fromEntries(mimes.map(mime => [mime, Boolean(model) && acceptsGatewayMime(entry, meta, mime)])),
   };

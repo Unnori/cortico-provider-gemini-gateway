@@ -162,7 +162,8 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 | `proxyUrl` | 跟随系统代理 | 独立 HTTP/混合代理端口或完整 URL（如 `7890`） |
 | `temporaryChat` | Robin/反代 `true`，官方 `false` | 会话模式是否标记无痕；配置 `deleteEndpoint` 后将在结束或中断后尝试删除 |
 | `maxConcurrency` | `1`（默认串行） | 可选多并发上限（`1`–`3`，默认关闭）；官方 Gemini REST 无状态放行并发，其余模式仅在无痕临时会话且关闭「同会话增量续接」时允许并发，否则自动回落串行 `1` 防游标串台 |
-| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | 自动随协议启用 | 控制是否发送附件及按媒体类型细分开关 |
+| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | 自动随协议启用 | 在「模型输入与计价」分别开关图片、音频、视频和文件。新模型尚无声明时，Robin gRPC 默认按上传协议开放，手动关闭优先。 |
+| `robinMaxAttachments` | `4` | Robin gRPC 单次附件上限（1–10 件，在「模型输入与计价」调整）。各类型合计，原生上传总量最多 20 MiB。超限时优先保留较新的附件，按原顺序发送。World 自行分批时，每批数量由 World 决定。 |
 | `historyMedia` | `'auto'` | 历史附件发送策略：`'auto'`（官方 API 保留历史含 18 MB 兜底，Web2API / RPC / Robin 仅发本轮）、`'latest'` 或 `'all'` |
 | `strictModelRouting` | `false` | 按单账号授权目录选号，并在收到完成确认且核对模型归属后再交付可见内容 |
 | `acceptRoutedOutput` | `false` | 换模或归属不明时保留有效正文与闭合工具调用，配合分层空闲收流避免长悬停 |

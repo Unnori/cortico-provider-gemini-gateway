@@ -33,6 +33,7 @@ import {
   buildRobinRouteSummary,
   detectRobinRoutingMismatch,
   isRobinThinkingClampOnly,
+  knownRobinModel,
   robinCatalogLookupIds,
   type RobinRouteSummary,
 } from './robin-models.ts';
@@ -357,6 +358,7 @@ export const GEMINI_GATEWAY = {
       get historyMedia() { return configuration(current()).historyMedia; },
       get temporaryChat() { return configuration(current()).temporaryChat; },
       get maxConcurrency() { return configuration(current()).maxConcurrency; },
+      get robinMaxAttachments() { return configuration(current()).robinMaxAttachments; },
       get robinStatefulSession() { return configuration(current()).robinStatefulSession === true; },
       headers,
       fetch: (input, init) => createProxyFetchFor(configuration(current()).proxyUrl)(input, init),
@@ -369,7 +371,7 @@ export const GEMINI_GATEWAY = {
           oauth.setProxyUrl(configuration(current()).proxyUrl);
           return oauth.auth.accessToken(force);
         },
-        selectAccounts: (model, signal) => {
+        selectAccounts: async (model, signal) => {
           oauth.refreshBundledConfig();
           const cur = current();
           const cfg = configuration(cur);
@@ -377,7 +379,13 @@ export const GEMINI_GATEWAY = {
           if (cfg.protocol === 'robin' && cfg.strictModelRouting && model) {
             return oauth.pickStrictRobinAccounts(cur, host, cfg.accountRouting, model, signal);
           }
-          return oauth.pickAccountOrder(cfg.accountRouting, model);
+          const ids = oauth.pickAccountOrder(cfg.accountRouting, model);
+          if (model && cfg.robinMaxAttachments && !knownRobinModel(model) && ids[0]
+            && oauth.strictCatalogMode(model, ids[0]) === undefined) {
+            // New catalog names may otherwise silently fall back to mode 3 on cold start.
+            await oauth.queryUserStatus(cur, host, signal, false, ids[0]).catch(() => null);
+          }
+          return ids;
         },
         isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
         isAccountStickyHealthy: (accountId, model) => oauth.isAccountStickyHealthy(accountId, model),

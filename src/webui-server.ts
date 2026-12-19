@@ -20,6 +20,7 @@ import {
 import type { AccountQuotaOption, QuotaBarMode, QuotaSnapshot } from './quota.ts';
 import { MAX_GATEWAY_CONCURRENCY, normalizeMaxConcurrency } from './queue.ts';
 import type { QuotaHistoryPeriod, QuotaHistoryResponse } from './quota-history.ts';
+import { isRobinAttachmentLimit, ROBIN_MAX_ATTACHMENTS_PER_REQUEST } from './robin-grpc.ts';
 import { planTierRank } from './robin-models.ts';
 import type { GatewayProtocol } from './shim.ts';
 import {
@@ -85,6 +86,9 @@ export function preservedConnectionOptions(
     && rawConcurrency <= MAX_GATEWAY_CONCURRENCY
   ) {
     preserved.maxConcurrency = rawConcurrency;
+  }
+  if (isRobinAttachmentLimit(rawOptions.robinMaxAttachments)) {
+    preserved.robinMaxAttachments = rawOptions.robinMaxAttachments;
   }
   return preserved;
 }
@@ -452,6 +456,19 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           else delete options.robinQuotaTelemetry;
           const next: LLMProviderEntry = { ...entry, options };
           configuration(next);
+          host.save(name, next);
+          return settingsFor(next);
+        }
+        if (method === 'robin-attachment-limit-save') {
+          if (configuration(entry).robinMaxAttachments === undefined) {
+            throw new Error(en ? 'Attachment limits require Robin gRPC' : '仅 Robin gRPC 支持设置单次附件上限');
+          }
+          if (!isRobinAttachmentLimit(raw.limit)) {
+            throw new Error(en
+              ? `Robin attachment limit must be an integer between 1 and ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST}`
+              : `Robin 单次附件上限必须是 1 到 ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST} 之间的整数`);
+          }
+          const next: LLMProviderEntry = { ...entry, options: { ...entry.options, robinMaxAttachments: raw.limit } };
           host.save(name, next);
           return settingsFor(next);
         }

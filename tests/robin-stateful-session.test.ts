@@ -1071,6 +1071,7 @@ describe('Robin stateful temporary-session continuation', () => {
         protocol: 'robin',
         generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
         robinStatefulSession: true,
+        robinMaxAttachments: 10,
         uploadAttachment: async () => `blob_media_${++uploadSeq}`,
         connectHttp2,
       });
@@ -1103,6 +1104,24 @@ describe('Robin stateful temporary-session continuation', () => {
       expect(t4Routing?.sessionReason).toBe('media-limit');
       // On Turn 4 cold rebuild, historyMedia=latest reads only img_4 from disk, omitting img_1..img_3!
       expect(readOnTurn[3]).toEqual(['img_4']);
+
+      // Rotating the cursor must not truncate a single larger batch to the session threshold.
+      currentReads = [];
+      const batch = Array.from({ length: 10 }, (_, i) => {
+        const handle = `batch_${i}`;
+        blobs[handle] = TINY_PNG_BYTES;
+        return { handle, mime: 'image/png', fallbackText: `[${handle}]` };
+      });
+      ctx.push({
+        version: 2,
+        item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Read all screenshots.' }] },
+        context: { blobs: batch },
+      });
+      await provider.respond({ model: 'gemini-4-neon', input: [] }, { sessionId: 'main', context: ctx });
+      expect(requests[4].continuation).toBeUndefined();
+      expect(currentReads).toEqual(batch.map(item => item.handle));
+      expect(requests[4].userText).toContain('[Attached image: image-10.png (image/png)]');
+      expect(requests[4].userText).not.toContain('excess image omitted');
     });
   });
 

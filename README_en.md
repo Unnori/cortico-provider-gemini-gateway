@@ -162,7 +162,8 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 | `proxyUrl` | Follows system proxy | Dedicated HTTP/mixed proxy port or URL (e.g. `7890`) |
 | `temporaryChat` | `true` (Robin/RPC), `false` (Official) | Ephemeral session flag; triggers `deleteEndpoint` cleanup when configured |
 | `maxConcurrency` | `1` (serial default) | Optional request concurrency cap (`1`–`3`, off by default); Official Gemini REST runs concurrently as stateless, while other modes only allow concurrency when `temporaryChat` is on and `robinStatefulSession` is off (otherwise strictly falls back to serial `1`) |
-| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Global and per-media multimodal upload toggles |
+| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Toggle images, audio, video and files under **Model inputs and pricing**. Robin gRPC uses transport defaults for models without declarations and respects manual opt-outs. |
+| `robinMaxAttachments` | `4` | Robin gRPC limit per request (1–10 files across all types, under **Model inputs and pricing**). Native uploads have a 20 MiB total budget. Newer files take priority and are sent in their original order. Worlds set their own batch sizes. |
 | `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
 | `acceptRoutedOutput` | `false` | Accept rerouted/unattributed streams with closed-tool commits and tiered idle timers |

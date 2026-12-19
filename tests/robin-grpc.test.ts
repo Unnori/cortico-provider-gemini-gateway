@@ -23,6 +23,8 @@ import {
   ROBIN_GRPC_GET_USAGE_INFO,
   ROBIN_GRPC_GET_USER_STATUS,
   ROBIN_GRPC_PROCESS_QUERY,
+  ROBIN_MAX_ATTACHMENT_BYTES,
+  ROBIN_MAX_ATTACHMENTS_PER_REQUEST,
   slugifyRobinModelId,
   streamRobinGrpc,
   stringField,
@@ -389,6 +391,20 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it('shares the ten-file ceiling across Robin encoders and enforces the separate upload byte budget', async () => {
+    const images = Array.from({ length: 10 }, (_, i) => ({ blobId: `file-${i}`, mimeType: 'image/png' as const }));
+    expect(encodeRobinImageAttachments(images)).toHaveLength(10);
+    expect(() => encodeRobinImageAttachments([...images, images[0]])).toThrow(RangeError);
+    expect(() => encodeRobinAttachments([...images, { blobId: 'pdf', mimeType: 'application/pdf' }])).toThrow(RangeError);
+
+    const headers = new Headers();
+    const item = { data: Buffer.alloc(Math.floor(ROBIN_MAX_ATTACHMENT_BYTES / 10) + 1), mimeType: 'text/plain' };
+    await expect(uploadRobinAttachments({ headers, attachments: images.map(() => item) })).rejects.toThrow(/20 MiB/);
+    const excess = Array.from({ length: ROBIN_MAX_ATTACHMENTS_PER_REQUEST + 1 }, () => ({ data: Buffer.from('a') }));
+    await expect(uploadRobinAttachments({ headers, attachments: excess })).rejects.toThrow(/at most 10/);
+    await expect(uploadRobinImages({ headers, images: excess })).rejects.toThrow(/at most 10/);
   });
 
   it('detects image magic bytes, encodes ProcessQuery attachments, uploads via HTTP/2 Scotty resumable flow, and caches blob IDs', async () => {
@@ -1892,6 +1908,7 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     ])).toBe(0);
 
     const uploadedContentTypes: string[] = [];
+    const uploadedBodies: Buffer[] = [];
     const receivedAttachmentsPerTurn: Array<Array<{ blobId: string; mimeType: string; name: string }>> = [];
     const receivedTextsPerTurn: string[] = [];
     let uploadCounter = 0;
@@ -1917,6 +1934,7 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
         }
         if (method === 'PUT' && path.startsWith('/upload/batch-')) {
           const idx = path.slice('/upload/batch-'.length);
+          uploadedBodies.push(Buffer.concat(chunks));
           stream.respond({ ':status': 200, 'x-goog-upload-status': 'final' });
           stream.end(`/contrib_service/ttl_1d/batch-${idx}`);
           return;
@@ -1957,11 +1975,13 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     baseUrl = `http://127.0.0.1:${addr.port}`;
 
     try {
+      let attachmentLimit: number | undefined;
       const client = new GatewayClient({
         baseUrl,
         robinUploadOrigin: baseUrl,
         protocol: 'robin',
         generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        get robinMaxAttachments() { return attachmentLimit; },
         auth: { accessToken: async () => 'fresh-token' },
       });
 
@@ -2103,6 +2123,35 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
       await consume(client.stream(afterToolTurnEnded));
       expect(receivedAttachmentsPerTurn[6]).toEqual([]);
       expect(receivedTextsPerTurn[6]).toContain('[Earlier image omitted]');
+
+      // The same client picks up saved limits before uploading, even when all the files fit the cache.
+      attachmentLimit = 10;
+      const images = Array.from({ length: 11 }, (_, i) => pngBytes(40 + i));
+      const parts = images.map(data => ({ inlineData: { mimeType: 'image/png', data: data.toString('base64') } }));
+      const batch = { model: 'gemini-4-hydrogen', contents: [{ parts }] };
+      const priorUploads = uploadedBodies.length;
+      await consume(client.stream(batch));
+      expect(uploadedBodies.slice(priorUploads)).toEqual(images.slice(1));
+      expect(receivedAttachmentsPerTurn[7].map(a => a.name)).toEqual(images.slice(1).map((_, i) => `image-${i + 1}.png`));
+      expect(receivedTextsPerTurn[7]).toContain('[Attached image: image-10.png (image/png)]');
+      expect(receivedTextsPerTurn[7].match(/Attachment omitted/g)).toHaveLength(1);
+      attachmentLimit = 1;
+      await consume(client.stream(batch));
+      expect(uploadedBodies).toHaveLength(priorUploads + 10);
+      expect(receivedAttachmentsPerTurn[8]).toEqual([{ ...receivedAttachmentsPerTurn[7][9], name: 'image-1.png' }]);
+
+      const upload = vi.fn(async (data: Blob) => `custom-${Buffer.from(await data.arrayBuffer())[16]}`);
+      const custom = new GatewayClient({
+        baseUrl, protocol: 'robin', generationEndpoint: ROBIN_GRPC_PROCESS_QUERY,
+        robinMaxAttachments: 2, uploadAttachment: upload,
+      });
+      await consume(custom.stream({ ...batch, contents: [{ parts: [
+        ...parts, { fileData: { fileUri: 'existing', mimeType: 'application/pdf' } },
+      ] }] }));
+      expect(upload).toHaveBeenCalledTimes(1);
+      expect(receivedAttachmentsPerTurn[9].map(a => a.blobId)).toEqual(['custom-50', 'existing']);
+      expect(receivedTextsPerTurn[9]).not.toContain('image-2.png');
+      expect(receivedTextsPerTurn[9]).toContain('file-1.pdf');
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

@@ -381,6 +381,19 @@ describe('GatewayClient.stream historical media behavior across protocols', () =
 });
 
 describe('WebUI model-settings history-media-save & preset preservation', () => {
+  it('validates the attachment count and exposes it only for Robin gRPC connections', () => {
+    const entry = {
+      kind: provider.id, baseUrl: ROBIN_DEFAULT_BASE_URL, options: { protocol: 'robin' },
+    };
+    expect(configuration(entry).robinMaxAttachments).toBe(4);
+    for (const value of [0, 11, 1.5, null, '5', true, NaN, Infinity]) {
+      expect(() => configuration({ ...entry, options: { ...entry.options, robinMaxAttachments: value } }))
+        .toThrow(/robinMaxAttachments/);
+    }
+    expect(configuration({ ...entry, options: { ...entry.options, generationEndpoint: '$rpc/StreamGenerate' } })
+      .robinMaxAttachments).toBeUndefined();
+  });
+
   it('exposes Plan B effective defaults and persists auto/latest/all via history-media-save', async () => {
     const root = mkdtempSync(join(tmpdir(), 'gemini-history-media-ui-'));
     try {
@@ -431,6 +444,19 @@ describe('WebUI model-settings history-media-save & preset preservation', () => 
       await ui.invoke!('gateway', 'apply-preset', [{ name: 'official', preset: 'robin' }]);
       await expect(ui.invoke!(MODEL_SETTINGS_PANEL, 'history-media-save', [{ name: 'official', mode: 'all' }]))
         .rejects.toThrow(/Robin/i);
+
+      const saveLimit = (limit: unknown) => ui.invoke!(MODEL_SETTINGS_PANEL, 'robin-attachment-limit-save', [{ name: 'official', limit }]);
+      const caps = () => ui.invoke!(MODEL_SETTINGS_PANEL, 'input-capabilities', [{ name: 'official' }]);
+      await expect(caps()).resolves.toMatchObject({ robinAttachmentLimit: { value: 4, max: 10, totalMiB: 20 } });
+      await expect(saveLimit(1)).resolves.toMatchObject({ robinAttachmentLimit: { value: 1 } });
+      await expect(saveLimit(10)).resolves.toMatchObject({ robinAttachmentLimit: { value: 10 } });
+      for (const value of [undefined, 0, 11, 1.5, '6']) await expect(saveLimit(value)).rejects.toThrow(/Robin/);
+      expect(currentEntry.options?.robinMaxAttachments).toBe(10);
+      await ui.invoke!('gateway', 'apply-preset', [{ name: 'official', preset: 'official' }]);
+      await expect(caps()).resolves.not.toHaveProperty('robinAttachmentLimit');
+      await expect(saveLimit(5)).rejects.toThrow(/Robin/);
+      await ui.invoke!('gateway', 'apply-preset', [{ name: 'official', preset: 'robin' }]);
+      await expect(caps()).resolves.toMatchObject({ robinAttachmentLimit: { value: 10 } });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

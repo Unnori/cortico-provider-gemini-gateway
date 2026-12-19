@@ -69,6 +69,34 @@ export const modelSettingsPanel: WebUiPanel = {
 
     const historyMediaBox = ui.h('div', 'ggw-history-media');
     historyMediaBox.hidden = true;
+    const robinMediaNote = ui.h('p', 'tdesc');
+    const attachmentRow = ui.h('label', 'ggw-attachment-limit');
+    const attachmentSlider = ui.h('input');
+    attachmentSlider.type = 'range';
+    attachmentSlider.min = '1';
+    attachmentSlider.step = '1';
+    const attachmentCount = ui.h('span', 'ggw-attachment-count');
+    attachmentCount.setAttribute('aria-hidden', 'true');
+    attachmentRow.append(
+      ui.h('span', 'ggw-history-media-title', en ? 'Files per request' : zhHant ? '單次附件上限' : '单次附件上限'),
+      attachmentSlider,
+      attachmentCount,
+    );
+    function showAttachmentCount() {
+      const n = attachmentSlider.value;
+      const text = en ? `${n} ${n === '1' ? 'file' : 'files'}` : `${n} 件`;
+      attachmentCount.textContent = text;
+      attachmentSlider.setAttribute('aria-valuetext', text);
+    }
+    let previewingLimit = false;
+    attachmentSlider.addEventListener('input', () => {
+      previewingLimit = Number(attachmentSlider.value) !== state?.robinAttachmentLimit?.value;
+      showAttachmentCount();
+    }, { signal: ctx.signal });
+    attachmentSlider.addEventListener('change', () => {
+      previewingLimit = false;
+      if (state?.robinAttachmentLimit) void saveMediaSetting({ limit: Number(attachmentSlider.value) });
+    }, { signal: ctx.signal });
 
     const formatDetails = ui.h('details', 'ggw-details');
     formatDetails.append(
@@ -487,7 +515,7 @@ export const modelSettingsPanel: WebUiPanel = {
       bindHostControls();
       const imageSetting = next.inputs.find(item => item.kind === 'image');
       const imageEnabled = Boolean(imageSetting?.enabled);
-      const imageConfigurable = Boolean(imageSetting?.available && imageSetting?.declared);
+      const imageConfigurable = Boolean(imageSetting?.available);
       syncHostImageSwitch(imageEnabled, imageConfigurable || imageEnabled);
 
       const { definitions: _defs, overrides: _overrides, ...topState } = next;
@@ -592,9 +620,12 @@ export const modelSettingsPanel: WebUiPanel = {
       renderTierNotice(next);
       renderManualRoute(next);
 
-      inputTypes.textContent = next.input.join(', ')
+      const inferred = next.inputs.some(s => s.inferred);
+      inputTypes.textContent = inferred ? (en ? 'No model declaration. Choose which Robin inputs to send using the switches above.'
+        : zhHant ? '模型尚未聲明輸入格式，可用上方開關選擇要傳送的附件類型。'
+          : '模型尚未声明输入格式，可用上方开关选择要发送的附件类型。') : next.input.join(', ')
         || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : '暂未获得声明，请点击上方「获取声明格式与价格」或先选择模型。');
-      sourceNote.textContent = next.catalogSource !== 'unknown'
+      sourceNote.textContent = !inferred && next.catalogSource !== 'unknown'
         ? (en ? `Declaration source: ${next.catalogSource}` : `声明来源：${next.catalogSource === 'baseline' ? '内置 Gemini 基线声明' : next.catalogSource}`)
         : '';
 
@@ -607,7 +638,7 @@ export const modelSettingsPanel: WebUiPanel = {
         toggle.disabled = !setting.available;
         toggle.setAttribute('aria-label', inputLabels[setting.kind]);
 
-        const title = !setting.declared
+        const title = !setting.declared && !setting.available
           ? (en ? 'Not declared by this model' : '该模型未声明支持此类输入')
           : !setting.available
             ? (next.protocol === 'robin' && !next.hasUploadEndpoint
@@ -632,18 +663,37 @@ export const modelSettingsPanel: WebUiPanel = {
         switches.append(wrapper);
       }
 
-      historyMediaBox.replaceChildren();
       const anyMediaEnabled = next.attachmentsEnabled && next.inputs.some(item => item.enabled);
       if (!anyMediaEnabled) {
         historyMediaBox.hidden = true;
+        historyMediaBox.replaceChildren();
       } else if (next.protocol === 'robin') {
         historyMediaBox.hidden = false;
         historyMediaBox.className = 'ggw-history-media is-note';
-        historyMediaBox.append(ui.h('p', 'tdesc', en
-          ? 'Historical media: Robin sends only the current turn\'s attachments.'
-          : zhHant
-            ? '歷史附件策略：Robin 固定僅發送目前輪次的附件。'
-            : '历史附件策略：Robin 固定仅发送当前轮次的附件。'));
+        const limit = next.robinAttachmentLimit;
+        if (limit) {
+          // Keep focus on the native slider across arrow-key changes and draft saves.
+          if (historyMediaBox.children[0] !== attachmentRow) {
+            historyMediaBox.replaceChildren(attachmentRow, robinMediaNote);
+            previewingLimit = false;
+          }
+          if (!previewingLimit) {
+            attachmentSlider.max = String(limit.max);
+            attachmentSlider.value = String(limit.value);
+            showAttachmentCount();
+          }
+          const size = limit.totalMiB
+            ? (en ? ` (${limit.totalMiB} MiB total)` : `，${zhHant ? '合計' : '合计'}最多 ${limit.totalMiB} MiB`)
+            : '';
+          robinMediaNote.textContent = en
+            ? `Robin sends only this turn’s files${size}. Newer files take priority.`
+            : zhHant
+              ? `Robin 僅傳送本輪附件${size}，超限時優先保留較新的附件。`
+              : `Robin 仅发送本轮附件${size}，超限时优先保留较新的附件。`;
+        } else {
+          robinMediaNote.textContent = en ? 'Robin sends only this turn’s files.' : zhHant ? 'Robin 僅傳送本輪附件。' : 'Robin 仅发送本轮附件。';
+          historyMediaBox.replaceChildren(robinMediaNote);
+        }
       } else {
         historyMediaBox.hidden = false;
         historyMediaBox.className = 'ggw-history-media';
@@ -677,7 +727,7 @@ export const modelSettingsPanel: WebUiPanel = {
           const btn = ui.button(choice.label, {
             size: 'sm',
             onClick: () => {
-              if (choice.mode !== configuredMode) void saveHistoryMedia(choice.mode);
+              if (choice.mode !== configuredMode) void saveMediaSetting({ mode: choice.mode });
             },
           });
           btn.classList.add('ggw-seg-btn');
@@ -715,7 +765,7 @@ export const modelSettingsPanel: WebUiPanel = {
               : '随会话保留历史附件以支持跨轮识图，未设上传端点时自动启用 18 MB 内联兜底。';
         }
         const desc = ui.h('p', 'tdesc', descText);
-        historyMediaBox.append(head, seg, desc);
+        historyMediaBox.replaceChildren(head, seg, desc);
       }
 
       mirror.replaceChildren();
@@ -911,9 +961,10 @@ export const modelSettingsPanel: WebUiPanel = {
             fingerprint = '';
             pricingFingerprint = '';
             paint(next, { skipPricingFields: jsonDirty || rateDirty });
-            status.textContent = en
-              ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).`
-              : `已同步 ${next.input.length} 项声明格式（来源：${next.catalogSource === 'baseline' ? '内置基线' : next.catalogSource}）。`;
+            status.textContent = next.inputs.some(s => s.inferred)
+              ? (en ? 'No explicit declaration. Using Robin upload formats.' : zhHant ? '尚無明確聲明，按 Robin 上傳能力推定。' : '尚无明确声明，按 Robin 上传能力推定。')
+              : en ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).`
+                : `已同步 ${next.input.length} 项声明格式（来源：${next.catalogSource === 'baseline' ? '内置基线' : next.catalogSource}）。`;
           }
         });
       } finally {
@@ -950,10 +1001,11 @@ export const modelSettingsPanel: WebUiPanel = {
       }
     }
 
-    async function saveHistoryMedia(mode: HistoryMediaMode) {
+    async function saveMediaSetting(change: { mode: HistoryMediaMode } | { limit: number }) {
       if (!state || ctx.signal.aborted) return;
       await runMutation(async (seq) => {
-        const next = await ctx.invoke<ModelSettings>('history-media-save', [{ name, mode }]);
+        const method = 'limit' in change ? 'robin-attachment-limit-save' : 'history-media-save';
+        const next = await ctx.invoke<ModelSettings>(method, [{ name, ...change }]);
         if (ctx.signal.aborted) return;
         state = next;
         if (seq === mutationSeq) {

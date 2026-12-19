@@ -154,6 +154,34 @@ var modelSettingsPanel = {
     switches.setAttribute("aria-label", en ? "Accepted input types" : zhHant ? "\u63A5\u53D7\u7684\u8F38\u5165\u985E\u578B" : "\u63A5\u53D7\u7684\u8F93\u5165\u7C7B\u578B");
     const historyMediaBox = ui.h("div", "ggw-history-media");
     historyMediaBox.hidden = true;
+    const robinMediaNote = ui.h("p", "tdesc");
+    const attachmentRow = ui.h("label", "ggw-attachment-limit");
+    const attachmentSlider = ui.h("input");
+    attachmentSlider.type = "range";
+    attachmentSlider.min = "1";
+    attachmentSlider.step = "1";
+    const attachmentCount = ui.h("span", "ggw-attachment-count");
+    attachmentCount.setAttribute("aria-hidden", "true");
+    attachmentRow.append(
+      ui.h("span", "ggw-history-media-title", en ? "Files per request" : zhHant ? "\u55AE\u6B21\u9644\u4EF6\u4E0A\u9650" : "\u5355\u6B21\u9644\u4EF6\u4E0A\u9650"),
+      attachmentSlider,
+      attachmentCount
+    );
+    function showAttachmentCount() {
+      const n = attachmentSlider.value;
+      const text = en ? `${n} ${n === "1" ? "file" : "files"}` : `${n} \u4EF6`;
+      attachmentCount.textContent = text;
+      attachmentSlider.setAttribute("aria-valuetext", text);
+    }
+    let previewingLimit = false;
+    attachmentSlider.addEventListener("input", () => {
+      previewingLimit = Number(attachmentSlider.value) !== state?.robinAttachmentLimit?.value;
+      showAttachmentCount();
+    }, { signal: ctx.signal });
+    attachmentSlider.addEventListener("change", () => {
+      previewingLimit = false;
+      if (state?.robinAttachmentLimit) void saveMediaSetting({ limit: Number(attachmentSlider.value) });
+    }, { signal: ctx.signal });
     const formatDetails = ui.h("details", "ggw-details");
     formatDetails.append(
       ui.h("summary", null, en ? "Declared formats" : zhHant ? "\u6AA2\u8996\u6A21\u578B\u8072\u660E\u7684\u683C\u5F0F" : "\u67E5\u770B\u6A21\u578B\u58F0\u660E\u7684\u683C\u5F0F"),
@@ -460,7 +488,7 @@ var modelSettingsPanel = {
       bindHostControls();
       const imageSetting = next.inputs.find((item) => item.kind === "image");
       const imageEnabled = Boolean(imageSetting?.enabled);
-      const imageConfigurable = Boolean(imageSetting?.available && imageSetting?.declared);
+      const imageConfigurable = Boolean(imageSetting?.available);
       syncHostImageSwitch(imageEnabled, imageConfigurable || imageEnabled);
       const { definitions: _defs, overrides: _overrides, ...topState } = next;
       const topKey = JSON.stringify(topState);
@@ -527,8 +555,9 @@ var modelSettingsPanel = {
         }
         renderTierNotice(next);
         renderManualRoute(next);
-        inputTypes.textContent = next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");
-        sourceNote.textContent = next.catalogSource !== "unknown" ? en ? `Declaration source: ${next.catalogSource}` : `\u58F0\u660E\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E Gemini \u57FA\u7EBF\u58F0\u660E" : next.catalogSource}` : "";
+        const inferred = next.inputs.some((s) => s.inferred);
+        inputTypes.textContent = inferred ? en ? "No model declaration. Choose which Robin inputs to send using the switches above." : zhHant ? "\u6A21\u578B\u5C1A\u672A\u8072\u660E\u8F38\u5165\u683C\u5F0F\uFF0C\u53EF\u7528\u4E0A\u65B9\u958B\u95DC\u9078\u64C7\u8981\u50B3\u9001\u7684\u9644\u4EF6\u985E\u578B\u3002" : "\u6A21\u578B\u5C1A\u672A\u58F0\u660E\u8F93\u5165\u683C\u5F0F\uFF0C\u53EF\u7528\u4E0A\u65B9\u5F00\u5173\u9009\u62E9\u8981\u53D1\u9001\u7684\u9644\u4EF6\u7C7B\u578B\u3002" : next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");
+        sourceNote.textContent = !inferred && next.catalogSource !== "unknown" ? en ? `Declaration source: ${next.catalogSource}` : `\u58F0\u660E\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E Gemini \u57FA\u7EBF\u58F0\u660E" : next.catalogSource}` : "";
         switches.replaceChildren();
         for (const setting of next.inputs) {
           const toggle = ui.h("input", "connection-switch");
@@ -537,21 +566,37 @@ var modelSettingsPanel = {
           toggle.checked = setting.enabled;
           toggle.disabled = !setting.available;
           toggle.setAttribute("aria-label", inputLabels[setting.kind]);
-          const title = !setting.declared ? en ? "Not declared by this model" : "\u8BE5\u6A21\u578B\u672A\u58F0\u660E\u652F\u6301\u6B64\u7C7B\u8F93\u5165" : !setting.available ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "This format is outside Robin native upload MIME support; use native Gemini REST or a custom uploadEndpoint" : "\u8BE5\u683C\u5F0F\u6682\u4E0D\u5728 Robin \u539F\u751F\u4E0A\u4F20\u652F\u6301\u5217\u8868\u4E2D\uFF0C\u53EF\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u6216\u914D\u7F6E\u81EA\u5B9A\u4E49 uploadEndpoint" : en ? `Requires native Gemini REST protocol or uploadEndpoint (current: ${next.protocol})` : `\u5F53\u524D ${next.protocol} \u534F\u8BAE\u9700\u914D\u7F6E uploadEndpoint \u6216\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u624D\u53EF\u53D1\u9001\u6B64\u7C7B\u9644\u4EF6` : next.attachmentsEnabled ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "Uploaded automatically via Robin native Scotty upload (images, audio, video, PDF/files) using your signed-in OAuth account; can be disabled manually" : "\u5DF2\u901A\u8FC7 Robin \u9ED8\u8BA4\u4E0A\u4F20\u901A\u9053\u81EA\u52A8\u542F\u7528\uFF08\u652F\u6301\u56FE\u7247/\u97F3\u9891/\u89C6\u9891/PDF \u7B49\uFF0C\u590D\u7528\u5F53\u524D\u767B\u5F55\u8D26\u53F7 OAuth \u9274\u6743\uFF09\uFF0C\u53EF\u6309\u7C7B\u522B\u624B\u52A8\u5173\u95ED" : en ? "Follows the model declaration; can be disabled manually" : "\u6309\u6A21\u578B\u58F0\u660E\u81EA\u52A8\u542F\u7528\uFF0C\u53EF\u624B\u52A8\u5173\u95ED" : en ? "All attachments are disabled; enabling this restores automatic attachments" : "\u5168\u90E8\u9644\u4EF6\u5DF2\u5173\u95ED\uFF1B\u5F00\u542F\u6B64\u9879\u5C06\u6062\u590D\u81EA\u52A8\u9644\u4EF6";
+          const title = !setting.declared && !setting.available ? en ? "Not declared by this model" : "\u8BE5\u6A21\u578B\u672A\u58F0\u660E\u652F\u6301\u6B64\u7C7B\u8F93\u5165" : !setting.available ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "This format is outside Robin native upload MIME support; use native Gemini REST or a custom uploadEndpoint" : "\u8BE5\u683C\u5F0F\u6682\u4E0D\u5728 Robin \u539F\u751F\u4E0A\u4F20\u652F\u6301\u5217\u8868\u4E2D\uFF0C\u53EF\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u6216\u914D\u7F6E\u81EA\u5B9A\u4E49 uploadEndpoint" : en ? `Requires native Gemini REST protocol or uploadEndpoint (current: ${next.protocol})` : `\u5F53\u524D ${next.protocol} \u534F\u8BAE\u9700\u914D\u7F6E uploadEndpoint \u6216\u5207\u6362\u81F3\u539F\u751F Gemini REST \u534F\u8BAE\u624D\u53EF\u53D1\u9001\u6B64\u7C7B\u9644\u4EF6` : next.attachmentsEnabled ? next.protocol === "robin" && !next.hasUploadEndpoint ? en ? "Uploaded automatically via Robin native Scotty upload (images, audio, video, PDF/files) using your signed-in OAuth account; can be disabled manually" : "\u5DF2\u901A\u8FC7 Robin \u9ED8\u8BA4\u4E0A\u4F20\u901A\u9053\u81EA\u52A8\u542F\u7528\uFF08\u652F\u6301\u56FE\u7247/\u97F3\u9891/\u89C6\u9891/PDF \u7B49\uFF0C\u590D\u7528\u5F53\u524D\u767B\u5F55\u8D26\u53F7 OAuth \u9274\u6743\uFF09\uFF0C\u53EF\u6309\u7C7B\u522B\u624B\u52A8\u5173\u95ED" : en ? "Follows the model declaration; can be disabled manually" : "\u6309\u6A21\u578B\u58F0\u660E\u81EA\u52A8\u542F\u7528\uFF0C\u53EF\u624B\u52A8\u5173\u95ED" : en ? "All attachments are disabled; enabling this restores automatic attachments" : "\u5168\u90E8\u9644\u4EF6\u5DF2\u5173\u95ED\uFF1B\u5F00\u542F\u6B64\u9879\u5C06\u6062\u590D\u81EA\u52A8\u9644\u4EF6";
           const wrapper = ui.field(inputLabels[setting.kind], toggle);
           wrapper.classList.add("connection-toggle");
           wrapper.title = title;
           toggle.addEventListener("change", () => void saveSwitch("input-save", toggle, { kind: setting.kind }), { signal: ctx.signal });
           switches.append(wrapper);
         }
-        historyMediaBox.replaceChildren();
         const anyMediaEnabled = next.attachmentsEnabled && next.inputs.some((item) => item.enabled);
         if (!anyMediaEnabled) {
           historyMediaBox.hidden = true;
+          historyMediaBox.replaceChildren();
         } else if (next.protocol === "robin") {
           historyMediaBox.hidden = false;
           historyMediaBox.className = "ggw-history-media is-note";
-          historyMediaBox.append(ui.h("p", "tdesc", en ? "Historical media: Robin sends only the current turn's attachments." : zhHant ? "\u6B77\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u56FA\u5B9A\u50C5\u767C\u9001\u76EE\u524D\u8F2A\u6B21\u7684\u9644\u4EF6\u3002" : "\u5386\u53F2\u9644\u4EF6\u7B56\u7565\uFF1ARobin \u56FA\u5B9A\u4EC5\u53D1\u9001\u5F53\u524D\u8F6E\u6B21\u7684\u9644\u4EF6\u3002"));
+          const limit = next.robinAttachmentLimit;
+          if (limit) {
+            if (historyMediaBox.children[0] !== attachmentRow) {
+              historyMediaBox.replaceChildren(attachmentRow, robinMediaNote);
+              previewingLimit = false;
+            }
+            if (!previewingLimit) {
+              attachmentSlider.max = String(limit.max);
+              attachmentSlider.value = String(limit.value);
+              showAttachmentCount();
+            }
+            const size = limit.totalMiB ? en ? ` (${limit.totalMiB} MiB total)` : `\uFF0C${zhHant ? "\u5408\u8A08" : "\u5408\u8BA1"}\u6700\u591A ${limit.totalMiB} MiB` : "";
+            robinMediaNote.textContent = en ? `Robin sends only this turn\u2019s files${size}. Newer files take priority.` : zhHant ? `Robin \u50C5\u50B3\u9001\u672C\u8F2A\u9644\u4EF6${size}\uFF0C\u8D85\u9650\u6642\u512A\u5148\u4FDD\u7559\u8F03\u65B0\u7684\u9644\u4EF6\u3002` : `Robin \u4EC5\u53D1\u9001\u672C\u8F6E\u9644\u4EF6${size}\uFF0C\u8D85\u9650\u65F6\u4F18\u5148\u4FDD\u7559\u8F83\u65B0\u7684\u9644\u4EF6\u3002`;
+          } else {
+            robinMediaNote.textContent = en ? "Robin sends only this turn\u2019s files." : zhHant ? "Robin \u50C5\u50B3\u9001\u672C\u8F2A\u9644\u4EF6\u3002" : "Robin \u4EC5\u53D1\u9001\u672C\u8F6E\u9644\u4EF6\u3002";
+            historyMediaBox.replaceChildren(robinMediaNote);
+          }
         } else {
           historyMediaBox.hidden = false;
           historyMediaBox.className = "ggw-history-media";
@@ -578,7 +623,7 @@ var modelSettingsPanel = {
             const btn = ui.button(choice.label, {
               size: "sm",
               onClick: () => {
-                if (choice.mode !== configuredMode) void saveHistoryMedia(choice.mode);
+                if (choice.mode !== configuredMode) void saveMediaSetting({ mode: choice.mode });
               }
             });
             btn.classList.add("ggw-seg-btn");
@@ -597,7 +642,7 @@ var modelSettingsPanel = {
             descText = en ? "Keeps historical media for cross-turn recall with an automatic 18 MB inline safeguard." : zhHant ? "\u96A8\u6703\u8A71\u4FDD\u7559\u6B77\u53F2\u9644\u4EF6\u4EE5\u652F\u63F4\u8DE8\u8F2A\u8B58\u5716\uFF0C\u672A\u8A2D\u4E0A\u50B3\u7AEF\u9EDE\u6642\u81EA\u52D5\u555F\u7528 18 MB \u5167\u806F\u515C\u5E95\u3002" : "\u968F\u4F1A\u8BDD\u4FDD\u7559\u5386\u53F2\u9644\u4EF6\u4EE5\u652F\u6301\u8DE8\u8F6E\u8BC6\u56FE\uFF0C\u672A\u8BBE\u4E0A\u4F20\u7AEF\u70B9\u65F6\u81EA\u52A8\u542F\u7528 18 MB \u5185\u8054\u515C\u5E95\u3002";
           }
           const desc = ui.h("p", "tdesc", descText);
-          historyMediaBox.append(head, seg, desc);
+          historyMediaBox.replaceChildren(head, seg, desc);
         }
         mirror.replaceChildren();
         if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean" || typeof next.robinStatefulSession === "boolean" || typeof next.robinQuotaTelemetry === "boolean") {
@@ -768,7 +813,7 @@ var modelSettingsPanel = {
             fingerprint = "";
             pricingFingerprint = "";
             paint(next, { skipPricingFields: jsonDirty || rateDirty });
-            status.textContent = en ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).` : `\u5DF2\u540C\u6B65 ${next.input.length} \u9879\u58F0\u660E\u683C\u5F0F\uFF08\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E\u57FA\u7EBF" : next.catalogSource}\uFF09\u3002`;
+            status.textContent = next.inputs.some((s) => s.inferred) ? en ? "No explicit declaration. Using Robin upload formats." : zhHant ? "\u5C1A\u7121\u660E\u78BA\u8072\u660E\uFF0C\u6309 Robin \u4E0A\u50B3\u80FD\u529B\u63A8\u5B9A\u3002" : "\u5C1A\u65E0\u660E\u786E\u58F0\u660E\uFF0C\u6309 Robin \u4E0A\u4F20\u80FD\u529B\u63A8\u5B9A\u3002" : en ? `Loaded ${next.input.length} declared formats (${next.catalogSource}).` : `\u5DF2\u540C\u6B65 ${next.input.length} \u9879\u58F0\u660E\u683C\u5F0F\uFF08\u6765\u6E90\uFF1A${next.catalogSource === "baseline" ? "\u5185\u7F6E\u57FA\u7EBF" : next.catalogSource}\uFF09\u3002`;
           }
         });
       } finally {
@@ -799,10 +844,11 @@ var modelSettingsPanel = {
         if (state) renderManualRoute(state);
       }
     }
-    async function saveHistoryMedia(mode) {
+    async function saveMediaSetting(change) {
       if (!state || ctx.signal.aborted) return;
       await runMutation(async (seq) => {
-        const next = await ctx.invoke("history-media-save", [{ name, mode }]);
+        const method = "limit" in change ? "robin-attachment-limit-save" : "history-media-save";
+        const next = await ctx.invoke(method, [{ name, ...change }]);
         if (ctx.signal.aborted) return;
         state = next;
         if (seq === mutationSeq) {

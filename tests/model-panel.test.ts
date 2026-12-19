@@ -67,6 +67,7 @@ class FakeElement {
   disabled = false;
   value = '';
   min = '';
+  max = '';
   step = '';
   rows = 0;
   private readonly listeners = new Map<string, ListenerEntry[]>();
@@ -854,6 +855,7 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
 
     const box = fx.root.querySelector('.ggw-history-media')!;
     expect(box.hidden).toBe(false);
+    expect(box.querySelector('input[type="range"]')).toBeNull();
     expect(box.querySelector('.ggw-tag')!.textContent).toContain('保留历史');
     expect(box.querySelector('button[data-history-media="auto"]')!.getAttribute('aria-checked')).toBe('true');
 
@@ -882,6 +884,49 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     fx.intervals[0]();
     await new Promise(resolve => setTimeout(resolve, 15));
     expect(box.hidden).toBe(true);
+  });
+
+  it('previews the Robin file count, commits once on change and restores the saved count on failure', async () => {
+    let limit = 4;
+    let configuredContextWindow = 32_768;
+    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
+      if (method === 'robin-attachment-limit-save') {
+        const next = (args?.[0] as { limit: number }).limit;
+        if (next === 2) throw new Error('save failed');
+        limit = next;
+      }
+      return makeSettings({ configuredContextWindow, robinAttachmentLimit: { value: limit, max: 10, totalMiB: 20 } });
+    });
+    const fx = await mountPanel(invoke);
+    cleanups.push(fx.dispose);
+    const box = fx.root.querySelector('.ggw-history-media')!;
+    const slider = box.querySelector('input[type="range"]')!;
+    const count = box.querySelector('.ggw-attachment-count')!;
+    expect([slider.min, slider.max, slider.step, slider.value]).toEqual(['1', '10', '1', '4']);
+    expect(box.querySelector('.tdesc')?.textContent).toContain('20 MiB');
+    invoke.mockClear();
+    for (const n of ['5', '8', '10']) {
+      slider.value = n;
+      slider.dispatchEvent(new Event('input'));
+      expect(count.textContent).toBe(`${n} 件`);
+      expect(slider.getAttribute('aria-valuetext')).toBe(`${n} 件`);
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    configuredContextWindow *= 2;
+    fx.intervals[0]();
+    await Promise.resolve();
+    expect(slider.value).toBe('10');
+    invoke.mockClear();
+    slider.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(limit).toBe(10));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('robin-attachment-limit-save', [{ name: 'gemini-main', limit: 10 }]);
+    expect(box.querySelector('input[type="range"]')).toBe(slider);
+    slider.value = '2';
+    slider.dispatchEvent(new Event('input'));
+    slider.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(slider.value).toBe('10'));
+    expect(count.textContent).toBe('10 件');
   });
 
   it('renders grouped Robin switches with uniform controls and dispatches robin-session-save and quota-telemetry-save cleanly', async () => {

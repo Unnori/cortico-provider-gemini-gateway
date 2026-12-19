@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 · 0.3.1_bugfix
+
+- 修复 Robin 中 Helium 等新模型的视频开关变灰的问题。模型尚未声明输入格式时，可在「模型输入与计价」手动开关图片、音频、视频和文件。已关闭的输入仍保持关闭。
+- Robin 单次附件上限可在同一面板调整为 1–10 件，默认 4 件。超限时优先保留较新的附件，按原顺序发送。
+
 ## 0.3.1 · 修复 Robin 无痕会话手选模型被切到 Auto 的问题
 
 - 修复 Robin 无痕会话中手选 **Hydrogen、Neon 或 Carbon** 却收到 `Used auto model selection` 的问题。首轮和同会话续接均生效，升级后无需改配置。感谢 [gemini-app2api 社区提供的协议线索](https://github.com/ShawTim/gemini-app2api/issues/54#issuecomment-7838612624)。

@@ -25,12 +25,13 @@ import {
   sleepAbortable,
 } from './queue.ts';
 import {
+  isRobinAttachmentLimit,
   isRobinGrpcRoute,
   resolveRobinAttachmentMime,
   resolveRobinMode,
+  ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST,
   ROBIN_GRPC_PROCESS_QUERY,
   ROBIN_MAX_ATTACHMENT_BYTES,
-  ROBIN_MAX_ATTACHMENTS_PER_REQUEST,
   ROBIN_NATIVE_ATTACHMENT_MIMES,
   streamRobinGrpc,
   uploadRobinAttachments,
@@ -101,6 +102,8 @@ export interface GatewayClientOptions {
   temporaryChat?: boolean;
   /** Optional concurrency limit (1 = serial default; 2-3 allowed only for stateless temporary chats or Official Gemini REST). */
   maxConcurrency?: number;
+  /** Shared by images, audio, video and files in a single Robin ProcessQuery. */
+  robinMaxAttachments?: number;
   historyMedia?: HistoryMediaMode;
   uploadAttachment?: UploadAttachment;
   deleteConversation?: (conversationId: string) => Promise<void>;
@@ -409,33 +412,35 @@ export class GatewayClient {
     accountId?: string,
   ): Promise<{ request: GeminiRequest; uploader: UploadAttachment | undefined }> {
     const customUploader = this.upload(headers, signal);
-    if (customUploader) return { request: input, uploader: customUploader };
+    const limit = this.options.robinMaxAttachments ?? ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST;
+    if (!isRobinAttachmentLimit(limit)) throw new RangeError('Invalid Robin attachment limit');
 
     const accountPrefix = `${accountId ?? 'default'}:`;
-    type InlineCandidate = {
+    type AttachmentCandidate = {
       section: 'system' | 'turn';
       turnIndex: number;
       partIndex: number;
-      bytes: Buffer;
+      bytes?: Buffer;
       mimeType: string | null;
       cacheKey: string;
     };
 
-    const candidates: InlineCandidate[] = [];
+    // Select before uploads and prompt numbering so the labels match the actual wire attachments.
+    const candidates: AttachmentCandidate[] = [];
     const collect = (section: 'system' | 'turn', turnIndex: number, parts: readonly GeminiPart[]) => {
       for (let partIndex = 0; partIndex < parts.length; partIndex++) {
-        const inline = parts[partIndex].inlineData;
-        if (!inline) continue;
-        const bytes = Buffer.from(inline.data, 'base64');
-        const detected = bytes.length ? resolveRobinAttachmentMime(bytes, inline.mimeType) : null;
-        const hash = detected ? createHash('sha256').update(detected).update(':').update(bytes).digest('hex') : '';
+        const { inlineData, fileData } = parts[partIndex];
+        const media = inlineData ?? fileData;
+        if (!media) continue;
+        const bytes = inlineData && !customUploader ? Buffer.from(inlineData.data, 'base64') : undefined;
+        const detected = bytes ? resolveRobinAttachmentMime(bytes, media.mimeType) : canonicalMime(media.mimeType);
         candidates.push({
           section,
           turnIndex,
           partIndex,
           bytes,
-          mimeType: detected,
-          cacheKey: hash ? `${accountPrefix}${hash}` : '',
+          mimeType: detected && ROBIN_NATIVE_ATTACHMENT_MIMES.has(detected) ? detected : null,
+          cacheKey: '',
         });
       }
     };
@@ -445,15 +450,15 @@ export class GatewayClient {
 
     const batchStartIndex = findLatestMediaBatchStart(input.contents);
     const keptKeys = new Set<string>();
-    const keptList: InlineCandidate[] = [];
+    const keptList: AttachmentCandidate[] = [];
     let totalBytes = 0;
-    for (let i = candidates.length - 1; i >= 0; i--) {
+    for (let i = candidates.length - 1; i >= 0 && keptList.length < limit; i--) {
       const candidate = candidates[i];
       if (!candidate.mimeType) continue;
       if (candidate.section !== 'turn' || candidate.turnIndex < batchStartIndex) continue;
-      if (keptList.length >= ROBIN_MAX_ATTACHMENTS_PER_REQUEST) continue;
-      if (totalBytes + candidate.bytes.length > ROBIN_MAX_ATTACHMENT_BYTES) continue;
-      totalBytes += candidate.bytes.length;
+      const size = candidate.bytes?.length ?? 0;
+      if (totalBytes + size > ROBIN_MAX_ATTACHMENT_BYTES) continue;
+      totalBytes += size;
       keptList.push(candidate);
       keptKeys.add(`${candidate.section}:${candidate.turnIndex}:${candidate.partIndex}`);
     }
@@ -467,6 +472,9 @@ export class GatewayClient {
     const toUpload: { cacheKey: string; data: Buffer; mimeType: string }[] = [];
     const seenUploadKeys = new Set<string>();
     for (const candidate of keptList) {
+      if (!candidate.bytes || !candidate.mimeType) continue;
+      const hash = createHash('sha256').update(candidate.mimeType).update(':').update(candidate.bytes).digest('hex');
+      candidate.cacheKey = `${accountPrefix}${hash}`;
       if (resolvedBlobs.has(candidate.cacheKey) || seenUploadKeys.has(candidate.cacheKey)) continue;
       const cached = this.robinAttachmentCache.get(candidate.cacheKey);
       if (cached && cached.expiresAt > now) {
@@ -474,7 +482,7 @@ export class GatewayClient {
         continue;
       }
       seenUploadKeys.add(candidate.cacheKey);
-      toUpload.push({ cacheKey: candidate.cacheKey, data: candidate.bytes, mimeType: candidate.mimeType! });
+      toUpload.push({ cacheKey: candidate.cacheKey, data: candidate.bytes, mimeType: candidate.mimeType });
     }
     if (toUpload.length) {
       const uploaded = await uploadRobinAttachments({
@@ -493,13 +501,14 @@ export class GatewayClient {
       this.pruneRobinAttachmentCache();
     }
 
-    const byKey = new Map<string, InlineCandidate>();
+    const byKey = new Map<string, AttachmentCandidate>();
     for (const candidate of candidates) {
       byKey.set(`${candidate.section}:${candidate.turnIndex}:${candidate.partIndex}`, candidate);
     }
     const rewriteParts = (section: 'system' | 'turn', turnIndex: number, parts: readonly GeminiPart[]): GeminiPart[] =>
       parts.map((part, partIndex) => {
-        if (!part.inlineData) return part;
+        const media = part.inlineData ?? part.fileData;
+        if (!media) return part;
         const key = `${section}:${turnIndex}:${partIndex}`;
         const candidate = byKey.get(key);
         if (!candidate || !keptKeys.has(key)) {
@@ -507,10 +516,11 @@ export class GatewayClient {
             return { text: candidate.mimeType.startsWith('image/') ? '[Earlier image omitted]' : '[Earlier attachment omitted]' };
           }
           const reason = !candidate?.mimeType
-            ? `unsupported Robin attachment (${part.inlineData.mimeType})`
+            ? `unsupported Robin attachment (${media.mimeType})`
             : (candidate.mimeType.startsWith('image/') ? 'oversized or excess image omitted' : 'oversized or excess attachment omitted');
           return { text: `[Attachment omitted: ${reason}]` };
         }
+        if (!candidate.bytes) return part;
         const resolved = resolvedBlobs.get(candidate.cacheKey);
         if (!resolved) {
           throw new GatewayError(502, 'attachment upload', { detail: 'Missing resolved Robin attachment blob ID' });
@@ -531,7 +541,7 @@ export class GatewayClient {
         parts: rewriteParts('turn', turnIndex, turn.parts),
       })),
     };
-    return { request: rewritten, uploader: undefined };
+    return { request: rewritten, uploader: customUploader };
   }
 
   private estimateRobinUsageMetadata(
@@ -620,9 +630,7 @@ export class GatewayClient {
       : await toRobinRequest(prepared.request, prepared.uploader, temporaryChat);
     signal.throwIfAborted();
     const attachments: RobinUploadedAttachment[] = (prompt.query.attachments ?? [])
-      .map(att => ({ blobId: att.id, mimeType: canonicalMime(att.mimeType) }))
-      .filter(att => ROBIN_NATIVE_ATTACHMENT_MIMES.has(att.mimeType))
-      .slice(-ROBIN_MAX_ATTACHMENTS_PER_REQUEST);
+      .map(att => ({ blobId: att.id, mimeType: canonicalMime(att.mimeType) }));
 
     // Deterministic `escape-repair` (unescaped backslashes or raw control chars inside otherwise
     // valid JSON strings) preserves exact JSON structure and tool semantics, so it does not require

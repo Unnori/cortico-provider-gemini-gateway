@@ -16,7 +16,7 @@ const MIME = {
   file: ['application/pdf'],
 } as const;
 const BASELINE_MIME = [...MIME.text, ...MIME.image, ...MIME.audio, ...MIME.pdf];
-const MULTIMODAL_VIDEO_MIME = [...MIME.text, ...MIME.image, ...MIME.audio, ...MIME.video, ...MIME.pdf];
+export const MULTIMODAL_VIDEO_MIME = [...MIME.text, ...MIME.image, ...MIME.audio, ...MIME.video, ...MIME.pdf];
 const BASELINE_CONTEXT = 1_048_576;
 const BASELINE_OUTPUT = 65_536;
 
@@ -26,6 +26,7 @@ export interface ModelMetadata {
   contextWindow: number;
   maxOutputTokens: number;
   inputMimeTypes: string[];
+  inferredInputs?: boolean;
   inputPrice?: number;
   outputPrice?: number;
   cachedInputPrice?: number;
@@ -75,7 +76,7 @@ export function geminiBaseline(model: string): ModelMetadata | undefined {
   if (!/^gemini-[\w.:-]+$/.test(id)) return undefined;
   const builtin = BUILTIN_ROBIN_MODELS.find(item => item.id === id);
   if (builtin) return structuredClone(builtin);
-  return { id, contextWindow: BASELINE_CONTEXT, maxOutputTokens: BASELINE_OUTPUT, inputMimeTypes: [...BASELINE_MIME], source: 'baseline' };
+  return { id, contextWindow: BASELINE_CONTEXT, maxOutputTokens: BASELINE_OUTPUT, inputMimeTypes: [...BASELINE_MIME], source: 'baseline', inferredInputs: true };
 }
 
 export function acceptsMime(model: ModelMetadata | undefined, mime: string): boolean {
@@ -99,15 +100,15 @@ function price(value: unknown, perToken = false): number | undefined {
   return Number.isFinite(converted) && converted >= 0 ? Math.round(converted * 1_000_000) / 1_000_000 : undefined;
 }
 
-function inputMimes(value: unknown): string[] {
-  if (!Array.isArray(value)) return [...BASELINE_MIME];
-  const groups = value.flatMap(item => {
+function inputMimes(value: unknown, fallback: ModelMetadata): Pick<ModelMetadata, 'inputMimeTypes' | 'inferredInputs'> {
+  const groups = (Array.isArray(value) ? value : []).flatMap(item => {
     if (typeof item !== 'string') return [];
     if (Object.hasOwn(MIME, item)) return [...MIME[item as keyof typeof MIME]];
     if (item.includes('/')) return [item.toLowerCase()];
     return [];
   });
-  return [...new Set(groups.length ? groups : BASELINE_MIME)];
+  return groups.length ? { inputMimeTypes: [...new Set(groups)], inferredInputs: false }
+    : { inputMimeTypes: fallback.inputMimeTypes, inferredInputs: fallback.inferredInputs };
 }
 
 export function parseModelsDev(raw: unknown): ModelMetadata[] {
@@ -124,7 +125,7 @@ export function parseModelsDev(raw: unknown): ModelMetadata[] {
       displayName: typeof row.name === 'string' ? row.name : model.displayName,
       contextWindow: tokenLimit(limit?.context) ?? model.contextWindow,
       maxOutputTokens: tokenLimit(limit?.output) ?? model.maxOutputTokens,
-      inputMimeTypes: inputMimes(record(row.modalities)?.input),
+      ...inputMimes(record(row.modalities)?.input, model),
       inputPrice: price(cost?.input),
       outputPrice: price(cost?.output),
       cachedInputPrice: price(cost?.cache_read),
@@ -149,7 +150,7 @@ export function parseOpenRouter(raw: unknown): ModelMetadata[] {
       displayName: typeof row.name === 'string' ? row.name : model.displayName,
       contextWindow: tokenLimit(row.context_length) ?? tokenLimit(provider?.context_length) ?? model.contextWindow,
       maxOutputTokens: tokenLimit(provider?.max_completion_tokens) ?? model.maxOutputTokens,
-      inputMimeTypes: inputMimes(record(row.architecture)?.input_modalities),
+      ...inputMimes(record(row.architecture)?.input_modalities, model),
       inputPrice: price(cost?.prompt, true),
       outputPrice: price(cost?.completion, true),
       cachedInputPrice: price(cost?.input_cache_read, true),
@@ -179,6 +180,7 @@ export function parseOfficialGeminiModels(raw: unknown): ModelMetadata[] {
       contextWindow: tokenLimit(row.inputTokenLimit) ?? baseline.contextWindow,
       maxOutputTokens: tokenLimit(row.outputTokenLimit) ?? baseline.maxOutputTokens,
       inputMimeTypes: [...MULTIMODAL_VIDEO_MIME],
+      inferredInputs: false,
     });
   }
   return out;

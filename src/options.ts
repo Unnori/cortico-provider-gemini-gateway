@@ -7,6 +7,12 @@ import { readStoredApiKey } from './api-key.ts';
 import { parseProxyUrlInput } from './http.ts';
 import { OAUTH_ACCOUNTS_FILE, OAUTH_CONFIG_FILE, OAUTH_TOKENS_FILE } from './oauth.ts';
 import { MAX_GATEWAY_CONCURRENCY } from './queue.ts';
+import {
+  isRobinAttachmentLimit,
+  isRobinGrpcRoute,
+  ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST,
+  ROBIN_MAX_ATTACHMENTS_PER_REQUEST,
+} from './robin-grpc.ts';
 import type { GatewayProtocol } from './shim.ts';
 import { httpUrl, stringMap } from './state.ts';
 
@@ -86,6 +92,11 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
   }
   const maxConcurrency = rawMaxConcurrency;
   const generationEndpoint = option(entry, 'generationEndpoint');
+  const robinMaxAttachments = entry.options?.robinMaxAttachments;
+  if (robinMaxAttachments !== undefined && !isRobinAttachmentLimit(robinMaxAttachments)) {
+    throw new Error(`Gateway option robinMaxAttachments must be an integer between 1 and ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST}`);
+  }
+  const robinGrpc = protocol === 'robin' && (generationEndpoint ? isRobinGrpcRoute(generationEndpoint) : base.protocol === 'https:');
   const uploadEndpoint = option(entry, 'uploadEndpoint');
   const deleteEndpoint = option(entry, 'deleteEndpoint');
   const quotaEndpoint = option(entry, 'quotaEndpoint');
@@ -160,6 +171,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     proxyUrl,
     temporaryChat,
     ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
+    ...(robinGrpc ? { robinMaxAttachments: robinMaxAttachments ?? ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST } : {}),
     headers,
     secretHeaders,
     conversationHeader: option(entry, 'conversationHeader'),
