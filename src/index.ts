@@ -1,4 +1,9 @@
 import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { RobinCleanup, MissingCleanupAccount } from './robin-cleanup.ts';
+import { deleteRobinConversation } from './robin-grpc.ts';
+import { ROBIN_DEFAULT_BASE_URL } from './options.ts';
+import { GatewayError } from './queue.ts';
 import type { ConfigGroup } from 'cortico/core/config-schema.ts';
 import type { Language } from 'cortico/core/language.ts';
 import type { LLMProviderEntry, ReasoningTier } from 'cortico/core/types.ts';
@@ -34,6 +39,7 @@ import {
   detectRobinRoutingMismatch,
   isRobinThinkingClampOnly,
   knownRobinModel,
+  canonicalRobinModelId,
   robinCatalogLookupIds,
   type RobinRouteSummary,
 } from './robin-models.ts';
@@ -45,6 +51,8 @@ const catalogs = new Map<string, ModelCatalog>();
 const processCatalogs = new Map<string, ModelCatalog>();
 const processTelemetries = new Map<string, { oauth: GatewayControl; telemetry: RobinQuotaTelemetry; unsubscribeQuota: () => void }>();
 const robinAccounts = new Map<string, GatewayControl>();
+const activeCleanup = new Map<string, RobinCleanup>();
+const recentRoutes = new Map<string, Record<string,unknown>>();
 
 function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
   if (map.has(key)) map.delete(key);
@@ -126,6 +134,8 @@ function normalize(entry: LLMProviderEntry): LLMProviderEntry {
 }
 
 export interface GatewayInstanceControl {
+  cleanup?: () => RobinCleanup | undefined;
+  diagnostics?: () => Record<string, unknown>;
   oauth: GatewayControl;
   status: () => ReturnType<GatewayControl['status']>;
   apiKeyStatus: () => ReturnType<GatewayControl['apiKeyStatus']>;
@@ -241,13 +251,13 @@ export const GEMINI_GATEWAY = {
       lookupModelMetadata(catalog, oauth, current(), model);
     const keyRobinStatusIds = (cur: LLMProviderEntry): string[] => {
       const activeId = oauth.resolveEffectiveAccountId(configuration(cur).accountRouting, cur.spec?.model);
-      const highestId = oauth.findHighestTierAccountId();
-      return [...new Set([activeId, highestId].filter((id): id is string => Boolean(id)))];
+      const ids=oauth.auth.listAccounts().filter(a=>a.termsStatus!=='required').map(a=>a.id);
+      return activeId && ids.includes(activeId) ? [activeId,...ids.filter(id=>id!==activeId)] : ids;
     };
     const refreshKeyRobinStatuses = async (cur: LLMProviderEntry, force: boolean): Promise<void> => {
       await oauth.queryQuota(cur, host).catch(() => null);
       const statusIds = keyRobinStatusIds(cur);
-      await Promise.all(statusIds.map(id => oauth.queryUserStatus(cur, host, undefined, force, id).catch(() => null)));
+      await oauth.refreshDirectories(cur,host,statusIds,force);
     };
     const downgradeRefreshAt = new Map<string, number>();
     const postTurnQuotaTimers = new Map<string, { timer?: ReturnType<typeof setTimeout>; controller?: AbortController }>();
@@ -351,8 +361,34 @@ export const GEMINI_GATEWAY = {
       telemetrySlot.telemetry.updateRuntime(telemetryRuntime);
     }
     const telemetry = telemetrySlot.telemetry;
-    const gateway = new GatewayClient({
+    const scope=createHash('sha256').update(resolve(oauth.oauthDir)).digest('hex').slice(0,24);
+    const cleanupDir=resolve(host.stateDir,'robin-sessions',scope);
+    let owned: RobinCleanup | undefined;
+    let detach: (()=>boolean) | undefined;
+    const ensureCleanup=(): RobinCleanup | undefined=>{
+      if (stopped || !options.robinIdleMinutes || !useOAuth) return;
+      if (owned) return owned;
+      owned=activeCleanup.get(cleanupDir) ?? new RobinCleanup(cleanupDir,async(account,cid)=>{
+        if (!oauth.auth.listAccounts().some(a=>a.id===account)) throw new MissingCleanupAccount();
+        const token=await oauth.auth.accessTokenFor(account,false);
+        const headers=new Headers({Authorization:`Bearer ${token}`});
+        await deleteRobinConversation({baseUrl:ROBIN_DEFAULT_BASE_URL,headers,signal:AbortSignal.timeout(6000),
+          connectHttp2:createHttp2Connector(options.proxyUrl)},cid);
+      },()=>{});
+      detach=owned.attach(cid=>gateway.sessionCache.forget(cid));
+      activeCleanup.set(cleanupDir,owned);
+      return owned;
+    };
+    const gateway: GatewayClient = new GatewayClient({
       ...options,
+      get robinCleanup(){return ensureCleanup();},
+      verifyRobinOutput: !!options.robinIdleMinutes,
+      get robinSessionMode(){return configuration(current()).robinSessionMode;},
+      get robinIdleMinutes(){return configuration(current()).robinIdleMinutes;},
+      get robinPool(){return configuration(current()).robinPool;},
+      get robinGzip(){return configuration(current()).robinGzip;},
+      get proxyUrl(){return configuration(current()).proxyUrl;},
+      effectiveRobinModel:(model,id)=>oauth.effectiveModel(model,id),
       get acceptRoutedOutput() { return configuration(current()).acceptRoutedOutput; },
       get strictModelRouting() { return configuration(current()).strictModelRouting; },
       get historyMedia() { return configuration(current()).historyMedia; },
@@ -376,16 +412,13 @@ export const GEMINI_GATEWAY = {
           const cur = current();
           const cfg = configuration(cur);
           oauth.setProxyUrl(cfg.proxyUrl);
+          if (cfg.robinIdleMinutes && model && model!=='gemini-auto') {
+            return oauth.selectCatalogAccounts(cur,host,model,signal);
+          }
           if (cfg.protocol === 'robin' && cfg.strictModelRouting && model) {
             return oauth.pickStrictRobinAccounts(cur, host, cfg.accountRouting, model, signal);
           }
-          const ids = oauth.pickAccountOrder(cfg.accountRouting, model);
-          if (model && cfg.robinMaxAttachments && !knownRobinModel(model) && ids[0]
-            && oauth.strictCatalogMode(model, ids[0]) === undefined) {
-            // New catalog names may otherwise silently fall back to mode 3 on cold start.
-            await oauth.queryUserStatus(cur, host, signal, false, ids[0]).catch(() => null);
-          }
-          return ids;
+          return oauth.pickAccountOrder(cfg.accountRouting, model);
         },
         isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
         isAccountStickyHealthy: (accountId, model) => oauth.isAccountStickyHealthy(accountId, model),
@@ -467,6 +500,14 @@ export const GEMINI_GATEWAY = {
       },
       resolveRobinModeCategory: (model, accountId) => {
         const cfg = configuration(current());
+        if (cfg.robinIdleMinutes && accountId && model!=='gemini-auto') {
+          const exact=oauth.strictCatalogMode(model,accountId);
+          if (typeof exact!=='number') throw new GatewayError(409,'generation',{detail:'Robin catalog expired or unavailable'});
+          return exact;
+        }
+        if (cfg.robinIdleMinutes && !knownRobinModel(model) && model!=='gemini-auto' && !accountId) {
+          throw new GatewayError(409,'generation',{detail:'Missing Robin model catalog'});
+        }
         return oauth.resolveDiscoveredModeCategory(model, accountId, cfg.strictModelRouting, cfg.acceptRoutedOutput);
       },
       onRobinRouteChange: (obs, accountId) => {
@@ -507,6 +548,17 @@ export const GEMINI_GATEWAY = {
       },
       onRobinTransientError: info => host.log.warn('Robin backend transient failure', info),
       onRobinAttemptSettled: info => {
+        const r=info.robinRouting;
+        if (configuration(current()).robinQuotaTelemetry) setBoundedMap(recentRoutes,cleanupDir,{
+          model:knownRobinModel(info.model)?canonicalRobinModelId(info.model):'other', migrated:!!r.migratedFrom,
+          ...(r.migratedFrom?{target:'gemini-helium'}:{}),
+          account:oauth.auth.listAccounts().findIndex(a=>a.id===info.accountId)+1,
+          verification:r.verification, attribution:r.attribution, requested:r.requestedModeCategory, actual:r.resolvedModeCategory,
+          requestedLevel:r.requestedThinkingLevel, level:r.resolvedThinkingLevel,
+          connectMs:r.connectMs, reused:r.reusedConnection, firstWireMs:r.firstWireTextMs, firstBodyMs:r.firstBodyMs,
+          firstToolMs:r.firstToolMs, upstreamMs:r.upstreamMs, tailMs:r.tailMs, totalMs:info.elapsedMs, session:r.sessionReuse,
+          completed:info.completed,
+        },MAX_CATALOG_CACHE);
         telemetry.recordTurn(info);
         schedulePostTurnQuotaRefresh(info.accountId);
       },
@@ -517,6 +569,9 @@ export const GEMINI_GATEWAY = {
       }),
     });
     const control: GatewayInstanceControl = {
+      cleanup:()=>activeCleanup.get(cleanupDir),
+      diagnostics:()=>({catalogs:oauth.catalogDiagnostics(),cleanup:activeCleanup.get(cleanupDir)?.status(),
+        recent:configuration(current()).robinQuotaTelemetry?recentRoutes.get(cleanupDir):undefined}),
       oauth,
       status: () => oauth.status(current()),
       apiKeyStatus: () => oauth.apiKeyStatus(current(), host),
@@ -595,6 +650,7 @@ export const GEMINI_GATEWAY = {
       }),
       control,
       start: () => {
+        ensureCleanup();
         const cur = current();
         const curCfg = configuration(cur);
         if (curCfg.protocol === 'robin') {
@@ -608,6 +664,14 @@ export const GEMINI_GATEWAY = {
       },
       stop: async () => {
         stopped = true;
+        gateway.stop();
+        if (owned && detach?.() && activeCleanup.get(cleanupDir)===owned) {
+          const queue=owned;
+          const drain=queue.stop().finally(()=>{
+            if (!queue.active && activeCleanup.get(cleanupDir)===queue) activeCleanup.delete(cleanupDir);
+          });
+          await Promise.race([drain,new Promise<void>(resolve=>setTimeout(resolve,6500).unref())]);
+        }
         cancelPostTurnQuotaRefreshes();
         const activeSlot = processTelemetries.get(telemetryKey);
         if (activeSlot?.telemetry === telemetry) {
@@ -629,29 +693,9 @@ export const GEMINI_GATEWAY = {
             catalog.refresh().catch(() => undefined),
           ]);
           const activeId = oauth.resolveEffectiveAccountId(curCfg.accountRouting, cur.spec?.model);
-          let userStatus: RobinUserStatus | null = null;
-          let fetchedStatuses: (RobinUserStatus | null)[] = [];
-          if (activeId) {
-            const statusIds = keyRobinStatusIds(cur);
-            fetchedStatuses = await Promise.all(statusIds.map(id =>
-              oauth.queryUserStatus(cur, host, undefined, true, id).catch(err => {
-                host.log.warn('Robin GetUserStatus failed while listing models', {
-                  accountId: id,
-                  error: err instanceof Error ? err.message : String(err),
-                });
-                return oauth.getCachedAccountInfo(id).userStatus ?? null;
-              }),
-            ));
-            userStatus = fetchedStatuses[0] ?? fetchedStatuses.find(Boolean) ?? null;
-          }
-          const poolStatuses: RobinUserStatus[] = [];
-          for (const s of fetchedStatuses) {
-            if (s) poolStatuses.push(s);
-          }
-          for (const acctSummary of oauth.auth.listAccounts()) {
-            const cached = oauth.getCachedAccountInfo(acctSummary.id).userStatus;
-            if (cached) poolStatuses.push(cached);
-          }
+          const refreshed=await oauth.refreshDirectories(cur,host,keyRobinStatusIds(cur),true);
+          const userStatus=activeId?refreshed.get(activeId) ?? null:null;
+          const poolStatuses=[...refreshed.values()];
           const acct = oauth.getCachedAccountInfo(activeId);
           return buildRobinListedModels({
             userStatus,

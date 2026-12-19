@@ -15,7 +15,12 @@
     "node_modules",
     "dist",
     "src/webui/client.ts",
+    "src/webui/account-panel.ts",
+    "src/webui/connection-panel.ts",
+    "src/webui/quota-panel.ts",
+    "src/webui/panel-common.ts",
     "src/webui/model-panel.ts",
+    "src/webui/session-panel.ts",
     "src/webui/quota-chart.ts",
     "src/webui/icons.ts",
     "src/webui/icons-data.ts"

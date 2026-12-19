@@ -3,7 +3,7 @@
   "baseUrl": "https://robinfrontend-pa.googleapis.com",
   "multimodal": true,
   "spec": {
-    "model": "gemini-4-hydrogen",
+    "model": "gemini-neon",
     "thinking": true
   },
   "options": {
@@ -11,7 +11,9 @@
     "authMode": "oauth",
     "generationEndpoint": "/assistant.mobile.robin.RobinService/ProcessQuery",
     "quotaEndpoint": "/assistant.mobile.robin.RobinService/GetUsageInfo",
-    "temporaryChat": true,
+    "robinSessionMode": "fast",
+    "robinIdleMinutes": 10,
+    "temporaryChat": false,
     "headers": {},
     "secretHeaders": {}
   }

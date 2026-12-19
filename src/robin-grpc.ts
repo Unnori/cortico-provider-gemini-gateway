@@ -4,6 +4,7 @@ import http2 from 'node:http2';
 import { TextDecoder } from 'node:util';
 import { canonicalMime } from './catalog.ts';
 import { connectHttp2, type Http2Connector } from './http.ts';
+import { gzipSync } from 'node:zlib';
 import { GatewayError, isRobinTermsError, sanitizeUpstreamText } from './queue.ts';
 import type { QuotaSnapshot, QuotaWindow } from './quota.ts';
 
@@ -509,7 +510,7 @@ export function resolveRobinMode(
   if (lower.includes('flash-lite')) {
     return { modeCategory: 6, smartModelSelection: false, thinkingLevel };
   }
-  if (lower.includes('hydrogen') || lower.includes('robin-fast') || lower.includes('flash')) {
+  if (lower.includes('hydrogen') || lower.includes('helium') || lower.includes('robin-fast') || lower.includes('flash')) {
     return { modeCategory: 1, smartModelSelection: false, thinkingLevel };
   }
   if (lower.includes('carbon')) {
@@ -546,6 +547,8 @@ export interface BuildProcessQueryOptions {
   reasoningEffort?: string;
   overrideModeCategory?: number;
   temporaryChat?: boolean;
+  nativeTemporary?: boolean;
+  gzip?: boolean;
   continuation?: RobinContinuation;
   clientInstanceId?: string;
 }
@@ -599,7 +602,7 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
   clientGenerateFields.push(varintField(48, mode.thinkingLevel));
   // Without this desktop field Robin can return Auto despite field 56 = 0.
   // Verified on temporary Hydrogen, Neon and Carbon turns only.
-  if (temporaryChat && (mode.modeCategory === 1 || mode.modeCategory === 3 || mode.modeCategory === 8)) {
+  if (temporaryChat && !options.nativeTemporary && (mode.modeCategory === 1 || mode.modeCategory === 3 || mode.modeCategory === 8)) {
     clientGenerateFields.push(varintField(26, 41));
   }
 
@@ -614,7 +617,12 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
   const frame2 = Buffer.concat([varintField(1, 1), lengthDelimited(1007, lengthDelimited(1, Buffer.from(userText, 'utf8')))]);
   const frame3 = Buffer.concat([varintField(1, 1), lengthDelimited(1007, lengthDelimited(2, Buffer.alloc(0)))]);
 
-  return Buffer.concat([frame1, frame2, frame3].map(frameGrpcMessage));
+  return Buffer.concat([frame1, frame2, frame3].map(bytes => {
+    if (!options.gzip || bytes.length < 16_384) return frameGrpcMessage(bytes);
+    const compressed = frameGrpcMessage(gzipSync(bytes));
+    compressed[0] = 1;
+    return compressed;
+  }));
 }
 
 export interface DecodedProcessQueryFrame {
@@ -893,6 +901,7 @@ export interface RobinGrpcStreamSummary {
 }
 
 export interface StreamRobinGrpcOptions {
+  onDispatch?: () => void;
   baseUrl: string;
   path?: string;
   headers: Headers;
@@ -904,6 +913,8 @@ export interface StreamRobinGrpcOptions {
   reasoningEffort?: string;
   overrideModeCategory?: number;
   temporaryChat?: boolean;
+  nativeTemporary?: boolean;
+  gzip?: boolean;
   continuation?: RobinContinuation;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -989,6 +1000,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     reasoningEffort: options.reasoningEffort,
     overrideModeCategory: options.overrideModeCategory,
     temporaryChat: options.temporaryChat,
+    nativeTemporary: options.nativeTemporary,
+    gzip: options.gzip,
     continuation: options.continuation,
   });
 
@@ -1211,6 +1224,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
   try {
     req = session.request({
       ...extraHeaders,
+      ...(options.gzip ? { 'grpc-encoding': 'gzip' } : {}),
       ':method': 'POST',
       ':path': path,
       'content-type': 'application/grpc',
@@ -1335,6 +1349,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
   });
 
+  options.onDispatch?.();
   req.end(wire);
 
   try {
@@ -1378,6 +1393,13 @@ interface UnaryRobinGrpcOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   connectHttp2?: Http2Connector;
+}
+
+export async function deleteRobinConversation(options: Omit<UnaryRobinGrpcOptions,'payload'|'operation'|'path'>, cid: string): Promise<void> {
+  if (new URL(options.baseUrl).origin !== 'https://robinfrontend-pa.googleapis.com' || !/^[a-zA-Z0-9_:-]{6,160}$/.test(cid)) {
+    throw new Error('Unverified Robin cleanup target');
+  }
+  await unaryRobinGrpc({ ...options, operation: 'cleanup', path: '/assistant.mobile.robin.RobinService/DeleteConversation', payload: stringField(1, cid) });
 }
 
 async function unaryRobinGrpc(options: UnaryRobinGrpcOptions): Promise<{ payload: Buffer; fullUrl: string }> {
@@ -1502,7 +1524,11 @@ async function unaryRobinGrpc(options: UnaryRobinGrpcOptions): Promise<{ payload
         finish(new GatewayError(mapped, options.operation, { detail, body: detail }));
         return;
       }
-      if (httpStatus !== 200 || payloads.length === 0) {
+      if (options.operation === 'cleanup' && httpStatus === 200 && grpcStatus === 0) {
+        finish(null, Buffer.alloc(0));
+        return;
+      }
+      if (httpStatus !== 200 || payloads.length === 0 || options.operation === 'cleanup') {
         finish(new GatewayError(httpStatus && httpStatus !== 200 ? httpStatus : 502, options.operation, {
           detail: grpcMessage || `Robin ${options.operation} gRPC response was incomplete`,
         }));

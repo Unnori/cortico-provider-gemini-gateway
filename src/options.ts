@@ -10,6 +10,7 @@ import { MAX_GATEWAY_CONCURRENCY } from './queue.ts';
 import {
   isRobinAttachmentLimit,
   isRobinGrpcRoute,
+  ROBIN_GRPC_PROCESS_QUERY,
   ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST,
   ROBIN_MAX_ATTACHMENTS_PER_REQUEST,
 } from './robin-grpc.ts';
@@ -21,6 +22,7 @@ export type AccountRoutingMode = 'failover' | 'round-robin' | 'least-used' | 'le
 export type GatewayPresetId = 'robin' | 'official' | 'gemini' | 'rpc';
 export type HistoryMediaMode = 'auto' | 'latest' | 'all';
 export type EffectiveHistoryMediaMode = 'latest' | 'all';
+export type RobinSessionMode = 'fast' | 'compatible' | 'native';
 
 export interface GatewayConfiguration extends GatewayClientOptions {
   protocol: GatewayProtocol;
@@ -97,6 +99,17 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     throw new Error(`Gateway option robinMaxAttachments must be an integer between 1 and ${ROBIN_MAX_ATTACHMENTS_PER_REQUEST}`);
   }
   const robinGrpc = protocol === 'robin' && (generationEndpoint ? isRobinGrpcRoute(generationEndpoint) : base.protocol === 'https:');
+  const officialSession=robinGrpc && base.origin===ROBIN_DEFAULT_BASE_URL
+    && (!generationEndpoint || generationEndpoint.replace(/^\/?/,'/')===ROBIN_GRPC_PROCESS_QUERY)
+    && authMode!=='api-key' && (authMode==='oauth' || !entry.secret);
+  const mode = option(entry, 'robinSessionMode');
+  if (mode !== undefined && mode !== 'fast' && mode !== 'compatible' && mode !== 'native') {
+    throw new Error('Invalid robinSessionMode');
+  }
+  const minutes = entry.options?.robinIdleMinutes ?? 10;
+  if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 5 || minutes > 60 || minutes % 5) {
+    throw new Error('robinIdleMinutes must be 5–60 in increments of 5');
+  }
   const uploadEndpoint = option(entry, 'uploadEndpoint');
   const deleteEndpoint = option(entry, 'deleteEndpoint');
   const quotaEndpoint = option(entry, 'quotaEndpoint');
@@ -169,7 +182,13 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     deleteEndpoint,
     quotaEndpoint,
     proxyUrl,
-    temporaryChat,
+    temporaryChat: officialSession && mode ? mode !== 'fast' : temporaryChat,
+    ...(officialSession ? {
+      robinSessionMode: mode ?? (temporaryChat === false ? undefined : 'compatible'),
+      robinIdleMinutes: minutes,
+      robinPool: boolOpt('robinPool') ?? true,
+      robinGzip: boolOpt('robinGzip') ?? false,
+    } : {}),
     ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
     ...(robinGrpc ? { robinMaxAttachments: robinMaxAttachments ?? ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST } : {}),
     headers,
@@ -275,13 +294,15 @@ export function presetEntryPatch(preset: GatewayPresetId, currentBaseUrl?: strin
   if (preset === 'robin') {
     return {
       baseUrl: ROBIN_DEFAULT_BASE_URL,
-      model: 'gemini-2.5-pro',
+      model: 'gemini-neon',
       options: {
         protocol: 'robin',
         authMode: 'oauth',
         generationEndpoint: '/assistant.mobile.robin.RobinService/ProcessQuery',
         quotaEndpoint: '/assistant.mobile.robin.RobinService/GetUsageInfo',
-        temporaryChat: true,
+        temporaryChat: false,
+        robinSessionMode: 'fast',
+        robinIdleMinutes: 10,
         headers: {},
         secretHeaders: {},
       },

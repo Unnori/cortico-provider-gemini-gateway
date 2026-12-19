@@ -380,8 +380,8 @@
 }
 .ggw-account-card {
   display: grid;
-  gap: 8px;
-  padding: 11px 13px;
+  gap: 5px;
+  padding: 8px 13px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--sheet);
@@ -1203,29 +1203,78 @@
 .ggw-history-media[hidden] {
   display: none;
 }
+.ggw-panel [hidden] { display:none !important; }
+.ggw-session { display:grid; gap:8px; min-width:0; }
+.ggw-session p { margin:0; }
+.ggw-session textarea { width:100%; font:12px/1.5 var(--mono,monospace); resize:vertical; }
+.ggw-modes {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
+  border:1px solid var(--line); background:var(--sheet); border-radius:10px; padding:4px;
+}
+.ggw-modes label {
+  display:flex; gap:7px; justify-content:center; align-items:center; cursor:pointer;
+  position:relative; border-radius:6px; padding:7px 3px; text-align:center; font-size:13px;
+}
+.ggw-modes input { position:absolute; inset:0; opacity:0; width:100%; height:100%; margin:0; cursor:pointer; }
+.ggw-modes label:hover { background:color-mix(in srgb,var(--accent) 10%,transparent); }
+.ggw-modes label:has(:checked) { background:var(--accent); color:var(--on-accent,var(--paper)); font-weight:600; }
+.ggw-modes label:has(:focus-visible),.ggw-attachment-limit input:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+.ggw-modes label:not(:has(:checked)) svg,.ggw-input-switches svg,.ggw-history-media-title svg {
+  color:color-mix(in srgb,var(--accent) 72%,var(--ink));
+}
+.ggw-history-media-title svg,.ggw-panel button svg { vertical-align:middle; margin-inline-end:5px; }
+.ggw-history-media-title { display:flex; align-items:center; }
+.ggw-session-msg:empty { display:none; }
+.ggw-session-msg,.ggw-session .ggw-problem { color:var(--warn); overflow-wrap:anywhere; }
+.ggw-account-extra { display:grid; gap:8px; }
 .ggw-attachment-limit {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(108px,max-content) minmax(0, 1fr) 66px;
   align-items: center;
-  gap: 10px;
+  gap: 16px;
 }
-.ggw-attachment-limit input[type="range"] {
+.ggw-panel .ggw-attachment-limit input[type="range"] {
   min-width: 0;
   width: 100%;
-  height: 24px;
-  margin: 0;
-  accent-color: var(--accent);
+  height: 32px;
+  margin: 0; padding:0; border:0; background:transparent; appearance:none;
+  --rail:color-mix(in srgb,var(--ink) 37%,var(--paper));
+  --halo:0 0 0 2px var(--paper);
   cursor: pointer;
+}
+.ggw-panel .ggw-attachment-limit input[type="range"]:is(:hover,:focus-visible,:active) {
+  --halo:0 0 0 5px color-mix(in srgb,var(--accent) 19%,transparent);
+}
+.ggw-attachment-limit input::-webkit-slider-runnable-track {
+  height:4px; border-radius:8px;
+  background:linear-gradient(to right,var(--accent) var(--ggw-fill),var(--rail) var(--ggw-fill));
+}
+.ggw-attachment-limit input::-webkit-slider-thumb {
+  appearance:none; box-sizing:border-box; width:14px; height:14px; margin-top:-5px;
+  border:3px solid var(--accent); border-radius:50%; background:#f2f7ff; box-shadow:var(--halo);
+}
+.ggw-attachment-limit input::-moz-range-track { height:4px; background:var(--rail); border-radius:8px; }
+.ggw-attachment-limit input::-moz-range-progress { height:4px; background:var(--accent); border-radius:8px; }
+.ggw-attachment-limit input::-moz-range-thumb {
+  box-sizing:border-box; width:14px; height:14px; border:3px solid var(--accent); border-radius:50%; background:#f2f7ff; box-shadow:var(--halo);
+}
+@container (max-width:460px) {
+  .ggw-modes label { flex-direction:column; gap:3px; font-size:12px; }
+  .ggw-attachment-limit { grid-template-columns:minmax(0,1fr) 64px; gap:0; }
+  .ggw-attachment-limit input { grid-column:1/-1;grid-row:2; }
 }
 .ggw-attachment-count {
   min-width: 3.5em;
-  text-align: end;
+  text-align:center;
+  padding:3px 4px;
+  background:color-mix(in srgb,var(--accent) 12%,transparent);
+  border-radius:7px;
   font: 600 12.5px/1.3 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 @media (pointer: coarse) {
-  .ggw-attachment-limit input[type="range"] {
+  .ggw-panel .ggw-attachment-limit input[type="range"] {
     height: 48px;
   }
 }

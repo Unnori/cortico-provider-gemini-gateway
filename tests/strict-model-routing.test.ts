@@ -51,6 +51,61 @@ async function collect(stream: AsyncIterable<GeminiChunk>, out: GeminiChunk[]) {
 
 afterEach(() => vi.restoreAllMocks());
 
+describe('official Robin output gate',()=>{
+  const gateway=(options={})=>new GatewayClient({...configuration(entry),strictModelRouting:false,
+    generationEndpoint:robin.ROBIN_GRPC_PROCESS_QUERY,verifyRobinOutput:true,...options});
+  const evidence={...neonHigh,resolvedThinkingLevel:2};
+  const tool='<tool_call>{"name":"reply","args":{"message":"hello"}}</tool_call>';
+  it('releases held text on a metadata-only frame and stops on a late reversal',async()=>{
+    const read=upstream([{text:'Visible body'},legacyLabel,evidence,{resolvedThinkingLevel:1}]);
+    const stream=gateway().stream(request);
+    expect((await stream.next()).value?.candidates?.[0]?.content?.parts).toEqual([{text:'Visible body'}]);
+    await expect(collect(stream,[])).rejects.toThrow(/Partial output/);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it.each([legacyLabel,{resolvedModeCategory:3},neonHigh,{...evidence,modelVersion:'private text'},
+    {...evidence,resolvedThinkingLevel:4}])('withholds unverifiable text and calls %j',async route=>{
+    upstream([{text:'Reply'+tool,...route}]);
+    const out:GeminiChunk[]=[];
+    await expect(collect(gateway().stream(request),out)).rejects.toThrow();
+    expect(out).toEqual([]);
+  });
+  it('permits explicit native Auto text without allowing a rerouted tool',async()=>{
+    upstream([{text:'Visible body'+tool,modelVersion:'Used auto model selection',resolvedModeCategory:3}]);
+    const out:GeminiChunk[]=[];
+    await collect(gateway({robinSessionMode:'native'}).stream(request),out);
+    expect(JSON.stringify(out)).toContain('Visible body');
+    expect(JSON.stringify(out)).not.toContain('functionCall');
+  });
+  it('releases a split call exactly once after confirmation',async()=>{
+    upstream([{text:tool.slice(0,24)}, {...evidence,text:tool}]);
+    const out:GeminiChunk[]=[];
+    await collect(gateway().stream(request),out);
+    expect(out.flatMap(c=>c.candidates?.[0]?.content?.parts??[]).filter(p=>p.functionCall)).toHaveLength(1);
+  });
+  it('releases prose before a held tool, then cancels without dispatching or retrying it',async()=>{
+    const read=upstream([{text:'Verified prose'+tool},evidence,{completed:true}]);
+    const abort=new AbortController();
+    const stream=gateway().stream(request,{signal:abort.signal});
+    const first=await stream.next();
+    expect(first.value?.candidates?.[0]?.content?.parts).toEqual([{text:'Verified prose'}]);
+    abort.abort();
+    const out:GeminiChunk[]=[];
+    await expect(collect(stream,out)).rejects.toThrow();
+    expect(out).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it('does not retry an ambiguous post-dispatch connection loss',async()=>{
+    const read=vi.spyOn(robin,'streamRobinGrpc').mockImplementation(async function*(opts){
+      opts.onDispatch?.();
+      throw new GatewayError(502,'generation',{detail:'connection lost'});
+    });
+    const auth={selectAccounts:()=>['a','b'],accessToken:async()=>'test',accessTokenFor:async()=>'test'};
+    await expect(collect(gateway({auth}).stream(request),[])).rejects.toThrow(/502/);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('strict Robin model routing', () => {
   it('requires an actual boolean in the gateway configuration', () => {
     for (const key of ['strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow'] as const) {
@@ -112,11 +167,11 @@ describe('strict Robin model routing', () => {
   });
 
   it.each([
-    ['resolved mode', [{ resolvedModeCategory: 3 }]],
+    ['resolved mode with name', [{ resolvedModeCategory: 3, modelVersion:'Used Neon model' }]],
     ['explicit Neon attribution', [{ modelVersion: 'Used 4 Neon model' }]],
     ['Neon High as observed in production', [{ modelVersion: 'Used 4 Neon High model', resolvedModeCategory: 3, resolvedThinkingLevel: 2 }]],
     ['Neon Medium as observed in production', [{ modelVersion: 'Used 4 Neon Medium model', resolvedModeCategory: 3, resolvedThinkingLevel: 4 }]],
-    ['same-mode thinking clamp', [{ downgradeReason: 8 }, { resolvedModeCategory: 3, resolvedThinkingLevel: 1 }]],
+    ['same-mode thinking clamp', [{ downgradeReason: 8 }, { modelVersion:'Used Neon model', resolvedModeCategory: 3, resolvedThinkingLevel: 1 }]],
   ] as const)('returns the complete response once with %s', async (_label, signals) => {
     upstream([{ text: 'Hello' }, ...signals, { text: 'Hello world', completed: true }]);
     const chunks: GeminiChunk[] = [];
@@ -153,6 +208,7 @@ describe('strict Robin model routing', () => {
   });
 
   it.each([
+    ['mode without attribution', [{ resolvedModeCategory: 3 }]],
     ['fallback on the last candidate', [{ resolvedModeCategory: 3, fallback: 1 }]],
     ['late conflicting mode', [{ resolvedModeCategory: 3 }, { resolvedModeCategory: 6 }]],
     ['conflicting mode overwritten by a later frame', [{ resolvedModeCategory: 6 }, { resolvedModeCategory: 3 }]],

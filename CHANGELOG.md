@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 · Local candidate / 本地候选
+
+- 新建 Robin 端点默认高速会话。普通会话可能进入 Gemini 历史，默认闲置 10 分钟后用原账号申请删除。旧配置保留原隐私选择。
+- 五区设置面板加入三种会话模式、清理重试和脱敏诊断。按账号核对模型目录，优先精确匹配，支持旧 Hydrogen 单向迁移 Helium。
+- 正文按路由证据放行，工具等待最终确认。原生生成支持连接复用和可选分帧压缩。
+
+New Robin endpoints use Fast mode. Regular conversations may appear in Gemini history until cleanup (10 idle minutes by default). Existing privacy choices are preserved. The five-section editor adds session modes, cleanup retry and redacted diagnostics. Routing checks each account, prefers exact names and supports Hydrogen → Helium migration. Text streams after verification; calls require final confirmation. Native generation supports HTTP/2 reuse and optional per-frame gzip.
+
 ## 0.3.2 · 0.3.1_bugfix
 
 - 修复 Robin 中 Helium 等新模型的视频开关变灰的问题。模型尚未声明输入格式时，可在「模型输入与计价」手动开关图片、音频、视频和文件。已关闭的输入仍保持关闭。

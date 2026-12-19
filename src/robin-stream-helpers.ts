@@ -10,6 +10,13 @@ import { record } from './state.ts';
 
 export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thoughtChars' | 'observedAt'>> & {
   requestedModel: string;
+  migratedFrom?: string;
+  connectMs?: number;
+  reusedConnection?: boolean;
+  firstToolMs?: number;
+  upstreamMs?: number;
+  firstBodyMs?: number;
+  tailMs?: number;
   verification: ReturnType<typeof checkStrictRobinRoute>;
   detectedChange?: {
     resolvedModeCategory?: number;
@@ -33,7 +40,7 @@ export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thought
   fullContextBytes?: number;
 };
 
-const RECOGNIZED_ROBIN_ATTRIBUTION_RE = /^(?:(?:used |gemini[- ]){0,2}\d+(?:\.\d+)?[- ](?:neon|hydrogen|argon|carbon|pro|flash(?:[- ]lite)?)(?:[- ](?:low|medium|high))?(?: model)?|used auto model selection|used legacy model)$/i;
+const RECOGNIZED_ROBIN_ATTRIBUTION_RE = /^(?:(?:used |gemini[- ]){0,2}(?:\d+(?:\.\d+)?[- ])?(?:neon|helium|hydrogen|argon|carbon|pro|flash(?:[- ]lite)?)(?:[- ](?:low|medium|high))?(?: model)?|used auto model selection|used legacy model)$/i;
 
 export function routingReceipt(observation: RobinRoutingObservation): RobinAttemptRouting {
   const {

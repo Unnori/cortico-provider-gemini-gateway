@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { RobinCleanup } from '../src/robin-cleanup.ts';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http2 from 'node:http2';
 import { tmpdir } from 'node:os';
@@ -84,6 +85,7 @@ function parseProcessQueryWire(body: Buffer): ParsedWireRequest {
 }
 
 function encodeRobinResponseFrame(opts: {
+  level?: number;
   text?: string;
   thought?: string;
   cid?: string;
@@ -109,6 +111,7 @@ function encodeRobinResponseFrame(opts: {
   if (opts.completed) clientParts.push(varintField(9, 1));
   if (opts.attribution) clientParts.push(stringField(30, opts.attribution));
   if (opts.resolvedModeCategory !== undefined) clientParts.push(varintField(41, opts.resolvedModeCategory));
+  if (opts.level !== undefined) clientParts.push(varintField(42,opts.level));
   return frameGrpcMessage(lengthDelimited(1003, lengthDelimited(1, Buffer.concat(clientParts))));
 }
 
@@ -215,6 +218,36 @@ describe('Robin stateful temporary-session continuation', () => {
     expect(decoded?.turnResponseId).toBe('r_next999');
     expect(decoded?.responseId).toBe('rc_next888');
     expect(decoded?.completed).toBe(true);
+  });
+
+  it('uses one real h2 session for two fast generations and retires only their verified conversations',async()=>{
+    const dir=mkdtempSync(join(tmpdir(),'fast-robin-'));
+    const removed:string[]=[];
+    const cleanup=new RobinCleanup(dir,async(account,cid)=>{removed.push(account+':'+cid);},()=>{});
+    try {
+      await withMockRobinServer((_req,_headers,i)=>({frames:[encodeRobinResponseFrame({
+        text:'Local reply',cid:`c_local_${i}`,attribution:'Used Helium model',resolvedModeCategory:1,level:2,completed:true,
+      })]}),async({baseUrl,connectHttp2,requests})=>{
+        let connections=0;
+        const client=new GatewayClient({baseUrl,protocol:'robin',generationEndpoint:ROBIN_GRPC_PROCESS_QUERY,
+          robinSessionMode:'fast',robinPool:true,robinCleanup:cleanup,robinStatefulSession:false,
+          auth:{selectAccounts:()=>['a'],accessToken:async()=>'local',accessTokenFor:async()=>'local'},
+          connectHttp2:async(...args)=>{connections++;return connectHttp2(...args);}});
+        try {
+          for(let i=0;i<2;i++){
+            const out=[];
+            for await(const chunk of client.stream({model:'gemini-helium',contents:[{role:'user',parts:[{text:'test'}]}]})) out.push(chunk);
+            expect(JSON.stringify(out)).toContain('Local reply');
+          }
+          expect(requests.every(r=>!r.temporaryChat && !r.fixedModeHint)).toBe(true);
+          expect(connections).toBe(1);
+          expect(cleanup.status().pending).toBe(2);
+          expect(removed).toEqual([]);
+          await cleanup.stop();
+          expect(removed).toEqual(['a:c_local_0','a:c_local_1']);
+        } finally {client.stop();}
+      });
+    } finally {rmSync(dir,{recursive:true,force:true});}
   });
 
   it('continues across single-turn tool loops and cross-turn external_event_frame while keeping full-context token anchor honest', async () => {

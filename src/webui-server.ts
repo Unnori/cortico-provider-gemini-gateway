@@ -61,12 +61,26 @@ export interface AuthAccountItem {
   weeklyResetsAt?: string;
 }
 
+function syncRobinPrivacy(options: Record<string,unknown>) {
+  if(options.robinLegacyOrdinary===true) {
+    delete options.robinSessionMode;
+    options.temporaryChat=false;
+  } else if(options.robinSessionMode) options.temporaryChat=options.robinSessionMode!=='fast';
+}
+
 export function preservedConnectionOptions(
   rawOptions: Record<string, unknown> | undefined,
   opts?: { clearCredentials?: boolean },
 ): Record<string, unknown> {
   if (!rawOptions) return {};
   const preserved: Record<string, unknown> = {};
+  for (const key of ['robinSessionMode','robinIdleMinutes','robinGzip','robinPool','robinLegacyOrdinary']) {
+    if (rawOptions[key] !== undefined) preserved[key]=rawOptions[key];
+  }
+  if (rawOptions.protocol==='robin' && rawOptions.robinSessionMode===undefined) {
+    if (rawOptions.temporaryChat===false) preserved.robinLegacyOrdinary=true;
+    else preserved.robinSessionMode='compatible';
+  }
   for (const key of ['oauthProfile', 'accountRouting', 'proxyUrl', 'historyMedia'] as const) {
     if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
   }
@@ -143,6 +157,7 @@ export interface CustomRoutesState {
 }
 
 export interface GatewayPanelState {
+  nativeSession?: boolean;
   baseUrl: string;
   model: string;
   protocol: GatewayProtocol;
@@ -200,6 +215,7 @@ function asGatewayState(entry: LLMProviderEntry, authEnabled: boolean): GatewayP
     quotaEndpoint: cfg.quotaEndpoint ?? '',
     proxyUrl: cfg.proxyUrl ?? '',
     temporaryChat: cfg.temporaryChat ?? !isOfficialGemini,
+    nativeSession:!!cfg.robinIdleMinutes,
     maxConcurrency: normalizeMaxConcurrency(cfg.maxConcurrency),
     robinStatefulSession: cfg.protocol === 'robin' && cfg.robinStatefulSession !== false,
     authEnabled,
@@ -299,7 +315,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
   const ensureDraftDefaults = (name: string, entry: LLMProviderEntry): LLMProviderEntry => {
     if (!host.editing || name !== 'draft') return entry;
     let next = entry;
-    if (entry.options === undefined && entry.baseUrl.startsWith('https://robinfrontend-pa.googleapis.com')) {
+    if (entry.options === undefined && new URL(entry.baseUrl).origin==='https://robinfrontend-pa.googleapis.com') {
       const preset = presetEntryPatch('robin', entry.baseUrl);
       next = {
         ...next,
@@ -328,13 +344,12 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
 
   return {
     panels: [
-      { id: 'gateway', title: en ? 'Connection & Mode' : '连接模式与自动地址', defaultOpen: true },
-      { id: 'auth', title: en ? 'Browser OAuth' : '浏览器 OAuth 认证', defaultOpen: true },
-      { id: 'quota', title: en ? 'Quota & Usage' : '额度查询', defaultOpen: true, getMethods: ['quota-history', 'cached-quota'] },
+      { id: 'auth', title: en ? 'Connection & accounts' : '接入与账号', defaultOpen: true },
+      { id: 'quota', title: en ? 'Quota & statistics' : '额度与统计', defaultOpen: false, getMethods: ['quota-history', 'cached-quota'] },
       blocks.model,
       {
         id: MODEL_SETTINGS_PANEL,
-        title: en ? 'Model inputs and pricing' : '模型输入与计价',
+        title: en ? 'Session & model settings' : '会话与模型设置',
         defaultOpen: true,
         getMethods: ['input-capabilities'],
       },
@@ -342,6 +357,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
     ],
     invoke: async (panel, method, args): Promise<
       | AuthPanelStatus
+      | Record<string,unknown>
       | QuotaSnapshot
       | null
       | QuotaHistoryResponse
@@ -361,11 +377,35 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
 
       const raw = record(args[0]) ?? {};
       let { name, entry } = findEntry(args);
+      if (panel==='auth' && method.startsWith('connection:')) {
+        panel='gateway';
+        method=method.slice('connection:'.length);
+      }
 
       if (panel === MODEL_SETTINGS_PANEL) {
         entry = ensureDraftDefaults(name, entry);
         const control = host.instance(name).control as GatewayInstanceControl;
         const model = entry.spec?.model ?? '';
+        if (method==='session-state' || method==='session-update' || method==='cleanup-retry') {
+          if (method==='session-update') {
+            if (!configuration(entry).robinIdleMinutes) throw Error('Robin session settings unavailable');
+            const opts: Record<string,unknown>={...entry.options};
+            for (const key of ['robinSessionMode','robinIdleMinutes','robinGzip','robinPool']) {
+              if (raw[key]!==undefined) opts[key]=raw[key];
+            }
+            if (raw.robinSessionMode!==undefined) {
+              delete opts.robinLegacyOrdinary;
+              opts.temporaryChat=raw.robinSessionMode!=='fast';
+            }
+            entry={...entry,options:opts};
+            configuration(entry);
+            host.save(name,entry);
+          }
+          if (method==='cleanup-retry') await control.cleanup?.()?.retry();
+          const cfg=configuration(entry);
+          return {available:!!cfg.robinIdleMinutes,mode:cfg.robinSessionMode,minutes:cfg.robinIdleMinutes,
+            pool:cfg.robinPool,gzip:cfg.robinGzip,diagnostics:control.diagnostics?.()};
+        }
         const metaFor = (target: LLMProviderEntry) => control.metadata(target.spec?.model ?? '');
         const settingsFor = (target: LLMProviderEntry) => modelSettings(
           target,
@@ -391,7 +431,9 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
         }
         if (method === 'pricing-state') {
           entry = syncDefaultMultimodal(entry);
-          return settingsFor(entry);
+          const cfg=configuration(entry);
+          return {...settingsFor(entry),session:{available:!!cfg.robinIdleMinutes,mode:cfg.robinSessionMode,
+            minutes:cfg.robinIdleMinutes,pool:cfg.robinPool,gzip:cfg.robinGzip,diagnostics:control.diagnostics?.()}};
         }
         if (method === 'refresh-catalog') {
           await control.refreshCatalog();
@@ -598,6 +640,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             ...preset.options,
             ...preservedConnectionOptions(entry.options, { clearCredentials: presetId === 'official' }),
           };
+          if (presetId==='robin') syncRobinPrivacy(nextOptions);
           const multimodal = nextPresetMultimodal(entry, preset.options.protocol as GatewayProtocol, nextOptions);
           const next: LLMProviderEntry = {
             ...entry,
@@ -631,6 +674,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           if (raw.protocol !== undefined) nextOptions.protocol = raw.protocol;
           if (raw.authMode !== undefined) nextOptions.authMode = raw.authMode;
           if (raw.temporaryChat !== undefined) nextOptions.temporaryChat = raw.temporaryChat;
+          if (nextProtocol==='robin') syncRobinPrivacy(nextOptions);
           if (raw.maxConcurrency !== undefined) {
             if (
               typeof raw.maxConcurrency !== 'number'
@@ -1012,6 +1056,12 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
       if (method === 'logout') {
         const control = host.instance(name).control as GatewayInstanceControl;
         const accountId = typeof raw.accountId === 'string' && raw.accountId.trim() ? raw.accountId.trim() : undefined;
+        const queue=control.cleanup?.();
+        if (queue && queue.status(accountId).pending && raw.confirmPending!==true) {
+          const ids=accountId?[accountId]:control.oauth.auth.listAccounts().map(a=>a.id);
+          for(const id of ids) await queue.retry(id);
+          if (queue.status(accountId).pending) throw Error(`PENDING_CLEANUP:${queue.status(accountId).pending}`);
+        }
         if (accountId) {
           control.oauth.auth.removeAccount(accountId);
           control.oauth.removeAccountState(accountId);

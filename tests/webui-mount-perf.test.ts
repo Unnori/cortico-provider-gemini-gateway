@@ -43,6 +43,7 @@ class FakeClassList {
 }
 
 class FakeEl {
+  prepend(node:FakeEl){this.children.unshift(node);}
   readonly tagName: string;
   readonly classList = new FakeClassList();
   readonly children: FakeEl[] = [];

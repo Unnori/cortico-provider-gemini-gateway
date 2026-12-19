@@ -287,6 +287,23 @@ function countRequestImages(request: GeminiRequest): number {
 }
 
 export class RobinSessionCache {
+  onRetire?: (cid: string) => void;
+  private drop(key: string) {
+    const old=this.cursors.get(key);
+    this.cursors.delete(key);
+    if (old) this.onRetire?.(old.conversationId);
+  }
+
+  forget(cid?: string) {
+    for (const [k,v] of this.cursors) {
+      if (cid === undefined) this.drop(k);
+      else if (v.conversationId===cid) this.cursors.delete(k);
+    }
+  }
+
+  retireOthers(sessionKey: string, account: string) {
+    for (const [k,v] of this.cursors) if (v.sessionKey===sessionKey && v.accountId!==account) this.drop(k);
+  }
   private readonly cursors = new Map<string, RobinSessionCursor>();
   private readonly maxEntries: number;
   private readonly idleTtlMs: number;
@@ -307,13 +324,13 @@ export class RobinSessionCache {
   private pruneExpired(now: number): void {
     for (const [k, cursor] of this.cursors) {
       if (now - cursor.lastUsedAt > this.idleTtlMs) {
-        this.cursors.delete(k);
+        this.drop(k);
       }
     }
     while (this.cursors.size > this.maxEntries) {
       const oldest = this.cursors.keys().next().value;
       if (oldest === undefined) break;
-      this.cursors.delete(oldest);
+      this.drop(oldest);
     }
   }
 
@@ -394,17 +411,17 @@ export class RobinSessionCache {
     }
     const check = this.checkCursorMatch(cursor, descriptor, model, thinkingLevel, now);
     if (!check.ok) {
-      this.cursors.delete(cacheKey);
+      this.drop(cacheKey);
       return { mode: 'cold', reason: check.reason, fullContextEstTokens, fullContextBytes };
     }
     const deltaInput = descriptor.buildDeltaRequest(check.deltaStartIndex);
     if (!deltaInput.contents.length) {
-      this.cursors.delete(cacheKey);
+      this.drop(cacheKey);
       return { mode: 'cold', reason: 'empty-delta', fullContextEstTokens, fullContextBytes };
     }
     const deltaImages = countRequestImages(deltaInput);
     if (deltaImages > 0 && cursor.cumulativeImages + deltaImages >= this.maxImages) {
-      this.cursors.delete(cacheKey);
+      this.drop(cacheKey);
       return { mode: 'cold', reason: 'media-limit', fullContextEstTokens, fullContextBytes };
     }
     return {
@@ -445,19 +462,20 @@ export class RobinSessionCache {
       cumulativeImages: (input.previousImages ?? 0) + (input.turnImages ?? 0),
       lastUsedAt: now,
     };
-    this.cursors.delete(cacheKey);
+    if (this.cursors.get(cacheKey)?.conversationId !== cursor.conversationId) this.drop(cacheKey);
+    else this.cursors.delete(cacheKey);
     this.cursors.set(cacheKey, cursor);
     this.pruneExpired(now);
   }
 
   invalidate(sessionKey: string, accountId: string): void {
-    this.cursors.delete(this.key(sessionKey, accountId));
+    this.drop(this.key(sessionKey, accountId));
   }
 
   invalidateAccount(accountId: string): void {
     const suffix = `::${accountId}`;
     for (const k of this.cursors.keys()) {
-      if (k.endsWith(suffix)) this.cursors.delete(k);
+      if (k.endsWith(suffix)) this.drop(k);
     }
   }
 

@@ -84,7 +84,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
    ```
    > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.18`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
-4. Select your protocol mode in Step 1 of the WebUI panel, complete Step 2 credentials, and click **Test connection**:
+4. Open **Connection & accounts**. Expand the connection settings to select a protocol, authenticate and test it.
    - **Robin mode**: Paste your own desktop OAuth client JSON, click **Save OAuth config**, then click **Open browser auth**.
    - **Official Gemini API / Web2API / Custom RPC**: Verify the base URL (defaults to `https://generativelanguage.googleapis.com` for Official mode), save your API Key, and run **Test connection**.
 
@@ -95,25 +95,25 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 ### Robin Multi-Account Pooling, Tier Hints & Privacy Masking
 
 - **Failover & Downgrade Protection**: Bind multiple Google accounts to one endpoint. On `429` rate limits, stream failures, or pre-output tier fallbacks, the active account enters cooldown and hands off seamlessly to another eligible account (cards also surface an inline **Accept terms** helper when upstream requires ToS consent).
-- **Tier Context Windows & Hydrogen Quick-Fill**: Surfaces observed `Free` (`32K` / `32,768` tokens) and `Plus` (`128K` / `131,072` tokens) context limits across cards and model settings. When an account's official list omits `gemini-4-hydrogen` (`mode 1`), the model panel offers a conditional helper and one-click fill button while clearly stating that upstream policy governs actual routing and thinking depth.
+- **Models**: Refresh up to three accounts at once. Each account needs its own authorization catalog (five-minute TTL). Exact Hydrogen matches across the pool take priority over migration to Helium. If no route qualifies, refresh the catalogs and check permissions.
 - **Dedicated Proxy Port (`proxyUrl`)**: Accepts a bare port like `7890` or a full URL like `http://127.0.0.1:7890`, routing OAuth login, quota checks, uploads, and generation independently from your system proxy.
 - **Default Email Masking**: Account emails display masked globally as `5***3@gmail.com` for safer screenshots and recordings, with an instant reveal toggle in the WebUI.
 
-### Strict Model Verification, Routed Acceptance & Tiered Idle Tailing
+### Session & model settings
 
 > <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori peeking" />
-> <strong>Inspection Note</strong>: Upstream Robin streams occasionally omit final completion frames or silently reroute models during heavy thinking or tool turns. The gateway logs actual observed model attribution and frame timings instead of guessing completion state.<br clear="left" />
+> New Robin endpoints use Fast mode. Conversations may appear in Gemini history. Select a private mode before sending if you prefer temporary chats.
 
-- **Model selection in temporary chats**: When you choose Hydrogen, Neon, or Carbon in Robin, the gateway sends your model and thinking level on the first turn and on follow-ups, including tool results. If the log says `Used auto model selection`, Robin reported Auto. Accepting routed output lets you use that reply but cannot restore your selection.
-- **Strict Model Routing (`strictModelRouting: true`)**: Prefers accounts whose recent catalog explicitly authorizes the target model and holds visible text, thinking, and tool calls until upstream confirms completion with matching attribution; accounts explicitly lacking permission are skipped, returning `400` if no candidate qualifies.
-- **Routed Output Acceptance & Tiered Idle Recovery (`acceptRoutedOutput: true`)**: Streams text and thinking cleanly when attribution shifts, commits complete closed tool calls once at turn end without executing unclosed calls, and marks streams lacking completion frames as `incomplete`. Tiered idle timers prevent indefinite tail hangs (`3s` after closed `end_turn`, `15s` after closed `<tool_call>`, `45s` safety cap for open `<tool_call>`, and `0` disabled by default for plain text).
+- **Fast** uses regular chats. After 10 idle minutes the original account requests deletion of verified chats created by this instance. The local queue retries after 1, 5 and 30 minutes, then allows manual retry. Check history if identifiers are missing, access is lost or the instance is deleted. A receipt does not guarantee complete erasure.
+- **Private · compatible** uses an experimental temporary request that may increase latency or affect tools and quota. **Private · native** permits text only on explicit Auto rerouting. Older temporary settings use compatible mode; older regular chats keep their cleanup behavior.
+- **Output** streams once model, mode and reasoning match. A late reversal stops partial output without replay. Strict mode waits for final evidence. Non-strict mode can opt in to text on known changes. Tools always require final verification and complete arguments.
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
 
-### Stateful Temporary-Session Continuation & One-Way Mirror Sync
+### Continuation and diagnostics
 
-- **On by Default with Zero Web History Clutter (`robinStatefulSession`, opt out with `false`)**: Enabled by default and toggleable in Step 3 (**Model settings**). Keeps `temporaryChat: true` active while passing the `field 4` continuation cursor to reuse upstream KV-cache without leaving Gemini web sidebar chats or touching Google's cross-chat cloud memory.
+- Expand performance diagnostics to check cleanup, refresh status or copy a redacted report. Enable local quota telemetry to include recent routing, connection reuse and timings.
 - **Measured on This Machine (2026-12-08 ~ 12-11, 327 measurable completed turns / 227 continuation turns)**: Cache-hit continuation turns saved about 86–90% of that turn's quota; across the whole sample the feature saved about 25% of observed weekly quota consumption (ranging 15–55% with upstream cache-replica load). Misses cost the same as a cold start and still cut repeated-context upload by about 99.6%.
-- **One-Way Mirror Sync (Local-Authoritative Truth)**: Never two-way sync—Cortico's local session log and Git workspace remain the sole source of truth, while the ephemeral Robin conversation acts purely as a disposable in-memory cache handle. Before media trimming, the gateway hashes the system prompt, tools, history prefix, and last delivered assistant turn: strictly append-only turns send only the incremental tail (supporting both multi-step tool loops and cross-turn `external_event_frame` deliveries), whereas handoffs, clears, prefix reloads, model switches, or provider changes transparently cold-rebuild from local truth.
+- Local history governs continuation. Matching prefixes send only new content. Mode, model or context changes restart the remote conversation.
 - **Long Tool-Chain Anti-Drift & Self-Healing Guards**: A first-frame `conversationId` gate holds output until continuity is confirmed and transparently falls back to a full cold start with zero leaked amnesia text if upstream recycled the temp chat; truncated, filtered, or malformed-JSON-repaired turns never advance the cursor; built-in `30m` idle TTL, `25`-turn depth cap, and `4`-cumulative-image cold rotation prevent format drift and visual bloat, paired with a compact `<tool_call>` anchor when tools are declared and full logical `promptTokenCount` estimates so host auto-handoff stays accurate.
 - **Healthy Multi-Account Stickiness**: Within multi-account pools, an active session sticks to its healthy account so warm cache hits persist across turns, automatically releasing stickiness to rotate and cold-rebuild on a healthy backup whenever the account enters cooldown, downgrades, or drops to low quota (`5h <= 10%` or `weekly <= 5%` before reset).
 
@@ -160,14 +160,16 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 | `authMode` | `'auto'` | Auth strategy: `'auto'`, `'oauth'`, or `'api-key'` |
 | `accountRouting` | `'failover'` | Multi-account selection: `'failover'`, `'round-robin'`, `'least-used'`, or `'least-used-5h'` |
 | `proxyUrl` | Follows system proxy | Dedicated HTTP/mixed proxy port or URL (e.g. `7890`) |
-| `temporaryChat` | `true` (Robin/RPC), `false` (Official) | Ephemeral session flag; triggers `deleteEndpoint` cleanup when configured |
+| `robinSessionMode` | New: `fast` | `fast` / `compatible` / `native`; legacy `temporaryChat` governs migration only if omitted |
+| `robinIdleMinutes` | `10` | 5–60 min (+5) |
+| `robinPool` / `robinGzip` | `true` / `false` | HTTP/2 · gzip ≥ 16 KiB/frame |
 | `maxConcurrency` | `1` (serial default) | Optional request concurrency cap (`1`–`3`, off by default); Official Gemini REST runs concurrently as stateless, while other modes only allow concurrency when `temporaryChat` is on and `robinStatefulSession` is off (otherwise strictly falls back to serial `1`) |
 | `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Toggle images, audio, video and files under **Model inputs and pricing**. Robin gRPC uses transport defaults for models without declarations and respects manual opt-outs. |
 | `robinMaxAttachments` | `4` | Robin gRPC limit per request (1–10 files across all types, under **Model inputs and pricing**). Native uploads have a 20 MiB total budget. Newer files take priority and are sent in their original order. Worlds set their own batch sizes. |
 | `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
-| `acceptRoutedOutput` | `false` | Accept rerouted/unattributed streams with closed-tool commits and tiered idle timers |
-| `robinStatefulSession` | `true` (explicitly disable with `false`) | Robin only: ephemeral `field 4` incremental continuation with pre-pruning prefix verification, first-frame `cid` gate, 30m idle TTL, 25-turn/4-image rotation, and healthy-account stickiness |
+| `acceptRoutedOutput` | `false` | Non-strict only: accept text on known routing changes |
+| `robinStatefulSession` | `true` | Reuse matching conversations; disable to send full context every turn |
 | `robinQuotaTelemetry` | `false` | Robin only: privacy-safe local high-precision 5h / weekly quota delta snapshots (no secrets or prompts), powering the collapsible WebUI trajectory chart and mixed-tier turns breakdown |
 | `robinIdleShadow` | `false` | Passive monotonic-clock logging of candidate idle cutoffs and late upstream frames |
 | `robinTimeoutMs` | `180000` | Robin per-turn total generation budget in milliseconds (180s default); override it in provider config, or use the WebUI "Long-writing grace mode" to temporarily raise it to 600s |

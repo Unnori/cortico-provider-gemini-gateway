@@ -51,12 +51,18 @@ class FakeClassList {
 }
 
 class FakeElement {
+  get ownerDocument(): { createElementNS(ns:string,tag:string):FakeElement } {
+    return {createElementNS:(_,tag)=>new FakeElement(tag)};
+  }
+  appendChild(node:FakeElement) {this.append(node);return node;}
+  prepend(node:FakeElement) {node.parent=this;this.children.unshift(node);}
+  get valueAsNumber(){return Number(this.value);}
   readonly tagName: string;
   readonly classList = new FakeClassList();
   readonly children: FakeElement[] = [];
   readonly attributes = new Map<string, string>();
   readonly dataset: Record<string, string> = {};
-  readonly style: { cssText: string; margin: string } = { cssText: '', margin: '' };
+  readonly style = { cssText: '', margin: '', setProperty:vi.fn() };
   parent: FakeElement | null = null;
   textContent = '';
   hidden = false;
@@ -720,7 +726,7 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     const fx = await mountPanel(invoke, { initialHostImageChecked: true, initialHostModel: 'gemini-3.5-flash-lite' });
     cleanups.push(fx.dispose);
 
-    const routeNote = fx.root.querySelectorAll('.tdesc')[0]!;
+    const routeNote = fx.root.querySelector('.ggw-route-note')!;
     expect(routeNote.textContent).toContain('账号已下发：3.5 Flash-Lite (mode 6)');
     expect(routeNote.textContent).toContain('Used auto model selection');
     expect(routeNote.textContent).not.toContain('实际路由与所选不符');
@@ -752,7 +758,7 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(routeNote.title).toContain('路由差异明细：mode 3 -> Used 3.1 Pro model');
   });
 
-  it('offers one-click gemini-4-hydrogen entry when active Robin account omits mode 1 and hides it when listed', async () => {
+  it('explains legacy migration without offering an unlisted model', async () => {
     let settings = makeSettings({
       model: 'gemini-3.5-flash-lite',
       robinRoute: {
@@ -771,61 +777,18 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
         },
       },
     });
-    const hostInputEvents: string[] = [];
-    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
-      if (method === 'model-select') {
-        const model = String(((args?.[0] ?? {}) as Record<string, unknown>).model ?? '');
-        settings = makeSettings({
-          model,
-          robinRoute: {
-            ...settings.robinRoute!,
-            requestedModeCategory: 1,
-            officialEntitled: false,
-            officialLabel: undefined,
-          },
-        });
-      }
-      return settings;
-    });
-
+    const invoke = vi.fn(async () => settings);
     const fx = await mountPanel(invoke, { initialHostImageChecked: true, initialHostModel: 'gemini-3.5-flash-lite' });
     cleanups.push(fx.dispose);
-    fx.hostModelInput.addEventListener('input', () => hostInputEvents.push(`input:${fx.hostModelInput.value}`));
-    fx.hostModelInput.addEventListener('change', () => hostInputEvents.push(`change:${fx.hostModelInput.value}`));
-
     const bar = fx.root.querySelector('.ggw-manual-route')!;
-    const barText = bar.querySelector('.ggw-manual-route-text')!;
-    const btn = bar.querySelector('button')!;
-    expect(bar.hidden).toBe(false);
-    expect(barText.textContent).toContain('gemini-4-hydrogen');
-    expect(btn.disabled).toBe(false);
-
-    btn.dispatchEvent(new Event('click'));
-    await new Promise(resolve => setTimeout(resolve, 15));
-
-    expect(fx.hostModelInput.value).toBe('gemini-4-hydrogen');
-    expect(hostInputEvents).toEqual(['input:gemini-4-hydrogen', 'change:gemini-4-hydrogen']);
-    expect(invoke).toHaveBeenCalledWith('model-select', [{ name: 'gemini-main', model: 'gemini-4-hydrogen' }]);
-    expect(btn.disabled).toBe(true);
-    expect(btn.textContent).toBe('已填入');
-    expect(barText.textContent).toContain('当前已填入 gemini-4-hydrogen');
-    expect(bar.hidden).toBe(false);
-
-    // Pro/Ultra accounts that already receive mode 1 from GetUserStatus hide the manual shortcut cleanly.
-    settings = makeSettings({
-      model: 'gemini-4-hydrogen',
-      robinRoute: {
-        plan: 'Pro',
-        userTier: 'TIER1',
-        requestedModeCategory: 1,
-        officialEntitled: true,
-        officialLabel: '4 Hydrogen (mode 1)',
-        officialModeCategories: [6, 1, 3],
-      },
-    });
-    fx.intervals[0]();
-    await new Promise(resolve => setTimeout(resolve, 15));
     expect(bar.hidden).toBe(true);
+    expect(bar.querySelector('button')).toBeFalsy();
+    settings = {...settings, model:'gemini-4-hydrogen'};
+    fx.hostModelInput.value=settings.model;
+    fx.hostModelInput.dispatchEvent(new Event('change'));
+    await vi.waitFor(()=>expect(bar.hidden).toBe(false));
+    expect(bar.hidden).toBe(false);
+    expect(bar.querySelector('.ggw-manual-route-text')!.textContent).toContain('Helium');
   });
 
   it('renders historical media policy controls for Official API / Web2API and read-only note for Robin', async () => {

@@ -2,6 +2,7 @@ import type { WebUiPanel, WebUiPanelContext } from 'cortico/web/shared/client-pa
 import type { HistoryMediaMode } from '../options.ts';
 import type { InputKind, ModelSettings } from './model-settings.ts';
 import { svgIcon } from './icons.ts';
+import { sessionPanel, fillSlider } from './session-panel.ts';
 import { broadcastPanelSync, subscribePanelSync } from './panel-sync.ts';
 
 function formatObservedTime(iso: string | undefined): { short: string; full: string } | undefined {
@@ -49,20 +50,17 @@ export const modelSettingsPanel: WebUiPanel = {
       onClick: () => void refreshCatalog(),
     });
     headerRow.append(label, pricingModePill, refreshBtn);
+    refreshBtn.prepend(svgIcon(ctx.root.ownerDocument,'nori-petal-refresh',16));
 
     const inputTypes = ui.h('p', 'tdesc');
     const sourceNote = ui.h('p', 'tdesc');
-    const routeNote = ui.h('p', 'tdesc');
+    const routeNote = ui.h('p', 'tdesc ggw-route-note');
     const tierNotice = ui.h('div', 'ggw-tier-notice');
     tierNotice.hidden = true;
     const manualRouteText = ui.h('span', 'ggw-manual-route-text');
-    const fillHydrogenBtn = ui.button(
-      en ? 'Use gemini-4-hydrogen' : '填入 gemini-4-hydrogen',
-      { size: 'sm', onClick: () => void applyManualModel('gemini-4-hydrogen') },
-    );
     const manualRouteBar = ui.h('div', 'ggw-manual-route');
     manualRouteBar.hidden = true;
-    manualRouteBar.append(manualRouteText, fillHydrogenBtn);
+    manualRouteBar.append(manualRouteText);
     const switches = ui.h('div', 'ggw-input-switches');
     switches.setAttribute('role', 'group');
     switches.setAttribute('aria-label', en ? 'Accepted input types' : zhHant ? '接受的輸入類型' : '接受的输入类型');
@@ -82,11 +80,12 @@ export const modelSettingsPanel: WebUiPanel = {
       attachmentSlider,
       attachmentCount,
     );
+    attachmentRow.firstElementChild?.prepend(svgIcon(ctx.root.ownerDocument,'nori-clip',16));
     function showAttachmentCount() {
       const n = attachmentSlider.value;
       const text = en ? `${n} ${n === '1' ? 'file' : 'files'}` : `${n} 件`;
       attachmentCount.textContent = text;
-      attachmentSlider.setAttribute('aria-valuetext', text);
+      fillSlider(attachmentSlider,text);
     }
     let previewingLimit = false;
     attachmentSlider.addEventListener('input', () => {
@@ -136,16 +135,16 @@ export const modelSettingsPanel: WebUiPanel = {
         ? '僅為本機文本近似估算（非上游實測，不含快取命中與隱藏思考），用於累計用量與折算金額。'
         : '仅为本地文本近似估算（非上游实测，不含缓存命中与隐藏思考），用于累计用量与折算金额。';
     const statefulTitle = en
-      ? 'Stateful temporary-session continuation'
+      ? 'Stateful continuation'
       : zhHant
         ? '同會話增量續接'
         : '同会话增量续接';
     const statefulBadgeText = en ? 'Saves quota' : zhHant ? '省額' : '省额';
     const statefulHint = en
-      ? 'Reuses a temporary Robin session on append-only turns to save quota with zero web history (on by default); auto cold-rotates on drift, expiry, failover, or <=10% 5h quota. Turning it off sends the full context every turn.'
+      ? 'Reuse a matching remote conversation. When off, every turn sends the full context.'
       : zhHant
-        ? '前綴與歷史嚴格只追加時復用無痕會話以命中熱快取省額（預設開啟），不留網頁紀錄；漂移、過期、切號或 5h ≤ 10% 時自動冷重建。關閉後每輪均按完整上下文冷啟動。'
-        : '前缀与历史严格只追加时复用无痕会话以命中热缓存省额（默认开启），不留网页记录；漂移、过期、切号或 5h ≤ 10% 时自动冷重建。关闭后每轮均按完整上下文冷启动。';
+        ? '歷史匹配時只傳送新增內容，關閉後每輪傳送完整上下文。'
+        : '历史匹配时只发送新增内容，关闭后每轮发送完整上下文。';
     const telemetryTitle = en
       ? 'Local quota delta telemetry'
       : zhHant
@@ -178,7 +177,12 @@ export const modelSettingsPanel: WebUiPanel = {
       applyBtn,
     );
 
-    ctx.root.append(headerRow, routeNote, tierNotice, manualRouteBar, switches, historyMediaBox, formatDetails, info, mirror, fields, actions, advanced);
+    const pricing=ui.h('details','ggw-details');
+    pricing.append(ui.h('summary',null,en?'Pricing & route details':zhHant?'計價與路由詳情':'计价与路由详情'),headerRow,routeNote,formatDetails,info,fields,actions,advanced);
+    const settings=ui.h('details','ggw-details');
+    settings.append(ui.h('summary',null,en?'Continuation, telemetry & usage':zhHant?'續接、統計與用量':'续接、统计与用量'),mirror);
+    const session=sessionPanel(ctx);
+    ctx.root.append(session.root,tierNotice,manualRouteBar,switches,historyMediaBox,settings,pricing);
 
     let state: ModelSettings | undefined;
     let fingerprint = '';
@@ -367,23 +371,6 @@ export const modelSettingsPanel: WebUiPanel = {
       }
     }
 
-    function syncHostModelInput(nextModel: string) {
-      const { hostModelInput } = findHostControls();
-      if (!hostModelInput || hostModelInput.value.trim() === nextModel) return;
-      syncingHostModel = true;
-      try {
-        const valueSetter = typeof HTMLInputElement !== 'undefined'
-          ? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-          : undefined;
-        if (valueSetter) valueSetter.call(hostModelInput, nextModel);
-        else hostModelInput.value = nextModel;
-        hostModelInput.dispatchEvent(new Event('input', { bubbles: true }));
-        hostModelInput.dispatchEvent(new Event('change', { bubbles: true }));
-      } finally {
-        syncingHostModel = false;
-      }
-    }
-
     function bindHostControls() {
       const { modelFoldBody, hostImageSwitch, hostModelInput } = findHostControls();
       enhanceHostModelBlock(modelFoldBody);
@@ -477,40 +464,17 @@ export const modelSettingsPanel: WebUiPanel = {
     }
 
     function renderManualRoute(next: ModelSettings) {
-      const r = next.robinRoute;
-      const mode1Missing = next.protocol === 'robin'
-        && Boolean(
-          (Array.isArray(r?.officialModeCategories) && !r.officialModeCategories.includes(1))
-          || (!Array.isArray(r?.officialModeCategories) && r?.contextHint?.tier === 'free'),
-        );
-      if (!mode1Missing) {
-        manualRouteText.textContent = '';
-        manualRouteBar.hidden = true;
-        return;
-      }
-      const normalized = next.model.trim().replace(/^(?:models\/)?(?:google\/)?/, '').toLowerCase();
-      const usingHydrogen = normalized === 'gemini-4-hydrogen' || normalized === 'gemini-robin-fast';
-      if (usingHydrogen) {
-        manualRouteText.textContent = en
-          ? `Currently using ${normalized} (requests mode 1 / 4 Hydrogen; actual routing and thinking depth depend on upstream policy).`
-          : zhHant
-            ? `目前已填入 ${normalized}（將依 mode 1 請求 4 Hydrogen；實際路由與思考深度取決於上游策略）。`
-            : `当前已填入 ${normalized}（将按 mode 1 请求 4 Hydrogen；实际路由与思考深度以上游策略为准）。`;
-        fillHydrogenBtn.textContent = en ? 'Applied' : '已填入';
-        fillHydrogenBtn.disabled = true;
-      } else {
-        manualRouteText.textContent = en
-          ? '4 Hydrogen (mode 1) is not in this account\'s official list; you can fill gemini-4-hydrogen manually to try it (actual routing depends on upstream policy).'
-          : zhHant
-            ? '目前帳號下發列表未包含 4 Hydrogen（mode 1）；如需嘗試呼叫，可一鍵或手動填入 gemini-4-hydrogen（實際路由以上游當下策略為準）。'
-            : '当前账号下发列表未包含 4 Hydrogen（mode 1）；如需尝试调用，可一键或手动填入 gemini-4-hydrogen（实际路由以上游当下策略为准）。';
-        fillHydrogenBtn.textContent = en ? 'Use gemini-4-hydrogen' : '填入 gemini-4-hydrogen';
-        fillHydrogenBtn.disabled = false;
-      }
-      manualRouteBar.hidden = false;
+      const legacy = /^(?:models\/)?gemini-(?:4-hydrogen|hydrogen|robin-fast)$/i.test(next.model);
+      manualRouteBar.hidden = next.protocol !== 'robin' || !legacy;
+      manualRouteText.textContent = en
+        ? 'Hydrogen is preferred across accounts. If unavailable, an authorized Helium route may be used.'
+        : zhHant
+          ? '優先尋找有權使用 Hydrogen 的帳號。找不到時，僅允許改用目錄已授權的 Helium。'
+          : '优先寻找有权使用 Hydrogen 的账号。找不到时，仅允许改用目录已授权的 Helium。';
     }
 
     function paint(next: ModelSettings, opts?: { skipPricingFields?: boolean }) {
+      if (next.session) session.sync(next.session);
       state = next;
       bindHostControls();
       const imageSetting = next.inputs.find(item => item.kind === 'image');
@@ -657,6 +621,8 @@ export const modelSettingsPanel: WebUiPanel = {
               : (en ? 'All attachments are disabled; enabling this restores automatic attachments' : '全部附件已关闭；开启此项将恢复自动附件');
 
         const wrapper = ui.field(inputLabels[setting.kind], toggle);
+        const icons={image:'nori-peaks',audio:'nori-waveform',video:'nori-film',file:'nori-paper'} as const;
+        wrapper.prepend(svgIcon(ctx.root.ownerDocument,icons[setting.kind],16));
         wrapper.classList.add('connection-toggle');
         wrapper.title = title;
         toggle.addEventListener('change', () => void saveSwitch('input-save', toggle, { kind: setting.kind }), { signal: ctx.signal });
@@ -969,35 +935,6 @@ export const modelSettingsPanel: WebUiPanel = {
         });
       } finally {
         refreshBtn.disabled = false;
-      }
-    }
-
-    async function applyManualModel(targetModel: string) {
-      if (!state || ctx.signal.aborted) return;
-      fillHydrogenBtn.disabled = true;
-      status.classList.remove('bad');
-      try {
-        syncHostModelInput(targetModel);
-        await runMutation(async (seq) => {
-          const next = await ctx.invoke<ModelSettings>('model-select', [{ name, model: targetModel }]);
-          if (ctx.signal.aborted) return;
-          state = next;
-          if (seq === mutationSeq) {
-            fingerprint = '';
-            pricingFingerprint = '';
-            paint(next, { skipPricingFields: jsonDirty || rateDirty });
-            status.textContent = en
-              ? `Filled ${targetModel} (click Save below if editing connection).`
-              : zhHant
-                ? `已填入 ${targetModel}（若在編輯頁，請同步確認頁面底部「儲存」）。`
-                : `已填入 ${targetModel}（若在编辑页，请同步确认页面底部「保存」）。`;
-            status.classList.remove('bad');
-          }
-        }, () => {
-          if (state) renderManualRoute(state);
-        });
-      } finally {
-        if (state) renderManualRoute(state);
       }
     }
 

@@ -151,6 +151,16 @@ export function isPermanentOAuthFailure(detail?: string): boolean {
 }
 
 const ROBIN_STATUS_TTL_MS = 5 * 60_000;
+
+function waitForDirectory<T>(request: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return request;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve,reject)=>{
+    const cancel=()=>reject(signal.reason);
+    signal.addEventListener('abort',cancel,{once:true});
+    request.then(resolve,reject).finally(()=>signal.removeEventListener('abort',cancel));
+  });
+}
 const ROBIN_SELECTION_STATUS_TIMEOUT_MS = 3_000;
 const ROBIN_SELECTION_RECHECK_MS = 30_000;
 const ROBIN_QUOTA_DOWNGRADE_REASONS = new Set([2, 3, 6]);
@@ -195,6 +205,7 @@ export class GatewayControl {
   readonly oauthDir: string;
   readonly auth: DesktopOAuth;
   private readonly accountRuntime = new Map<string, AccountRuntimeState>();
+  private readonly directories = new Map<string, { scope: string; request?: Promise<RobinUserStatus | null>; updated?: number; failed?: boolean }>();
   private readonly selectionProbes = new Map<string, { at: number; promise: Promise<void>; denied?: boolean }>();
   private readonly observedRouting = new Map<string, RecordedRobinRouting>();
   // Preferences from delivered generations are separate from auth, terms, and rate-limit cooldowns.
@@ -399,6 +410,7 @@ export class GatewayControl {
 
   clearRobinCache(): void {
     this.accountRuntime.clear();
+    this.directories.clear();
     this.selectionProbes.clear();
     this.observedRouting.clear();
     this.deliveredRoutes.clear();
@@ -407,6 +419,7 @@ export class GatewayControl {
 
   removeAccountState(accountId: string): void {
     this.accountRuntime.delete(accountId);
+    this.directories.delete(accountId);
     this.selectionProbes.delete(accountId);
     for (const [model, route] of this.deliveredRoutes) {
       route.changedUntil.delete(accountId);
@@ -811,6 +824,54 @@ export class GatewayControl {
 
   // A number is a mode from this account's current catalog. null indicates an
   // unavailable model. An absent catalog leaves the route unknown.
+  catalogDiagnostics() {
+    return this.auth.listAccounts().map(({ id }, index) => {
+      const cached = this.accountRuntime.get(id)?.userStatus;
+      const record = this.directories.get(id);
+      const plan=this.getAccountRuntime(id).plan;
+      return { account: index + 1, plan:plan && /^(free|plus|pro|ultra)$/i.test(plan)?plan:undefined,
+        updated: record?.updated, state: record?.failed ? 'failed'
+        : !cached ? 'unknown' : cached.expiresAt <= Date.now() ? 'expired' : cached.value.modes.length ? 'fresh' : 'empty',
+        modes: cached?.value.modes.map(m => ({ mode: m.modeCategory, entitled: m.entitled !== false,
+          name: knownRobinModel(m.modelId) ? canonicalRobinModelId(m.modelId) : 'other' })) };
+    });
+  }
+
+  async refreshDirectories(entry: LLMProviderEntry, host: Pick<ProviderHost, 'secret'>, ids: string[], force: boolean, signal?: AbortSignal) {
+    const result = new Map<string,RobinUserStatus>();
+    const todo = [...new Set(ids)];
+    await Promise.all(Array.from({length: Math.min(3,todo.length)}, async () => {
+      while (todo.length) {
+        signal?.throwIfAborted();
+        const id = todo.shift()!;
+        const status = await this.queryUserStatus(entry,host,signal,force,id).catch(() => null);
+        if (status) result.set(id,status);
+      }
+    }));
+    signal?.throwIfAborted();
+    return result;
+  }
+
+  effectiveModel(model: string, id: string): string {
+    if (canonicalRobinModelId(model) !== 'gemini-4-hydrogen') return model;
+    const cached = this.accountRuntime.get(id)?.userStatus;
+    return cached && cached.expiresAt > Date.now()
+      && !cached.value.modes.some(m => canonicalRobinModelId(m.modelId) === 'gemini-4-hydrogen')
+      && typeof this.strictCatalogMode('gemini-helium',id) === 'number' ? 'gemini-helium' : model;
+  }
+
+  async selectCatalogAccounts(entry: LLMProviderEntry, host: Pick<ProviderHost,'secret'>, model: string, signal?: AbortSignal) {
+    const ids = this.pickAccountOrder(configuration(entry).accountRouting, model).filter(id =>
+      this.auth.listAccounts().some(a => a.id === id && a.termsStatus !== 'required')
+      && !this.isAccountCoolingDown(id) && !this.getAccountRuntime(id).authInvalid);
+    const live = await this.refreshDirectories(entry,host,ids,false,signal);
+    const exact = ids.filter(id => live.has(id) && typeof this.strictCatalogMode(model,id) === 'number');
+    if (exact.length) return exact;
+    const migrated = ids.filter(id => live.has(id) && this.effectiveModel(model,id) !== model);
+    if (migrated.length) return migrated;
+    throw new GatewayError(409,'model selection',{detail:'No fresh authorized Robin model. Refresh the account catalogs.'});
+  }
+
   strictCatalogMode(model: string, accountId: string): number | null | undefined {
     const runtime = this.accountRuntime.get(accountId);
     const now = Date.now();
@@ -986,7 +1047,7 @@ export class GatewayControl {
   getCachedAccountInfo(accountId?: string): { plan?: string; userTier?: string; userStatus?: RobinUserStatus } {
     const resolvedId = accountId ?? this.auth.primaryAccountId();
     const primaryRt = resolvedId ? this.accountRuntime.get(resolvedId) : undefined;
-    let userStatus = primaryRt?.userStatus?.value;
+    let userStatus = primaryRt?.userStatus && primaryRt.userStatus.expiresAt > Date.now() ? primaryRt.userStatus.value : undefined;
     let plan = primaryRt?.plan?.plan;
     let userTier = primaryRt?.plan?.userTier;
     if (!plan && resolvedId && this.isAccountUltra(resolvedId)) {
@@ -995,7 +1056,6 @@ export class GatewayControl {
     }
     if (!accountId && (!userStatus || !plan)) {
       for (const rt of this.accountRuntime.values()) {
-        if (!userStatus && rt.userStatus?.value) userStatus = rt.userStatus.value;
         if (!plan && rt.plan?.plan) plan = rt.plan.plan;
         if (!userTier && rt.plan?.userTier) userTier = rt.plan.userTier;
       }
@@ -1017,14 +1077,7 @@ export class GatewayControl {
       if (mode === null) throw new GatewayError(400, 'model selection', { detail: 'Requested model unavailable on the selected Robin account' });
       return mode;
     }
-    const primaryStatus = resolvedId ? this.accountRuntime.get(resolvedId)?.userStatus?.value : undefined;
-    const direct = primaryStatus?.modes.find(mode => mode.modelId.toLowerCase() === id);
-    if (direct) return direct.modeCategory;
-    for (const rt of this.accountRuntime.values()) {
-      const match = rt.userStatus?.value.modes.find(mode => mode.modelId.toLowerCase() === id);
-      if (match) return match.modeCategory;
-    }
-    return undefined;
+    return resolvedId ? this.strictCatalogMode(this.effectiveModel(id,resolvedId),resolvedId) ?? undefined : undefined;
   }
 
   async queryUserStatus(
@@ -1043,22 +1096,36 @@ export class GatewayControl {
     if (!resolvedId) return null;
     const rt = this.ensureRuntime(resolvedId);
     const now = Date.now();
+    const scope = JSON.stringify([config.baseUrl, config.proxyUrl, config.oauthProfile]);
+    const previous = this.directories.get(resolvedId);
+    if (previous && previous.scope !== scope) rt.userStatus = undefined;
+    signal?.throwIfAborted();
+    if (previous?.scope === scope && previous.request) return waitForDirectory(previous.request,signal);
     if (!force && rt.userStatus && rt.userStatus.expiresAt > now) {
       return rt.userStatus.value;
     }
+    const record = { scope, updated: previous?.scope === scope ? previous.updated : undefined, failed: false,
+      request: undefined as Promise<RobinUserStatus | null> | undefined };
+    this.directories.set(resolvedId, record);
+    const deadline=AbortSignal.timeout(12_000);
+    const load = async (): Promise<RobinUserStatus | null> => {
     const baseHeaders = resolveHeaders(entry, host, false);
     const h2Connector = createHttp2Connector(config.proxyUrl);
     for (let attempt = 0; attempt < 2; attempt++) {
       const headers = new Headers(baseHeaders);
       const token = await this.auth.accessTokenFor(resolvedId, attempt === 1);
+      deadline.throwIfAborted();
       headers.set(config.authHeader ?? 'Authorization', `${config.authPrefix ?? 'Bearer '}${token}`);
       try {
         const status = await queryRobinUserStatus({
           baseUrl: config.baseUrl,
           headers,
-          signal,
+          signal:deadline,
           connectHttp2: h2Connector,
         });
+        deadline.throwIfAborted();
+        if (this.directories.get(resolvedId) !== record || this.accountRuntime.get(resolvedId) !== rt) return null;
+        record.updated = Date.now();
         rt.userStatus = { value: status, expiresAt: Date.now() + ROBIN_STATUS_TTL_MS };
         if (!rt.plan?.plan) {
           const inferred = inferRobinPlanFromPolicy(status.policy);
@@ -1066,13 +1133,20 @@ export class GatewayControl {
         }
         return status;
       } catch (error) {
-        if (error instanceof GatewayError && error.status === 401 && attempt === 0 && !signal?.aborted) {
+        if (error instanceof GatewayError && error.status === 401 && attempt === 0 && !deadline.aborted) {
           continue;
         }
         throw error;
       }
     }
     return null;
+    };
+    record.request = waitForDirectory(load(),deadline).catch(error => {
+      record.failed = true;
+      if (this.directories.get(resolvedId) === record && rt.userStatus) rt.userStatus.expiresAt = 0;
+      throw error;
+    }).finally(() => { record.request = undefined; });
+    return waitForDirectory(record.request,signal);
   }
 
   async queryQuota(

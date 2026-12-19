@@ -60,7 +60,7 @@
 - **统一许可**：[《樱夜来信》图标使用许可协议 1.0](./assets/icons/nori/LICENSE.txt)（`LicenseRef-Unnori-Icons-1.0`）。允许非商业使用、修改和再分发；**署名与鸣谢完全自愿，禁止商用，禁止投喂生成式 AI**。此前已授予的权利不受影响。
 - **适用范围**：涵盖 `assets/icons/nori/` 下的双尺寸 SVG 原稿、渲染图，以及 `src/webui/icons-data.ts` 中的 `NORI_ICONS` 和 `dist/` 内对应的编译路径数据。
 - **渲染方式**：纯路径数组经 `document.createElementNS` + `currentColor` 零外网渲染（`≤ 18px` 自动选用 `-mini` 光学稿，`> 18px` 选用标准稿）。
-- **本包收录图标**：`nori-calendar`、`nori-caret-left`、`nori-caret-right`、`nori-countdown`、`nori-petal-refresh`、`nori-star-warning`、`nori-trend`
+- **本包收录图标**：`nori-calendar`、`nori-caret-left`、`nori-caret-right`、`nori-clip`、`nori-countdown`、`nori-film`、`nori-heart-lock`、`nori-leaf`、`nori-note-copy`、`nori-paper`、`nori-paper-plane`、`nori-peaks`、`nori-petal-refresh`、`nori-shooting-star`、`nori-star-clock`、`nori-star-warning`、`nori-trend`、`nori-user-plus`、`nori-waveform`
 
 ---
 
@@ -87,4 +87,4 @@ Source code in this repository follows its MIT package license (`package.json` /
 4. **Bundled Vector Icons — Unnori Hand-Drawn "Sakura Night Letters" (`assets/icons/nori/`, Separate from MIT Source Code)**:
    - The [Sakura Night Letters Icon License 1.0](./assets/icons/nori/LICENSE.txt) (`LicenseRef-Unnori-Icons-1.0`) covers both SVG sizes by **Unnori Studio (云纪 & 云洄)**, rendered images, and the compiled paths in `src/webui/icons-data.ts` and `dist/`.
    - Non-commercial use, modification and redistribution are permitted. **Credit is optional. Commercial use and supplying artwork to generative AI are prohibited.** Previously granted rights remain in effect.
-   - **Bundled subset**: `nori-calendar`, `nori-caret-left`, `nori-caret-right`, `nori-countdown`, `nori-petal-refresh`, `nori-star-warning`, `nori-trend` (zero third-party Phosphor fallback icons).
+   - **Bundled subset**: `nori-calendar`, `nori-caret-left`, `nori-caret-right`, `nori-clip`, `nori-countdown`, `nori-film`, `nori-heart-lock`, `nori-leaf`, `nori-note-copy`, `nori-paper`, `nori-paper-plane`, `nori-peaks`, `nori-petal-refresh`, `nori-shooting-star`, `nori-star-clock`, `nori-star-warning`, `nori-trend`, `nori-user-plus`, `nori-waveform` (zero third-party Phosphor fallback icons).

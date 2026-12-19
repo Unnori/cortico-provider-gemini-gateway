@@ -8,6 +8,7 @@ import {
   decodeGrpcUsageInfo,
   decodeProcessQueryFrame,
   decodeRobinUserStatus,
+  deleteRobinConversation,
   detectRobinImageMime,
   encodeRobinAttachments,
   encodeRobinImageAttachments,
@@ -48,6 +49,36 @@ function parseClientGenerate(wire: Buffer) {
   const wrapper = parseProtobuf(initial.find(f => f.number === 1001)!.payload);
   return parseProtobuf(wrapper.find(f => f.number === 1)!.payload);
 }
+
+it('native private keeps the ephemeral flag but omits the compatibility hint',()=>{
+  const fields=parseClientGenerate(buildProcessQueryWire({model:'gemini-neon',userText:'test',temporaryChat:true,nativeTemporary:true}));
+  expect(fields.find(f=>f.number===31)?.raw).toEqual(varintField(31,1));
+  expect(fields.some(f=>f.number===26)).toBe(false);
+});
+
+it('accepts only official cleanup with HTTP 200 and explicit gRPC success',async()=>{
+  const server=http2.createServer();
+  const replies=[{':status':200},{':status':403,'grpc-status':'0'},{':status':200,'grpc-status':'7'},{':status':200,'grpc-status':'0'}];
+  const paths:string[]=[];
+  server.on('stream',(stream,headers)=>{
+    paths.push(String(headers[':path']));
+    stream.on('error',()=>{});
+    stream.resume();
+    stream.respond(replies.shift()!);
+    stream.end();
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=(server.address() as {port:number}).port;
+  const opts={baseUrl:'https://robinfrontend-pa.googleapis.com',headers:new Headers(),
+    connectHttp2:async()=>http2.connect(`http://127.0.0.1:${port}`)};
+  try {
+    await expect(deleteRobinConversation({...opts,baseUrl:'https://example.invalid'},'c_local')).rejects.toThrow();
+    await expect(deleteRobinConversation(opts,'../invalid')).rejects.toThrow();
+    for(let i=0;i<3;i++) await expect(deleteRobinConversation(opts,'c_local')).rejects.toThrow();
+    await deleteRobinConversation(opts,'c_local');
+    expect(paths).toEqual(Array(4).fill('/assistant.mobile.robin.RobinService/DeleteConversation'));
+  } finally {await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
 
 function encodeFloat32Field(fieldNumber: number, value: number): Buffer {
   const key = Buffer.from([(fieldNumber << 3) | 5]);

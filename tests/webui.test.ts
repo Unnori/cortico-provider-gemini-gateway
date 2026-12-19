@@ -139,7 +139,7 @@ describe('gateway WebUI browser OAuth, persistence, direct call, and quota panel
       });
 
       // 0. Panel layout omits redundant manual endpoint block and replaces bare pricing with model-settings.
-      expect(ui.panels?.map(p => p.id)).toEqual(['gateway', 'auth', 'quota', 'model', 'model-settings', 'protocol']);
+      expect(ui.panels?.map(p => p.id)).toEqual(['auth', 'quota', 'model', 'model-settings', 'protocol']);
 
       // 1. Gateway state auto-initializes Robin draft defaults + oauthProfile.
       const gatewayState = await ui.invoke!('gateway', 'state', [{ name: 'draft' }]) as GatewayPanelState;
@@ -147,7 +147,16 @@ describe('gateway WebUI browser OAuth, persistence, direct call, and quota panel
       expect(gatewayState.authMode).toBe('oauth');
       expect(gatewayState.generationEndpoint).toBe(ROBIN_GRPC_PROCESS_QUERY);
       expect(gatewayState.quotaEndpoint).toBe(ROBIN_GRPC_GET_USAGE_INFO);
-      expect(currentEntry.spec?.model).toBe('gemini-2.5-pro');
+      expect(currentEntry.spec?.model).toBe('gemini-neon');
+      expect(currentEntry.options?.robinSessionMode).toBe('fast');
+      const update=(patch:Record<string,unknown>)=>ui.invoke!('model-settings','session-update',[{name:'draft',...patch}]);
+      await update({robinSessionMode:'native',robinIdleMinutes:25,robinGzip:true});
+      expect(currentEntry.options).toMatchObject({temporaryChat:true,robinGzip:true});
+      await expect(update({robinIdleMinutes:75})).rejects.toThrow();
+      expect(currentEntry.options?.robinIdleMinutes).toBe(25);
+      for (const preset of ['official','robin']) await ui.invoke!('auth','connection:apply-preset',[{name:'draft',preset}]);
+      expect(currentEntry.options).toMatchObject({robinSessionMode:'native',temporaryChat:true,robinIdleMinutes:25});
+      await update({robinSessionMode:'fast',robinIdleMinutes:10,robinGzip:false});
       expect(typeof currentEntry.options?.oauthProfile).toBe('string');
 
       // 1a. Long-writing grace is process-local, defaults off, and is not persisted.

@@ -167,6 +167,9 @@ export function detectRobinRoutingMismatch(input: RobinDowngradeCheckInput): str
 }
 
 const ROBIN_CANONICAL_MODEL_ALIASES: Readonly<Record<string, string>> = {
+  'gemini-neon': 'gemini-4-neon',
+  'gemini-carbon': 'gemini-4-carbon',
+  'gemini-hydrogen': 'gemini-4-hydrogen',
   'gemini-robin-pro': 'gemini-4-neon',
   'gemini-robin-fast': 'gemini-4-hydrogen',
   'gemini-robin-flash-lite': 'gemini-3.5-flash-lite',
@@ -181,7 +184,7 @@ export function canonicalRobinModelId(model: string): string {
 // These aliases have an explicit mapping in resolveRobinMode. Other model IDs must
 // come from the upstream catalog before strict routing can encode them.
 export function knownRobinModel(model: string): boolean {
-  return /^gemini-(?:4-(?:carbon|neon|hydrogen|argon)|robin-(?:pro|fast|flash-lite)|3\.5-flash-lite|flash-lite)$/i.test(geminiModelId(model));
+  return /^gemini-(?:helium|4-(?:carbon|neon|hydrogen|argon)|3\.5-flash-lite)$/i.test(canonicalRobinModelId(model));
 }
 
 export function checkStrictRobinRoute(input: RobinDowngradeCheckInput): 'confirmed' | 'unconfirmed' | 'different' {
@@ -195,11 +198,13 @@ export function checkStrictRobinRoute(input: RobinDowngradeCheckInput): 'confirm
   // Named models and dynamic catalog models must agree with any explicit known attribution.
   const expected = canonicalRobinModelId(input.requestedModel).replace(/^gemini-/, '');
   if (label === 'legacy' && expected !== 'legacy') return 'different';
-  if (label && label !== expected && /^(?:\d+(?:\.\d+)?)-(?:neon|hydrogen|carbon|argon|pro|flash(?:-lite)?)$/.test(label)) {
+  const named = canonicalRobinModelId(`gemini-${label}`).replace(/^gemini-/, '');
+  if (label === 'auto-model-selection') return expected === 'auto' ? 'confirmed' : 'different';
+  if (label && named !== expected && /^(?:\d+(?:\.\d+)?-)?(?:neon|helium|hydrogen|carbon|argon|pro|flash(?:-lite)?)$/.test(label)) {
     return 'different';
   }
-  if (requested !== undefined && resolved !== undefined) return resolved === requested ? 'confirmed' : 'different';
-  return label && label === expected ? 'confirmed' : 'unconfirmed';
+  if (requested !== undefined && resolved !== undefined && resolved !== requested) return 'different';
+  return label && named === expected ? 'confirmed' : 'unconfirmed';
 }
 
 /** Backwards-compatible alias for `detectRobinRoutingMismatch`. */
@@ -375,7 +380,7 @@ export function buildRobinRouteSummary(opts: {
   const resolved = resolveRobinMode(model, thinking ?? true, reasoningEffort, overrideModeCategory);
   const ultraOnly = isUltraOnlyRobinModel(model, resolved.modeCategory);
   const official = userStatus?.modes.find(m =>
-    m.entitled !== false && (m.modelId === geminiModelId(model) || m.modeCategory === resolved.modeCategory),
+    m.entitled !== false && canonicalRobinModelId(m.modelId) === canonicalRobinModelId(model),
   );
   const officialModeCategories = userStatus
     ? [...new Set(userStatus.modes.filter(m => m.entitled !== false).map(m => m.modeCategory))]

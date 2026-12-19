@@ -43,6 +43,53 @@ afterEach(() => {
 });
 
 describe('strict account-local Robin mode selection', () => {
+  it('limits four-account fanout, prefers an exact name, and migrates only if exact is gone',async()=>{
+    const ids=['A','B','C','D'];
+    const ctrl=setup(ids);
+    let active=0,peak=0,exact=true;
+    const read=vi.spyOn(robin,'queryRobinUserStatus').mockImplementation(async opts=>{
+      peak=Math.max(++active,peak);
+      await Promise.resolve();
+      active--;
+      const result=status(1,true);
+      result.modes[0].modelId=exact && opts.headers.get('Authorization')==='Bearer D'?'gemini-4-hydrogen':'gemini-helium';
+      return result;
+    });
+    await ctrl.refreshDirectories(entry,host,ids,true);
+    expect(peak).toBe(3);
+    expect(await ctrl.selectCatalogAccounts(entry,host,'gemini-4-hydrogen')).toEqual(['D']);
+    expect(read).toHaveBeenCalledTimes(4);
+    exact=false;
+    await ctrl.refreshDirectories(entry,host,ids,true);
+    expect(await ctrl.selectCatalogAccounts(entry,host,'gemini-4-hydrogen')).toHaveLength(4);
+    await expect(ctrl.selectCatalogAccounts(entry,host,'gemini-unknown')).rejects.toThrow(/409/);
+  });
+  it('cancels a waiter without destroying another caller’s directory refresh',async()=>{
+    const ctrl=setup(['A']);
+    const reply=Promise.withResolvers<robin.RobinUserStatus>();
+    const read=vi.spyOn(robin,'queryRobinUserStatus').mockReturnValue(reply.promise);
+    const abort=new AbortController();
+    const first=ctrl.queryUserStatus(entry,host,abort.signal,true,'A');
+    const other=ctrl.queryUserStatus(entry,host,undefined,true,'A');
+    abort.abort();
+    await expect(first).rejects.toThrow();
+    reply.resolve(status(3,true));
+    expect((await other)?.modes[0].modeCategory).toBe(3);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it('expires failed catalogs and excludes untrusted model and identity fields from diagnostics',async()=>{
+    const ctrl=setup(['private-account']);
+    const source=status(3,true);
+    source.modes.push({...source.modes[0],modelId:'private-model',title:'private-title'});
+    const read=vi.spyOn(robin,'queryRobinUserStatus').mockResolvedValueOnce(source).mockRejectedValue(Error('private-error'));
+    await ctrl.queryUserStatus(entry,host,undefined,true,'private-account');
+    expect(ctrl.strictCatalogMode(neon,'private-account')).toBe(3);
+    await ctrl.refreshDirectories(entry,host,['private-account'],true);
+    expect(ctrl.strictCatalogMode(neon,'private-account')).toBeUndefined();
+    expect(ctrl.catalogDiagnostics()[0].state).toBe('failed');
+    expect(JSON.stringify(ctrl.catalogDiagnostics())).not.toContain('private-');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
   it('labels a catalog-only wire response as lacking entitlement evidence', () => {
     const row = Buffer.concat([robin.stringField(3, '4 Neon'), robin.varintField(23, 3)]);
     const decoded = robin.decodeRobinUserStatus(robin.lengthDelimited(17, row));
@@ -73,7 +120,7 @@ describe('strict account-local Robin mode selection', () => {
     expect(ctrl.resolveDiscoveredModeCategory(neon, 'primary', true)).toBeUndefined();
     expect(robin.resolveRobinMode(neon, true, 'high', ctrl.resolveDiscoveredModeCategory(neon, 'primary', true)))
       .toEqual({ modeCategory: 3, thinkingLevel: 2, smartModelSelection: false });
-    expect(ctrl.resolveDiscoveredModeCategory(neon, 'primary')).toBe(12);
+    expect(ctrl.resolveDiscoveredModeCategory(neon, 'primary')).toBeUndefined();
     await expect(ctrl.pickStrictRobinAccounts(entry, host, 'failover', 'gemini-no-such-model')).rejects.toThrow(/No suitable/);
     expect(read).toHaveBeenCalledTimes(2);
   });

@@ -39,7 +39,20 @@ export interface InputCapabilities extends ModelInputs {
   accepts: Record<string, boolean>;
 }
 
+export interface SessionView {
+  available: boolean;
+  mode?: import('../options.ts').RobinSessionMode;
+  minutes?: number;
+  pool?: boolean;
+  gzip?: boolean;
+  diagnostics?: {
+    recent?: {model:string;attribution?:string;totalMs:number;firstBodyMs?:number;verification:string;migrated?:boolean};
+    cleanup?: {pending:number;failed:number;uncertain:number;blocked:boolean;lastSuccess?:number};
+  };
+}
+
 export interface ModelSettings extends ModelInputs {
+  session?: SessionView;
   configuredContextWindow?: number | null;
   automatic: boolean;
   mirrorSubscriptionSpend: boolean | null;
