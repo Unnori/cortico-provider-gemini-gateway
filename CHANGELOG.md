@@ -1,12 +1,16 @@
 # Changelog
 
-## 0.4.0 · Local candidate / 本地候选
+## 0.4.0 · Robin 会话模式与抢占续接 / Robin session modes and interrupted replies
 
-- 新建 Robin 端点默认高速会话。普通会话可能进入 Gemini 历史，默认闲置 10 分钟后用原账号申请删除。旧配置保留原隐私选择。
-- 五区设置面板加入三种会话模式、清理重试和脱敏诊断。按账号核对模型目录，优先精确匹配，支持旧 Hydrogen 单向迁移 Helium。
-- 正文按路由证据放行，工具等待最终确认。原生生成支持连接复用和可选分帧压缩。
+- **升级提示**：已有 Robin 端点保留原隐私设置。新建端点默认使用「高速会话」，对话可能出现在 Gemini 历史中，回答也可能受账号记忆和个性化设置影响。需要临时会话时，请在首次发送前选择「无痕兼容」或「原生无痕」。
+- **高速会话**：默认闲置 10 分钟后用原账号申请删除，可调至 5–60 分钟。收到会话标识就登记清理。面板分别提示提前取消、标识未确认和删除失败，支持手动重试删除。
+- **修复增量续接**：自 0.2.16 起，新消息打断回复可能导致下一轮重传完整上下文。现在保留上一次成功的回答分支，下轮核对历史后再续接。
+- 设置面板分为五区，连接配置可折叠。模型目录按账号刷新，优先精确匹配，旧 Hydrogen 可迁移至 Helium。正文在模型与思考等级核对后开始输出，工具调用等待最终确认。支持 HTTP/2 连接复用和可选 gzip 压缩。
 
-New Robin endpoints use Fast mode. Regular conversations may appear in Gemini history until cleanup (10 idle minutes by default). Existing privacy choices are preserved. The five-section editor adds session modes, cleanup retry and redacted diagnostics. Routing checks each account, prefers exact names and supports Hydrogen → Helium migration. Text streams after verification; calls require final confirmation. Native generation supports HTTP/2 reuse and optional per-frame gzip.
+- **Upgrading:** Existing Robin endpoints keep their privacy settings. New endpoints default to Fast. Chats may appear in Gemini history, and account memory or personalization may influence replies. For temporary chats, choose Private · compatible or Private · native before sending your first message.
+- **Fast mode:** The gateway records conversation IDs as they arrive and requests deletion through the original account after 10 idle minutes (adjustable from 5 to 60). The panel distinguishes early cancellations, unconfirmed IDs and failed deletions. You can retry failed deletions manually.
+- **Fixed:** Since 0.2.16, interrupting a reply could force the next turn to resend the entire conversation. The gateway now keeps the last successful branch and checks local history before resuming.
+- The five-section editor includes collapsible connection settings. Account catalogs refresh independently. Exact matches take priority over Hydrogen → Helium migration. By default, text streams after model and reasoning checks; tools wait for final confirmation. Robin supports HTTP/2 reuse and optional gzip.
 
 ## 0.3.2 · 0.3.1_bugfix
 

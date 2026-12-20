@@ -1222,9 +1222,15 @@
 .ggw-modes label:not(:has(:checked)) svg,.ggw-input-switches svg,.ggw-history-media-title svg {
   color:color-mix(in srgb,var(--accent) 72%,var(--ink));
 }
-.ggw-history-media-title svg,.ggw-panel button svg { vertical-align:middle; margin-inline-end:5px; }
+.ggw-history-media-title svg { vertical-align:middle; margin-inline-end:5px; }
 .ggw-history-media-title { display:flex; align-items:center; }
 .ggw-session-msg:empty { display:none; }
+.ggw-session > button { justify-self:start; }
+.ggw-session .ggw-cleanup { overflow-wrap:anywhere; }
+.ggw-session .ggw-cleanup[data-state="ok"] { color:var(--ok,var(--ink)); }
+.ggw-session .ggw-cleanup[data-state="uncertain"] { color:var(--warn); }
+.ggw-session .ggw-cleanup[data-state="failed"] { color:var(--warn); font-weight:600; }
+.ggw-session .ggw-cleanup[data-state="blocked"] { color:var(--bad,var(--warn)); }
 .ggw-session-msg,.ggw-session .ggw-problem { color:var(--warn); overflow-wrap:anywhere; }
 .ggw-account-extra { display:grid; gap:8px; }
 .ggw-attachment-limit {

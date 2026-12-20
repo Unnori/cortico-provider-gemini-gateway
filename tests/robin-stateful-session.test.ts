@@ -220,6 +220,74 @@ describe('Robin stateful temporary-session continuation', () => {
     expect(decoded?.completed).toBe(true);
   });
 
+  it.each(['fast','compatible'] as const)('keeps the committed parent across two preemptions in %s',async mode=>{
+    const dir=mkdtempSync(join(tmpdir(),'preempt-'));
+    const removed:string[]=[];
+    const cleanup=new RobinCleanup(dir,async(_,cid)=>{removed.push(cid)},()=>{});
+    let controller=new AbortController();
+    try {
+      await withMockRobinServer((_req,_headers,i)=>{
+        if(i===1 || i===2) {
+          setImmediate(()=>controller.abort(new Error('preempted')));
+          return {keepOpen:true};
+        }
+        return {frames:[encodeRobinResponseFrame({text:'Confirmed',cid:'c_parent',r2:`r_turn_${i}`,rc:`rc_turn_${i}`,
+          attribution:'Used Helium model',resolvedModeCategory:1,level:2,completed:true})]};
+      },async({baseUrl,connectHttp2,requests})=>{
+        const client=new GatewayClient({baseUrl,connectHttp2,protocol:'robin',generationEndpoint:ROBIN_GRPC_PROCESS_QUERY,
+          robinSessionMode:mode,robinCleanup:cleanup,robinStatefulSession:true,
+          auth:{selectAccounts:()=>['a'],accessToken:async()=>'local',accessTokenFor:async()=>'local'}});
+        const provider=new CustomGeminiProvider('robin',client,makeProviderHost() as never,()=>()=>true);
+        const context:ContextRecord[]=[message('user','original register')];
+        const send=(ctx:ContextRecord[])=>provider.respond({model:'gemini-helium',tools:[],input:[]},
+          {sessionId:'main',context:ctx,signal:controller.signal});
+        try {
+          const seed=await send(context);
+          context.push(...responseRecords(seed.response,seed.origin));
+          for(const text of ['first','second']){
+            await expect(send([...context,message('user',text)])).rejects.toThrow();
+            controller=new AbortController();
+          }
+          await send([...context,message('user','merged')]);
+          expect(requests).toHaveLength(4);
+          for(const req of requests.slice(1))expect(req.continuation).toEqual({cid:'c_parent',r2:'r_turn_0',rc:'rc_turn_0'});
+          expect(requests[3].userText).not.toContain('original register');
+          expect(removed).toEqual([]);
+          expect(cleanup.status()).toMatchObject({uncertain:0,pending:mode==='fast'?1:0});
+        } finally {client.stop();await cleanup.stop();}
+        expect(removed).toEqual(mode==='fast'?['c_parent']:[]);
+      });
+    } finally {rmSync(dir,{recursive:true,force:true});}
+  });
+
+  it('registers a decoded CID even when preempted before that frame reaches the consumer',async()=>{
+    const dir=mkdtempSync(join(tmpdir(),'early-cid-'));
+    const removed:string[]=[];
+    const cleanup=new RobinCleanup(dir,async(_,cid)=>{removed.push(cid)},()=>{});
+    const controller=new AbortController();
+    const original=cleanup.lease.bind(cleanup);
+    cleanup.lease=(...args)=>{
+      const lease=original(...args);
+      const observe=lease.observe;
+      lease.observe=cid=>{observe(cid);controller.abort();};
+      return lease;
+    };
+    try {
+      await withMockRobinServer(()=>({frames:[encodeRobinResponseFrame({text:'hidden',cid:'c_early',completed:true})]}),
+        async({baseUrl,connectHttp2,requests})=>{
+          const client=new GatewayClient({baseUrl,connectHttp2,protocol:'robin',generationEndpoint:ROBIN_GRPC_PROCESS_QUERY,
+            robinSessionMode:'fast',robinCleanup:cleanup,auth:{selectAccounts:()=>['a'],accessToken:async()=>'local',accessTokenFor:async()=>'local'}});
+          try {
+            const stream=client.stream({model:'gemini-helium',contents:[{role:'user',parts:[{text:'hello'}]}]},{signal:controller.signal});
+            await expect(stream.next()).rejects.toThrow();
+            expect(requests).toHaveLength(1);
+            expect(cleanup.status()).toMatchObject({pending:1,uncertain:0});
+          } finally {client.stop();await cleanup.stop();}
+          expect(removed).toEqual(['c_early']);
+        });
+    } finally {rmSync(dir,{recursive:true,force:true});}
+  });
+
   it('uses one real h2 session for two fast generations and retires only their verified conversations',async()=>{
     const dir=mkdtempSync(join(tmpdir(),'fast-robin-'));
     const removed:string[]=[];

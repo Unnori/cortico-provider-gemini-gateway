@@ -806,6 +806,7 @@ export class GatewayClient {
       temporaryChat,
       nativeTemporary: policy?.native,
       onDispatch:()=>{if(policy) policy.dispatched=true;},
+      onConversationId: policy?.observe,
       gzip: policy?.gzip,
       ...(session?.plan.mode === 'continue' ? { continuation: session.plan.continuation } : {}),
       signal,
@@ -824,7 +825,6 @@ export class GatewayClient {
     })) {
       signal.throwIfAborted();
       if (frame.conversationId) {
-        policy?.observe?.(frame.conversationId);
         conversations.add(frame.conversationId);
         latestCid = frame.conversationId;
         if (!continuationVerified) {
@@ -1305,6 +1305,7 @@ export class GatewayClient {
           let observed = false;
           let started: number | undefined;
           let status: number | null = null;
+          let upstreamRejected = false;
           let requestId: string | null = null;
           let completed = false;
           let downgradedDetail: string | null = null;
@@ -1336,6 +1337,8 @@ export class GatewayClient {
             sessionPlan=this.robinSessions.plan(sessionDescriptor,sessionAccountKey,effectiveModel,sessionThinkingLevel,{forceCold:true});
           }
           const lease=cleanup?.lease(sessionAccountKey,idle,sessionPlan?.mode==='continue'?sessionPlan.continuation.conversationId:undefined);
+          const callerCancelled = () => options.signal?.aborted === true
+            && signal.reason === options.signal.reason && options.signal.reason?.name !== 'TimeoutError';
           const borrowed=useRobinGrpc && usePool ? this.pool.borrow(createHash('sha256').update(JSON.stringify([
             this.base,proxy,accountId,[...headers.entries()],
           ])).digest('hex'),connector) : undefined;
@@ -1359,7 +1362,10 @@ export class GatewayClient {
               const pending: GeminiChunk[] = [];
               let firstHeldTool: number | undefined;
               for await (const chunk of this.streamGrpcAttempt({...input,model:effectiveModel}, route, headers, signal, conversations, meta => {
-                if (meta.status !== undefined) status = meta.status;
+                if (meta.status !== undefined) {
+                  status = meta.status;
+                  upstreamRejected = status === 401 || status === 403 || status === 429;
+                }
                 if (meta.requestId !== undefined) requestId = meta.requestId;
                 if (!guarded && meta.observed && !strict && !acceptRoutedOutput) observed = true;
                 if (meta.completed) completed = true;
@@ -1418,6 +1424,7 @@ export class GatewayClient {
                   yield { ...chunk, modelVersion: verifiedModel };
                 }
               }
+              signal.throwIfAborted();
               if (statefulEnabled && sessionDescriptor) {
                 if (sessionOutcome) {
                   const outcome = sessionOutcome;
@@ -1446,6 +1453,7 @@ export class GatewayClient {
                       });
                     },
                     invalidate: () => {
+                      if (callerCancelled() && sessionPlan?.mode === 'continue') return;
                       this.robinSessions.invalidate(sessionDescriptor.sessionKey, sessionAccountKey);
                     },
                   });
@@ -1579,7 +1587,10 @@ export class GatewayClient {
                 continue;
               }
             }
-            if (statefulEnabled && sessionDescriptor) {
+            // Cancellation abandons only the speculative turn. Never restore a dropped cursor:
+            // the next plan must still pass all history, identity, ownership and TTL checks.
+            if (statefulEnabled && sessionDescriptor &&
+                !(sessionPlan?.mode === 'continue' && callerCancelled() && error === signal.reason && !lease?.conflict)) {
               this.robinSessions.invalidate(sessionDescriptor.sessionKey, sessionAccountKey);
             }
             if (error instanceof RobinContinuationFallbackError) {
@@ -1688,7 +1699,8 @@ export class GatewayClient {
               if (this.robinSessions.isActiveConversation(cid)) conversations.delete(cid);
             }
             borrowed?.release();
-            lease?.finish();
+            // Only the upstream response counts here, not a locally mapped error status.
+            lease?.finish(policy.dispatched && !upstreamRejected, callerCancelled());
             if (!lease) await this.cleanup(conversations, headers);
             if (started !== undefined) {
               const robinRouting = useRobinGrpc

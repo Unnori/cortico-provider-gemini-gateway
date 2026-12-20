@@ -459,6 +459,34 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     vi.useRealTimers();
   });
 
+  it('shows cancelled requests without a deletion error or duplicate unknown count',async()=>{
+    const cleanup={pending:0,failed:0,blocked:false,uncertain:2,cancelledUnknown:2,lastUncertain:12345};
+    const session={available:true,mode:'fast' as const,minutes:10,diagnostics:{cleanup}};
+    const fx=await mountPanel(vi.fn(async()=>makeSettings({session})),{});
+    cleanups.push(fx.dispose);
+    const line=fx.root.querySelector('.ggw-cleanup')!;
+    expect(line.dataset.state).toBe('info');
+    expect(line.textContent).toContain('2 次请求在收到会话标识前取消');
+    expect(line.textContent).not.toMatch(/删除失败|未能确认|清理正常/);
+  });
+
+  it('dismisses an unverified session notice but keeps the failed deletion visible',async()=>{
+    const cleanup={pending:1,failed:1,blocked:false,uncertain:1,lastUncertain:12345};
+    const session={available:true,mode:'fast' as const,minutes:10,diagnostics:{cleanup}};
+    const invoke=vi.fn(async(method:string)=>method==='pricing-state'?makeSettings({session}):
+      {...session,diagnostics:{cleanup:{...cleanup,uncertain:0}}});
+    const fx=await mountPanel(invoke,{});
+    cleanups.push(fx.dispose);
+    const line=fx.root.querySelector('.ggw-cleanup')!;
+    const ack=fx.root.querySelectorAll('button').find(b=>b.textContent==='已知悉')!;
+    expect(line.textContent).toContain('未能确认');
+    ack.dispatchEvent(new Event('click'));
+    await vi.waitFor(()=>expect(ack.hidden).toBe(true));
+    expect(invoke).toHaveBeenCalledWith('cleanup-ack',[{name:'gemini-main',lastUncertain:12345}]);
+    expect(line.textContent).toContain('删除失败');
+    expect(line.textContent).not.toContain('未能确认');
+  });
+
   it('syncs hidden host switch on mount without feedback invoke and tracks manual model changes even when rateDirty', async () => {
     let serverModel = 'gemini-robin-fast';
     const invoke = vi.fn(async (method: string) => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -84,6 +84,55 @@ it('fails closed on conflicting conversation identity',async()=>{
   await q.stop();
   expect(remove).not.toHaveBeenCalled();
   expect(q.status().uncertain).toBe(1);
+});
+
+it('distinguishes sent cancellations and ignores stale frames after finish',async()=>{
+  const remove=vi.fn(async()=>{});
+  const q=new RobinCleanup(temp(),remove,()=>{});
+  q.lease('a',10).finish(false,true);
+  const sent=q.lease('a',10);
+  sent.finish(true,true);
+  sent.observe('c_late_01');
+  const stale=q.status().lastUncertain;
+  q.lease('a',10).finish(true);
+  q.acknowledge(stale);
+  expect(q.status()).toMatchObject({pending:0,uncertain:2,cancelledUnknown:1});
+  q.acknowledge(q.status().lastUncertain);
+  expect(q.status()).toMatchObject({uncertain:0,cancelledUnknown:0});
+  await q.stop();
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it('acknowledges only the displayed uncertainty without touching failed deletions',async()=>{
+  vi.useFakeTimers();
+  const remove=vi.fn(async()=>{throw Error('offline');});
+  const q=new RobinCleanup(temp(),remove,()=>{});
+  const known=q.lease('a',10);
+  known.observe('test_005');
+  known.finish();
+  await q.retry('a');
+  q.lease('a',10).finish(false);
+  expect(q.status()).toMatchObject({pending:1,failed:1,uncertain:0});
+  q.lease('a',10).finish(true);
+  const first=q.status().lastUncertain;
+  q.lease('a',10).finish(true);
+  q.acknowledge(first);
+  expect(q.status().uncertain).toBe(2);
+  q.acknowledge(q.status().lastUncertain);
+  expect(q.status()).toMatchObject({pending:1,failed:1,uncertain:0});
+  expect(remove).toHaveBeenCalledTimes(1);
+  q.lease('a',10).finish(true);
+  expect(q.status().uncertain).toBe(1);
+  await q.stop();
+});
+
+it('keeps unreadable cleanup state blocked even after acknowledgement',()=>{
+  const dir=temp();
+  writeFileSync(join(dir,'robin-cleanup.json'),'{');
+  const q=new RobinCleanup(dir,async()=>{},()=>{});
+  q.acknowledge(undefined);
+  expect(q.status()).toMatchObject({blocked:true,uncertain:0});
+  expect(()=>q.lease('a',10)).toThrow(/storage/);
 });
 
 it('backs off at 1/5/30 minutes and requires manual retry after exhaustion',async()=>{

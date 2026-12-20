@@ -122,6 +122,13 @@ function sessionPanel(ctx) {
     return input;
   });
   const line = ui.h("p", "tdesc");
+  const cleanupLine = ui.h("p", "tdesc ggw-cleanup");
+  cleanupLine.setAttribute("role", "status");
+  const acknowledge = ui.button(t("\u5DF2\u77E5\u6089", "Acknowledge", "\u5DF2\u77E5\u6089"), { size: "sm", onClick: () => {
+    const lastUncertain = state?.diagnostics?.cleanup?.lastUncertain;
+    if (lastUncertain) void request("cleanup-ack", { lastUncertain });
+  } });
+  acknowledge.hidden = true;
   const message = ui.h("div", "ggw-session-msg");
   message.setAttribute("role", "status");
   const report = ui.h("textarea");
@@ -137,12 +144,11 @@ function sessionPanel(ctx) {
       message.textContent = t("\u8BF7\u624B\u52A8\u590D\u5236", "Copy the selected text", "\u8ACB\u624B\u52D5\u8907\u88FD");
     }
   } });
-  copy.prepend(svgIcon(doc, "nori-note-copy", 16));
   const retry = ui.button(t("\u91CD\u8BD5\u6E05\u7406", "Retry cleanup", "\u91CD\u8A66\u6E05\u7406"), { size: "sm", onClick: () => void request("cleanup-retry") });
   const actions = ui.rowbar();
   actions.append(ui.button(t("\u5237\u65B0\u8BCA\u65AD", "Refresh", "\u91CD\u65B0\u6574\u7406"), { size: "sm", onClick: () => void request("session-state") }), retry, copy);
   advanced.append(toggles, ui.h("p", "tdesc", t("\u79FB\u9664\u8D26\u53F7\u6216\u5220\u9664\u5B9E\u4F8B\u524D\u8BF7\u786E\u8BA4\u6E05\u7406\u5DF2\u5B8C\u6210\u3002\u5220\u9664\u56DE\u6267\u4E0D\u4EE3\u8868\u4E0A\u6E38\u5F7B\u5E95\u62B9\u9664\u6570\u636E\u3002", "Check cleanup before removing accounts or instances. A deletion receipt does not guarantee complete erasure.", "\u79FB\u9664\u5E33\u865F\u6216\u522A\u9664\u5BE6\u4F8B\u524D\u8ACB\u78BA\u8A8D\u6E05\u7406\u5DF2\u5B8C\u6210\u3002\u522A\u9664\u56DE\u57F7\u4E0D\u4EE3\u8868\u4E0A\u6E38\u5FB9\u5E95\u6E05\u9664\u8CC7\u6599\u3002")), actions, report);
-  root.append(choices, hint, idle, line, message, advanced);
+  root.append(choices, hint, idle, line, cleanupLine, acknowledge, message, advanced);
   root.hidden = true;
   let version = 0;
   let state;
@@ -161,18 +167,46 @@ function sessionPanel(ctx) {
     retry.hidden = !c?.failed;
     const info = [];
     if (r) info.push(`${t("\u4E0A\u6B21\u8BF7\u6C42", "Last request", "\u4E0A\u6B21\u8ACB\u6C42")} ${r.model} \u2192 ${r.attribution ?? "?"} \xB7 ${r.verification} \xB7 ${r.totalMs} ms`);
-    if (c && (s.mode === "fast" || c.pending)) info.push(t(`\u5F85\u6E05\u7406 ${c.pending} \xB7 \u5931\u8D25 ${c.failed}`, `Pending ${c.pending} \xB7 Failed ${c.failed}`, `\u5F85\u6E05\u7406 ${c.pending} \xB7 \u5931\u6557 ${c.failed}`));
-    if (c?.lastSuccess) info.push(t("\u4E0A\u6B21\u6E05\u7406", "Last cleanup", "\u4E0A\u6B21\u6E05\u7406") + " " + new Date(c.lastSuccess).toLocaleString());
     if (r?.migrated) info.push("Hydrogen \u2192 Helium");
-    if (c?.blocked || c?.uncertain) info.push(t("\u6E05\u7406\u72B6\u6001\u5F02\u5E38\uFF0C\u8BF7\u68C0\u67E5\u5386\u53F2", "Check Gemini history", "\u6E05\u7406\u72C0\u614B\u7570\u5E38\uFF0C\u8ACB\u6AA2\u67E5\u6B77\u53F2"));
     line.textContent = info.join("\u3000");
     line.hidden = !info.length;
-    line.classList.toggle("ggw-problem", !!(c?.failed || c?.blocked || c?.uncertain || r && r.verification !== "confirmed"));
+    line.classList.toggle("ggw-problem", !!r && r.verification !== "confirmed");
+    const details = [];
+    if (c && (s.mode === "fast" || c.pending || c.blocked || c.uncertain)) {
+      if (c.blocked) details.push(t("\u6E05\u7406\u5B58\u50A8\u5F02\u5E38\uFF0C\u65E0\u6CD5\u8BFB\u5199\u961F\u5217", "Cleanup storage unavailable", "\u6E05\u7406\u5132\u5B58\u7570\u5E38\uFF0C\u7121\u6CD5\u8B80\u5BEB\u4F47\u5217"));
+      else if (!c.failed && !c.uncertain) details.push(t("\u6E05\u7406\u6B63\u5E38", "Cleanup healthy", "\u6E05\u7406\u6B63\u5E38"));
+      if (!c.blocked) details.push(t(`\u5F85\u6E05\u7406 ${c.pending}`, `Pending ${c.pending}`, `\u5F85\u6E05\u7406 ${c.pending}`));
+      if (c.failed) details.push(t(`\u5176\u4E2D ${c.failed} \u4E2A\u5220\u9664\u5931\u8D25\uFF0C\u53EF\u5728\u8BCA\u65AD\u4E2D\u91CD\u8BD5`, `${c.failed} deletions failed. Retry in diagnostics.`, `\u5176\u4E2D ${c.failed} \u500B\u522A\u9664\u5931\u6557\uFF0C\u53EF\u5728\u8A3A\u65B7\u4E2D\u91CD\u8A66`));
+      if (c.lastSuccess) details.push(t("\u4E0A\u6B21\u6E05\u7406\u6210\u529F", "Last successful cleanup", "\u4E0A\u6B21\u6E05\u7406\u6210\u529F") + " " + new Date(c.lastSuccess).toLocaleString());
+      const cancelled = c.cancelledUnknown ?? 0;
+      if (cancelled) {
+        details.push(t(
+          `${cancelled} \u6B21\u8BF7\u6C42\u5728\u6536\u5230\u4F1A\u8BDD\u6807\u8BC6\u524D\u53D6\u6D88\uFF0C\u65E0\u6CD5\u786E\u8BA4\u662F\u5426\u7559\u4E0B\u8BB0\u5F55\u3002\u53EF\u67E5\u770B Gemini \u5386\u53F2\u3002`,
+          `${cancelled} request(s) cancelled before a conversation ID arrived. Check Gemini history for possible entries.`,
+          `${cancelled} \u6B21\u8ACB\u6C42\u5728\u6536\u5230\u6703\u8A71\u8B58\u5225\u78BC\u524D\u53D6\u6D88\uFF0C\u7121\u6CD5\u78BA\u8A8D\u662F\u5426\u7559\u4E0B\u7D00\u9304\u3002\u53EF\u67E5\u770B Gemini \u6B77\u53F2\u3002`
+        ));
+      }
+      if (c.uncertain > cancelled) {
+        const when = c.lastUncertain ? " \xB7 " + new Date(c.lastUncertain).toLocaleString() : "";
+        details.push(t(
+          `${c.uncertain - cancelled} \u6B21\u8BF7\u6C42\u672A\u80FD\u786E\u8BA4\u4F1A\u8BDD\u6807\u8BC6\uFF0C\u53EF\u67E5\u770B Gemini \u5386\u53F2\u3002\u5DF2\u77E5\u6089\u4EC5\u5173\u95ED\u63D0\u9192\u3002`,
+          `Unverified conversation IDs: ${c.uncertain - cancelled}. Check Gemini history. Acknowledging only dismisses this notice.`,
+          `${c.uncertain - cancelled} \u6B21\u8ACB\u6C42\u672A\u80FD\u78BA\u8A8D\u6703\u8A71\u8B58\u5225\u78BC\uFF0C\u53EF\u67E5\u770B Gemini \u6B77\u53F2\u3002\u5DF2\u77E5\u6089\u50C5\u95DC\u9589\u63D0\u9192\u3002`
+        ) + when);
+      } else if (cancelled && c.lastUncertain) {
+        details.push(new Date(c.lastUncertain).toLocaleString());
+      }
+    }
+    acknowledge.hidden = !c?.uncertain || !c.lastUncertain;
+    cleanupLine.hidden = !details.length;
+    cleanupLine.dataset.state = c?.blocked ? "blocked" : c?.failed ? "failed" : c?.uncertain && c.uncertain > (c.cancelledUnknown ?? 0) ? "uncertain" : c?.uncertain ? "info" : "ok";
+    const summary = details.join(" \xB7 ");
+    if (cleanupLine.textContent !== summary) cleanupLine.textContent = summary;
     report.value = JSON.stringify(s, null, 2);
   }
   async function request(method, patch = {}) {
     const seq = ++version;
-    const controls = [...radios, slider, pool, gzip, retry];
+    const controls = [...radios, slider, pool, gzip, retry, acknowledge];
     controls.forEach((c) => c.disabled = true);
     message.textContent = "";
     try {
@@ -243,7 +277,6 @@ var modelSettingsPanel = {
       onClick: () => void refreshCatalog()
     });
     headerRow.append(label, pricingModePill, refreshBtn);
-    refreshBtn.prepend(svgIcon(ctx.root.ownerDocument, "nori-petal-refresh", 16));
     const inputTypes = ui.h("p", "tdesc");
     const sourceNote = ui.h("p", "tdesc");
     const routeNote = ui.h("p", "tdesc ggw-route-note");
@@ -1810,7 +1843,6 @@ var authPanel = {
       toggleMaskBtn.title = masked ? t("\u5F53\u524D\u5DF2\u8131\u654F\u663E\u793A\uFF0C\u70B9\u51FB\u663E\u793A\u5B8C\u6574\u90AE\u7BB1", "Emails are masked; click to reveal") : t("\u5F53\u524D\u663E\u793A\u5B8C\u6574\u90AE\u7BB1\uFF0C\u70B9\u51FB\u91CD\u65B0\u8131\u654F", "Showing full emails; click to mask");
       loginBtn.disabled = working || !state.configured;
       loginBtn.textContent = state.pending ? t("\u91CD\u65B0\u6253\u5F00\u6D4F\u89C8\u5668\u8BA4\u8BC1", "Reopen browser auth") : count > 0 ? t("\u6DFB\u52A0\u8D26\u53F7", "Add account") : t("\u6253\u5F00\u6D4F\u89C8\u5668\u8BA4\u8BC1", "Sign in with Browser");
-      loginBtn.prepend(svgIcon(document, "nori-user-plus", 16));
       const showTerms = state.signedIn && state.protocol === "robin";
       const anyNeedsTerms = showTerms && state.accounts.some((a) => a.termsStatus !== "accepted");
       viewTermsBtn.hidden = !anyNeedsTerms;
@@ -3611,7 +3643,6 @@ var quotaPanel = {
     toggleMaskBtn.hidden = true;
     const planPill = ui.pill(t("\u672A\u67E5\u8BE2", "Idle"), "plain");
     topBar.append(accountSelect, queryBtn, toggleBarModeBtn, toggleMaskBtn, planPill);
-    queryBtn.prepend(svgIcon(document, "nori-trend", 16));
     const cardsBox = ui.h("div", "ggw-quota-cards");
     const historyView = createQuotaHistoryView({
       ui,
@@ -4325,7 +4356,6 @@ var gatewayPanel = {
       onClick: () => void runTest()
     });
     testRow.append(testBtn);
-    testBtn.prepend(svgIcon(document, "nori-paper-plane", 16));
     const message = ui.msgline();
     root.append(
       modeRow,

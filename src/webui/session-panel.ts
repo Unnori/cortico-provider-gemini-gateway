@@ -61,6 +61,13 @@ export function sessionPanel(ctx: WebUiPanelContext) {
     return input;
   });
   const line=ui.h('p','tdesc');
+  const cleanupLine=ui.h('p','tdesc ggw-cleanup');
+  cleanupLine.setAttribute('role','status');
+  const acknowledge=ui.button(t('已知悉','Acknowledge','已知悉'),{size:'sm',onClick:()=>{
+    const lastUncertain=state?.diagnostics?.cleanup?.lastUncertain;
+    if (lastUncertain) void request('cleanup-ack',{lastUncertain});
+  }});
+  acknowledge.hidden=true;
   const message=ui.h('div','ggw-session-msg');
   message.setAttribute('role','status');
   const report=ui.h('textarea');
@@ -71,12 +78,11 @@ export function sessionPanel(ctx: WebUiPanelContext) {
     try {await navigator.clipboard.writeText(report.value);message.textContent=t('已复制','Copied','已複製');}
     catch {report.select();message.textContent=t('请手动复制','Copy the selected text','請手動複製');}
   }});
-  copy.prepend(svgIcon(doc,'nori-note-copy',16));
   const retry=ui.button(t('重试清理','Retry cleanup','重試清理'),{size:'sm',onClick:()=>void request('cleanup-retry')});
   const actions=ui.rowbar();
   actions.append(ui.button(t('刷新诊断','Refresh','重新整理'),{size:'sm',onClick:()=>void request('session-state')}),retry,copy);
   advanced.append(toggles,ui.h('p','tdesc',t('移除账号或删除实例前请确认清理已完成。删除回执不代表上游彻底抹除数据。','Check cleanup before removing accounts or instances. A deletion receipt does not guarantee complete erasure.','移除帳號或刪除實例前請確認清理已完成。刪除回執不代表上游徹底清除資料。')),actions,report);
-  root.append(choices,hint,idle,line,message,advanced);
+  root.append(choices,hint,idle,line,cleanupLine,acknowledge,message,advanced);
   root.hidden=true;
   let version=0;
   let state:SessionView|undefined;
@@ -95,18 +101,42 @@ export function sessionPanel(ctx: WebUiPanelContext) {
     retry.hidden=!c?.failed;
     const info:string[]=[];
     if (r) info.push(`${t('上次请求','Last request','上次請求')} ${r.model} → ${r.attribution ?? '?'} · ${r.verification} · ${r.totalMs} ms`);
-    if (c && (s.mode==='fast'||c.pending)) info.push(t(`待清理 ${c.pending} · 失败 ${c.failed}`,`Pending ${c.pending} · Failed ${c.failed}`,`待清理 ${c.pending} · 失敗 ${c.failed}`));
-    if (c?.lastSuccess) info.push(t('上次清理','Last cleanup','上次清理')+' '+new Date(c.lastSuccess).toLocaleString());
     if (r?.migrated) info.push('Hydrogen → Helium');
-    if (c?.blocked || c?.uncertain) info.push(t('清理状态异常，请检查历史','Check Gemini history','清理狀態異常，請檢查歷史'));
     line.textContent=info.join('　');
     line.hidden=!info.length;
-    line.classList.toggle('ggw-problem',!!(c?.failed||c?.blocked||c?.uncertain||r && r.verification!=='confirmed'));
+    line.classList.toggle('ggw-problem',!!r && r.verification!=='confirmed');
+    const details:string[]=[];
+    if (c && (s.mode==='fast'||c.pending||c.blocked||c.uncertain)) {
+      if (c.blocked) details.push(t('清理存储异常，无法读写队列','Cleanup storage unavailable','清理儲存異常，無法讀寫佇列'));
+      else if (!c.failed && !c.uncertain) details.push(t('清理正常','Cleanup healthy','清理正常'));
+      if (!c.blocked) details.push(t(`待清理 ${c.pending}`,`Pending ${c.pending}`,`待清理 ${c.pending}`));
+      if (c.failed) details.push(t(`其中 ${c.failed} 个删除失败，可在诊断中重试`,`${c.failed} deletions failed. Retry in diagnostics.`,`其中 ${c.failed} 個刪除失敗，可在診斷中重試`));
+      if (c.lastSuccess) details.push(t('上次清理成功','Last successful cleanup','上次清理成功')+' '+new Date(c.lastSuccess).toLocaleString());
+      const cancelled=c.cancelledUnknown??0;
+      if (cancelled) {
+        details.push(t(`${cancelled} 次请求在收到会话标识前取消，无法确认是否留下记录。可查看 Gemini 历史。`,
+          `${cancelled} request(s) cancelled before a conversation ID arrived. Check Gemini history for possible entries.`,
+          `${cancelled} 次請求在收到會話識別碼前取消，無法確認是否留下紀錄。可查看 Gemini 歷史。`));
+      }
+      if (c.uncertain>cancelled) {
+        const when=c.lastUncertain?' · '+new Date(c.lastUncertain).toLocaleString():'';
+        details.push(t(`${c.uncertain-cancelled} 次请求未能确认会话标识，可查看 Gemini 历史。已知悉仅关闭提醒。`,
+          `Unverified conversation IDs: ${c.uncertain-cancelled}. Check Gemini history. Acknowledging only dismisses this notice.`,
+          `${c.uncertain-cancelled} 次請求未能確認會話識別碼，可查看 Gemini 歷史。已知悉僅關閉提醒。`)+when);
+      } else if (cancelled && c.lastUncertain) {
+        details.push(new Date(c.lastUncertain).toLocaleString());
+      }
+    }
+    acknowledge.hidden=!c?.uncertain || !c.lastUncertain;
+    cleanupLine.hidden=!details.length;
+    cleanupLine.dataset.state=c?.blocked?'blocked':c?.failed?'failed':c?.uncertain && c.uncertain>(c.cancelledUnknown??0)?'uncertain':c?.uncertain?'info':'ok';
+    const summary=details.join(' · ');
+    if (cleanupLine.textContent!==summary) cleanupLine.textContent=summary;
     report.value=JSON.stringify(s,null,2);
   }
   async function request(method:string,patch:Record<string,unknown>={}) {
     const seq=++version;
-    const controls=[...radios,slider,pool,gzip,retry];
+    const controls=[...radios,slider,pool,gzip,retry,acknowledge];
     controls.forEach(c=>c.disabled=true);
     message.textContent='';
     try {

@@ -4,7 +4,6 @@ import type { AccountQuotaSnapshot, QuotaBarMode, QuotaSnapshot, QuotaWindow } f
 import type { QuotaHistoryPeriod, QuotaHistoryResponse } from '../quota-history.ts';
 import { robinTierContextHint } from '../robin-tier.ts';
 import type { GatewayProtocol } from '../shim.ts';
-import { svgIcon } from './icons.ts';
 import { broadcastPanelSync, subscribePanelSync, type PanelSyncEvent } from './panel-sync.ts';
 import { createQuotaHistoryView } from './quota-chart.ts';
 import type { CustomRoutesState, QuotaAccountLabels } from '../webui-server.ts';
@@ -95,7 +94,6 @@ export const quotaPanel: WebUiPanel = {
     toggleMaskBtn.hidden = true;
     const planPill = ui.pill(t('未查询', 'Idle'), 'plain');
     topBar.append(accountSelect, queryBtn, toggleBarModeBtn, toggleMaskBtn, planPill);
-    queryBtn.prepend(svgIcon(document,'nori-trend',16));
 
     const cardsBox = ui.h('div', 'ggw-quota-cards');
     const historyView = createQuotaHistoryView({

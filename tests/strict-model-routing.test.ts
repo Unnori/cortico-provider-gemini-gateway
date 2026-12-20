@@ -104,6 +104,21 @@ describe('official Robin output gate',()=>{
     await expect(collect(gateway({auth}).stream(request),[])).rejects.toThrow(/502/);
     expect(read).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    [false,null,false],[true,403,false],[true,429,false],[true,null,true],[true,200,true],
+  ] as const)('classifies missing identity with dispatch=%s and HTTP=%s',async(sent,status,possible)=>{
+    const finish=vi.fn();
+    const robinCleanup={lease:()=>({observe:vi.fn(),finish})};
+    const auth={selectAccounts:()=>['a'],accessToken:async()=>'test',accessTokenFor:async()=>'test'};
+    vi.spyOn(robin,'streamRobinGrpc').mockImplementation(async function*(opts){
+      if(sent) opts.onDispatch?.();
+      if(status) opts.onStatus?.(status,null);
+      throw new GatewayError(403,'generation',{detail:'synthetic'});
+    });
+    await expect(collect(gateway({auth,robinSessionMode:'fast',robinCleanup}).stream(request),[])).rejects.toThrow();
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith(possible,false);
+  });
 });
 
 describe('strict Robin model routing', () => {

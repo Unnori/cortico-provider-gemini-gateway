@@ -47,7 +47,7 @@ export interface SessionView {
   gzip?: boolean;
   diagnostics?: {
     recent?: {model:string;attribution?:string;totalMs:number;firstBodyMs?:number;verification:string;migrated?:boolean};
-    cleanup?: {pending:number;failed:number;uncertain:number;blocked:boolean;lastSuccess?:number};
+    cleanup?: {pending:number;failed:number;uncertain:number;cancelledUnknown?:number;blocked:boolean;lastSuccess?:number;lastUncertain?:number};
   };
 }
 

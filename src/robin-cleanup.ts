@@ -22,6 +22,18 @@ export class RobinCleanup {
   private blocked = false;
   private lastSuccess?: number;
   private uncertain = 0;
+  private cancelledUnknown = 0;
+  private lastUncertain = 0;
+
+  private noteUncertain() {
+    this.uncertain++;
+    this.lastUncertain = Math.max(Date.now(), this.lastUncertain + 1);
+  }
+
+  acknowledge(lastSeen: unknown) {
+    // A stale panel must never dismiss a newer warning or change queued deletions.
+    if (this.uncertain && lastSeen === this.lastUncertain) this.uncertain = this.cancelledUnknown = 0;
+  }
   private running?: Promise<void>;
   private readonly clients=new Set<(cid:string)=>void>();
 
@@ -69,7 +81,9 @@ export class RobinCleanup {
   status(account?: string) {
     const rows = [...this.records.values()].filter(r=>!account || r.account===account);
     return {pending:rows.length, failed:rows.filter(r=>r.attempts>0).length,
-      lastSuccess:this.lastSuccess, blocked:this.blocked, uncertain:this.uncertain};
+      lastSuccess:this.lastSuccess, blocked:this.blocked, uncertain:this.uncertain,
+      cancelledUnknown:this.cancelledUnknown,
+      lastUncertain:this.uncertain ? this.lastUncertain : undefined};
   }
 
   owns(account: string, cid: string) {
@@ -88,7 +102,7 @@ export class RobinCleanup {
       if (closed || conflict || value===cid) return;
       if (cid || !valid(value) || this.records.has(value)) {
         conflict = true;
-        this.uncertain++;
+        this.noteUncertain();
         if (cid && !previous) {
           this.records.delete(cid);
           this.persist();
@@ -100,10 +114,16 @@ export class RobinCleanup {
       this.records.set(cid,{account,cid,due:Date.now()+minutes*60_000,attempts:0});
       this.persist();
     };
-    return { observe, finish: () => {
+    return { observe, get conflict() { return conflict; }, finish: (possiblyCreated = true, cancelled = false) => {
       if (closed) return;
       closed=true;
-      if (!cid) { if (!conflict) this.uncertain++; return; }
+      if (!cid) {
+        if (!conflict && possiblyCreated) {
+          if (cancelled) this.cancelledUnknown++;
+          this.noteUncertain();
+        }
+        return;
+      }
       this.busy.delete(cid);
       const r=this.records.get(cid);
       const retire=this.retiring.delete(cid);

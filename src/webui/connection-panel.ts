@@ -188,7 +188,6 @@ export const gatewayPanel: WebUiPanel = {
       onClick: () => void runTest(),
     });
     testRow.append(testBtn);
-    testBtn.prepend(svgIcon(document,'nori-paper-plane',16));
 
     const message = ui.msgline();
 

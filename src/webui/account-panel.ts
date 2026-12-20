@@ -2,7 +2,6 @@ import type { WebUiPanel } from 'cortico/web/shared/client-panel.ts';
 import type { AccountRoutingMode } from '../options.ts';
 import type { QuotaBarMode } from '../quota.ts';
 import { robinTierContextHint } from '../robin-tier.ts';
-import { svgIcon } from './icons.ts';
 import { broadcastPanelSync, subscribePanelSync, type PanelSyncEvent } from './panel-sync.ts';
 import type { AuthAccountItem, AuthPanelStatus } from '../webui-server.ts';
 import { isZh, isPageHidden, onWindowActivate, setPanelTitle, isQuotaRouting, sortByQuotaPriority, safeExternalUrl, formatDuration, formatShortExpiry, formatCooldownLeft, accountDisplayName } from './panel-common.ts';
@@ -710,7 +709,6 @@ export const authPanel: WebUiPanel = {
         : count > 0
           ? t('添加账号', 'Add account')
           : t('打开浏览器认证', 'Sign in with Browser');
-      loginBtn.prepend(svgIcon(document,'nori-user-plus',16));
       const showTerms = state.signedIn && state.protocol === 'robin';
       const anyNeedsTerms = showTerms && state.accounts.some(a => a.termsStatus !== 'accepted');
       viewTermsBtn.hidden = !anyNeedsTerms;

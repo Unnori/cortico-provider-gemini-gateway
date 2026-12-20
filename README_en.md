@@ -57,7 +57,7 @@
 
 ## ✨ Highlights
 
-Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection panel and Steps 2 and 3 reshape live to show only the controls you need:
+Choose a protocol under **Connection & accounts** to see the authentication and model settings for that connection.
 
 | Mode | Best For | Auth & Secret Storage | Multimodal Uploads | Quota Gauges & Pool Routing |
 | :--- | :--- | :--- | :---: | :---: |
@@ -82,10 +82,10 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
    ```text
    cortico-provider-gemini-gateway
    ```
-   > Tip: Within 24 hours of a fresh release, append an exact version such as `cortico-provider-gemini-gateway@0.2.18`. If a registry mirror lags, clear the npm registry field to use the default registry, or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) and install from a local folder.
+   > To install this version, enter `cortico-provider-gemini-gateway@0.4.0`. If a mirror lags, clear the npm registry field or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases), extract it and install from the local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
 4. Open **Connection & accounts**. Expand the connection settings to select a protocol, authenticate and test it.
-   - **Robin mode**: Paste your own desktop OAuth client JSON, click **Save OAuth config**, then click **Open browser auth**.
+   - **Robin mode**: Paste your desktop OAuth client JSON, click **Save OAuth config**, then **Open browser auth**. Check **Session & model settings** before sending your first message. New endpoints default to Fast, so chats may appear in Gemini history.
    - **Official Gemini API / Web2API / Custom RPC**: Verify the base URL (defaults to `https://generativelanguage.googleapis.com` for Official mode), save your API Key, and run **Test connection**.
 
 ---
@@ -102,10 +102,12 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 ### Session & model settings
 
 > <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori peeking" />
-> New Robin endpoints use Fast mode. Conversations may appear in Gemini history. Select a private mode before sending if you prefer temporary chats.
+> New Robin endpoints default to Fast. Chats may appear in Gemini history. If memory or personalization is enabled on your account, Gemini may draw on other conversations when replying to Coo. Idle cleanup requests deletion of the chat; it does not turn off personalization. To minimize this influence, select **Private · compatible** before sending your first message.
 
 - **Fast** uses regular chats. After 10 idle minutes the original account requests deletion of verified chats created by this instance. The local queue retries after 1, 5 and 30 minutes, then allows manual retry. Check history if identifiers are missing, access is lost or the instance is deleted. A receipt does not guarantee complete erasure.
-- **Private · compatible** uses an experimental temporary request that may increase latency or affect tools and quota. **Private · native** permits text only on explicit Auto rerouting. Older temporary settings use compatible mode; older regular chats keep their cleanup behavior.
+- **Private · compatible** uses an experimental temporary request to keep your selected model. It may increase latency or affect tools and quota.
+- **Private · native** uses native temporary chats. Google may switch to Auto. When it explicitly reports Auto, the gateway accepts only text.
+- **Upgrading:** Older endpoints with temporary chats enabled or `temporaryChat` omitted use Private · compatible. Older regular chats keep their previous cleanup behavior. Select Fast to enable idle cleanup for new chats.
 - **Output** streams once model, mode and reasoning match. A late reversal stops partial output without replay. Strict mode waits for final evidence. Non-strict mode can opt in to text on known changes. Tools always require final verification and complete arguments.
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
 
@@ -113,7 +115,8 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 
 - Expand performance diagnostics to check cleanup, refresh status or copy a redacted report. Enable local quota telemetry to include recent routing, connection reuse and timings.
 - **Measured on This Machine (2026-12-08 ~ 12-11, 327 measurable completed turns / 227 continuation turns)**: Cache-hit continuation turns saved about 86–90% of that turn's quota; across the whole sample the feature saved about 25% of observed weekly quota consumption (ranging 15–55% with upstream cache-replica load). Misses cost the same as a cold start and still cut repeated-context upload by about 99.6%.
-- Local history governs continuation. Matching prefixes send only new content. Mode, model or context changes restart the remote conversation.
+- **What if another message interrupts a reply?** With continuation enabled, the gateway keeps the last successful reply even after repeated interruptions. It checks local history before sending just the new content. Switching modes, models or accounts, editing earlier messages or losing the remote chat requires a full resend.
+- **Cleanup notices:** If you cancel a new chat after sending the request but before receiving its ID, check Gemini history for a possible entry. Acknowledging the notice only dismisses it. If deletion failed, check that the original account is still authorized and retry.
 - **Long Tool-Chain Anti-Drift & Self-Healing Guards**: A first-frame `conversationId` gate holds output until continuity is confirmed and transparently falls back to a full cold start with zero leaked amnesia text if upstream recycled the temp chat; truncated, filtered, or malformed-JSON-repaired turns never advance the cursor; built-in `30m` idle TTL, `25`-turn depth cap, and `4`-cumulative-image cold rotation prevent format drift and visual bloat, paired with a compact `<tool_call>` anchor when tools are declared and full logical `promptTokenCount` estimates so host auto-handoff stays accurate.
 - **Healthy Multi-Account Stickiness**: Within multi-account pools, an active session sticks to its healthy account so warm cache hits persist across turns, automatically releasing stickiness to rotate and cold-rebuild on a healthy backup whenever the account enters cooldown, downgrades, or drops to low quota (`5h <= 10%` or `weekly <= 5%` before reset).
 
@@ -152,7 +155,7 @@ Skip hand-writing protocol boilerplate—pick a mode in Step 1 of the Connection
 
 ## ⚙️ Configuration
 
-Changes in the WebUI write cleanly to your endpoint config; for manual setups or templates (see [provider.example.json](./resources/provider.example.json) and [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md)), core `options` include:
+The WebUI saves changes to your endpoint configuration. For manual setup, see the [example](./resources/provider.example.json) and [configuration checklist](https://github.com/Unnori/cortico-provider-gemini-gateway/blob/main/CONFIG_CHECKLIST.md). Common `options` include:
 
 | Option (`options.*`) | Default | Description |
 | :--- | :--- | :--- |
@@ -164,8 +167,8 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 | `robinIdleMinutes` | `10` | 5–60 min (+5) |
 | `robinPool` / `robinGzip` | `true` / `false` | HTTP/2 · gzip ≥ 16 KiB/frame |
 | `maxConcurrency` | `1` (serial default) | Optional request concurrency cap (`1`–`3`, off by default); Official Gemini REST runs concurrently as stateless, while other modes only allow concurrency when `temporaryChat` is on and `robinStatefulSession` is off (otherwise strictly falls back to serial `1`) |
-| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Toggle images, audio, video and files under **Model inputs and pricing**. Robin gRPC uses transport defaults for models without declarations and respects manual opt-outs. |
-| `robinMaxAttachments` | `4` | Robin gRPC limit per request (1–10 files across all types, under **Model inputs and pricing**). Native uploads have a 20 MiB total budget. Newer files take priority and are sent in their original order. Worlds set their own batch sizes. |
+| `attachments` / `inputAudio` / `inputVideo` / `inputFiles` | Auto by protocol | Toggle images, audio, video and files under **Session & model settings**. Robin gRPC uses transport defaults for models without declarations and respects manual opt-outs. |
+| `robinMaxAttachments` | `4` | Robin gRPC limit per request (1–10 files across all types, under **Session & model settings**). Native uploads have a 20 MiB total budget. Newer files take priority and are sent in their original order. Worlds set their own batch sizes. |
 | `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
 | `acceptRoutedOutput` | `false` | Non-strict only: accept text on known routing changes |
@@ -186,9 +189,9 @@ Changes in the WebUI write cleanly to your endpoint config; for manual setups or
 <summary>📋 Documentation index, command-line OAuth login, and local checks</summary>
 
 - **Reference Docs & Examples**:
-  - [docs/DESKTOP_OAUTH.md](./docs/DESKTOP_OAUTH.md): Desktop OAuth client schema and loopback flow details
-  - [docs/GEMINI_REST.md](./docs/GEMINI_REST.md): Gemini REST and custom RPC payload mapping
-  - [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) ｜ [resources/provider.example.json](./resources/provider.example.json) ｜ [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md) ｜ [CHANGELOG.md](./CHANGELOG.md)
+  - [Desktop OAuth](https://github.com/Unnori/cortico-provider-gemini-gateway/blob/main/docs/DESKTOP_OAUTH.md): Client schema and loopback flow details
+  - [Gemini REST](https://github.com/Unnori/cortico-provider-gemini-gateway/blob/main/docs/GEMINI_REST.md): Gemini REST and custom RPC payload mapping
+  - [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) ｜ [resources/provider.example.json](./resources/provider.example.json) ｜ [CHANGELOG.md](./CHANGELOG.md)
 - **Command-Line OAuth Login** (reads `HTTPS_PROXY` / `HTTP_PROXY` and system proxy settings; allow `localhost` loopback callbacks):
   ```sh
   pnpm login /path/to/deployment/providers/<endpoint-dir>

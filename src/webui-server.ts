@@ -386,7 +386,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
         entry = ensureDraftDefaults(name, entry);
         const control = host.instance(name).control as GatewayInstanceControl;
         const model = entry.spec?.model ?? '';
-        if (method==='session-state' || method==='session-update' || method==='cleanup-retry') {
+        if (method==='session-state' || method==='session-update' || method==='cleanup-retry' || method==='cleanup-ack') {
           if (method==='session-update') {
             if (!configuration(entry).robinIdleMinutes) throw Error('Robin session settings unavailable');
             const opts: Record<string,unknown>={...entry.options};
@@ -402,6 +402,7 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             host.save(name,entry);
           }
           if (method==='cleanup-retry') await control.cleanup?.()?.retry();
+          if (method==='cleanup-ack') control.cleanup?.()?.acknowledge(raw.lastUncertain);
           const cfg=configuration(entry);
           return {available:!!cfg.robinIdleMinutes,mode:cfg.robinSessionMode,minutes:cfg.robinIdleMinutes,
             pool:cfg.robinPool,gzip:cfg.robinGzip,diagnostics:control.diagnostics?.()};

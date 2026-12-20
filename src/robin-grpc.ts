@@ -902,6 +902,8 @@ export interface RobinGrpcStreamSummary {
 
 export interface StreamRobinGrpcOptions {
   onDispatch?: () => void;
+  /** Register cleanup ownership before a slow or cancelled consumer can lose the frame. */
+  onConversationId?: (cid: string) => void;
   baseUrl: string;
   path?: string;
   headers: Headers;
@@ -1270,6 +1272,8 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
       for (const message of reader.push(chunk)) {
         const decoded = decodeProcessQueryFrame(message);
         if (decoded) {
+          if (decoded.conversationId) options.onConversationId?.(decoded.conversationId);
+          if (closed) return;
           shadow?.frame(receivedAt, decoded);
           pushFrame(decoded);
           if (decoded.conversationId) sawConversationId = true;
@@ -1349,10 +1353,10 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     }
   });
 
-  options.onDispatch?.();
-  req.end(wire);
-
   try {
+    options.signal?.throwIfAborted();
+    req.end(wire);
+    options.onDispatch?.();
     while (true) {
       if (queue.length) {
         yield queue.shift()!;

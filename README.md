@@ -57,7 +57,7 @@
 
 ## ✨ 核心能力
 
-不用在配置文件里手写一长串协议字段——在连接面板第一步切好模式，后续步骤与模型配置面板会实时跟着变形，用什么才给你展示什么：
+在「接入与账号」里选好连接模式，面板就会显示对应的鉴权方式和模型设置。
 
 | 模式 | 适用场景 | 鉴权与密钥存储 | 多模态附件 | 额度看板与多号调度 |
 | :--- | :--- | :--- | :---: | :---: |
@@ -82,10 +82,10 @@
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 提示：刚发布未满 24 小时想立即更新，可附带版本号安装（例如 `cortico-provider-gemini-gateway@0.2.18`）；若遇镜像未同步，可将「npm 源」留空保存回退官方源，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包走「从本机目录安装」。
+   > 指定版本安装：`cortico-provider-gemini-gateway@0.4.0`。若镜像尚未同步，可将「npm 源」留空保存，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包，解压后选择「从本机目录安装」。
 3. 安装完成后重启 Coopanion，在 **模型供应商 → 新建** 中选中本扩展。
 4. 打开 **接入与账号**。展开「连接模式与自动地址」选择协议，在同一区域完成鉴权和连接测试。
-   - **Robin 模式**：粘入你自己准备好的桌面 OAuth 客户端 JSON，点击 **「保存 OAuth 配置」** 后点击 **「打开浏览器认证」**。
+   - **Robin 模式**：粘入自备的桌面 OAuth 客户端 JSON，点击「保存 OAuth 配置」，再点击「打开浏览器认证」。首次发送前，在「会话与模型设置」确认会话模式。新建端点默认使用高速会话，对话可能出现在 Gemini 历史中。
    - **官方 Gemini API / Web2API / 自定义 RPC**：填入地址（官方模式默认 `https://generativelanguage.googleapis.com`）与 API Key，保存后点击 **「测试连接」**。
 
 ---
@@ -102,10 +102,12 @@
 ### 会话与模型设置
 
 > <img src="https://img.sqnori.com/stickers/Nori_peek.webp" width="58" align="left" alt="Nori 探头观察" />
-> 新建 Robin 默认高速会话，可能在 Gemini 历史中可见。若希望使用临时会话，请在首次发送前切换模式。
+> 新建 Robin 端点默认使用高速会话。对话可能出现在 Gemini 历史中。如果账号开启了记忆或个性化，Gemini 也可能参考你在别处聊过的内容来回答 Coo。闲置清理只申请删除这段对话，不会关闭账号的个性化设置。希望尽量减少这类影响时，请在首次发送前选择「无痕兼容」。
 
 - **高速会话**：普通请求，默认闲置 10 分钟后清理。只向原账号申请删除本实例新建且能确认归属的记录。清理队列保存在实例目录，失败后按 1、5、30 分钟重试，耗尽后可手动重试。没有收到会话标识、失去授权或删除实例时可能需要自行检查历史。删除回执不保证彻底抹除数据。
-- **无痕兼容**：实验性临时会话，尽量保留手选模型，可能增加延迟并影响工具与额度。**原生无痕**：临时请求可能切至 Auto，明确返回 Auto 时只接收正文。旧版临时配置默认沿用兼容模式，旧普通配置保留既有清理约定。
+- **无痕兼容**：实验性临时会话，尽量保留手选模型，可能增加延迟并影响工具与额度。
+- **原生无痕**：使用原生临时请求。Google 可能改用 Auto，明确返回 Auto 时只接收正文。
+- **从旧版升级**：原来使用临时会话或未设置 `temporaryChat` 的端点沿用无痕兼容。原普通会话保留旧清理方式；手动选择「高速会话」后，新会话才启用闲置清理。
 - **放行策略**：默认确认模型名、模式和思考等级后流式输出。末尾反转时停止并提示已交付部分内容，不重放。严格模式等最终确认；非严格模式可显式接收已知换模的正文。工具始终等待最终匹配和完整参数。
 - **被动收流影子观测（`robinIdleShadow: true`）**：以只读单调时钟记录候选收尾窗口命中与晚到帧类别统计，不改变原有超时、切号或输出行为。
 
@@ -113,7 +115,8 @@
 
 - 在「会话与模型设置」中展开「性能与脱敏诊断」可查看清理、刷新状态和复制报告。开启本地额度遥测后可查看最近一次请求的归属、连接复用和分段耗时。
 - **本机实测省额（2026-12-08 ~ 12-11，327 个可计量完成轮 / 227 个续接轮）**：命中上游热缓存的续接轮节省约 86–90% 该轮额度；按整段用量折算，约节省 25% 的观测周额度增量（随上游缓存副本负载在 15–55% 间波动）。未命中时与冷启动等价，且仍减少约 99.6% 的重复上下文上传。
-- 本地历史决定续接内容。前缀匹配时只发送新增内容；切换模式、模型或上下文变化时重新建立上游会话。
+- **新消息打断了回复？** 开启「同会话增量续接」后，即使连续打断多次，网关也会保留上一次成功的回答。下一轮核对本地历史后，只发送新增内容。切换模式、模型或账号，改写历史，或上游会话已清理时，需要重新发送完整上下文。
+- **清理提示怎么看？** 新建会话时，如果请求已发出却在收到标识前取消，网关无法确认是否留下记录，可到 Gemini 历史查看。「已知悉」只关闭提醒。若显示「删除失败」，请确认原账号仍有授权，再重试删除。
 - **长工具链抗漂移与自愈护栏**：首帧校验 `conversationId` 一致性，若服务端提前回收临时会话静默开新号，立刻零泄露中止并同号冷重发；流截断、过滤边界行或触发畸形 JSON 修复的轮次不推进游标；内置 `30` 分钟空闲 TTL、`25` 轮连续深度上限与累计 `4` 张图片自动冷轮转（防格式漂移与视觉上下文膨胀），有工具声明时在增量末尾附极短 `<tool_call>` 锚定句，且持续按完整逻辑上下文估算回报 `promptTokenCount` 保住宿主自动交接。
 - **多账号健康粘性**：多号池开启后，同一会话在当前账号健康时会保持粘性绑定以稳定命中热缓存；一旦触发冷却、降级、或已知额度偏低（`5h <= 10%` / `weekly <= 5%` 且未重置），自动解除粘性切换至健康备用号并冷重建继续对话。
 
@@ -152,7 +155,7 @@
 
 ## ⚙️ 常用配置项
 
-WebUI 修改会自动同步至配置；若需手写或批量托管（完整字段参考 [provider.example.json](./resources/provider.example.json) 与 [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md)），常用 `options` 如下：
+WebUI 修改会自动同步至配置。手写配置时可参考 [配置示例](./resources/provider.example.json) 与 [配置清单](https://github.com/Unnori/cortico-provider-gemini-gateway/blob/main/CONFIG_CHECKLIST.md)。常用 `options` 如下：
 
 | 配置项 (`options.*`) | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -186,9 +189,9 @@ WebUI 修改会自动同步至配置；若需手写或批量托管（完整字�
 <summary>📋 文档索引、命令行登录与本地验证脚本</summary>
 
 - **设计文档与示例配置**：
-  - [docs/DESKTOP_OAUTH.md](./docs/DESKTOP_OAUTH.md)：桌面 OAuth 配置格式与加密/回环细节
-  - [docs/GEMINI_REST.md](./docs/GEMINI_REST.md)：Gemini REST 与会话 RPC 接口映射说明
-  - [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) ｜ [resources/provider.example.json](./resources/provider.example.json) ｜ [CONFIG_CHECKLIST.md](./CONFIG_CHECKLIST.md) ｜ [CHANGELOG.md](./CHANGELOG.md)
+  - [桌面 OAuth](https://github.com/Unnori/cortico-provider-gemini-gateway/blob/main/docs/DESKTOP_OAUTH.md)：配置格式与加密、回环登录细节
+  - [Gemini REST](https://github.com/Unnori/cortico-provider-gemini-gateway/blob/main/docs/GEMINI_REST.md)：Gemini REST 与会话 RPC 接口映射说明
+  - [resources/desktop-oauth.example.json](./resources/desktop-oauth.example.json) ｜ [resources/provider.example.json](./resources/provider.example.json) ｜ [CHANGELOG.md](./CHANGELOG.md)
 - **纯命令行登录 OAuth**（自动读取 `HTTPS_PROXY` / `HTTP_PROXY` 及系统代理，确保代理放行 `localhost` 回环回调）：
   ```sh
   pnpm login /path/to/deployment/providers/<endpoint-dir>

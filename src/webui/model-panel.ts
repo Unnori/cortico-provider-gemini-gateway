@@ -50,7 +50,6 @@ export const modelSettingsPanel: WebUiPanel = {
       onClick: () => void refreshCatalog(),
     });
     headerRow.append(label, pricingModePill, refreshBtn);
-    refreshBtn.prepend(svgIcon(ctx.root.ownerDocument,'nori-petal-refresh',16));
 
     const inputTypes = ui.h('p', 'tdesc');
     const sourceNote = ui.h('p', 'tdesc');
