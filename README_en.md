@@ -82,7 +82,7 @@ Choose a protocol under **Connection & accounts** to see the authentication and 
    ```text
    cortico-provider-gemini-gateway
    ```
-   > To install this version, enter `cortico-provider-gemini-gateway@0.4.0`. If a mirror lags, clear the npm registry field or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases), extract it and install from the local folder.
+   > To install this version, enter `cortico-provider-gemini-gateway@0.4.1`. If a mirror lags, clear the npm registry field or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases), extract it and install from the local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
 4. Open **Connection & accounts**. Expand the connection settings to select a protocol, authenticate and test it.
    - **Robin mode**: Paste your desktop OAuth client JSON, click **Save OAuth config**, then **Open browser auth**. Check **Session & model settings** before sending your first message. New endpoints default to Fast, so chats may appear in Gemini history.
@@ -112,6 +112,8 @@ Choose a protocol under **Connection & accounts** to see the authentication and 
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
 
 ### Continuation and diagnostics
+
+Robin may take a few seconds to confirm a tool call. Since 0.4.1, default verification allows 15 seconds of inactivity for tools including `end_turn`, without delaying normal completion. You can remove the `robinToolIdleTimeoutMs: 15000` workaround for #17 after upgrading. A Legacy label seen at idle timeout may be provisional and does not establish a model switch.
 
 - Expand performance diagnostics to check cleanup, refresh status or copy a redacted report. Enable local quota telemetry to include recent routing, connection reuse and timings.
 - **Measured on This Machine (2026-12-08 ~ 12-11, 327 measurable completed turns / 227 continuation turns)**: Cache-hit continuation turns saved about 86–90% of that turn's quota; across the whole sample the feature saved about 25% of observed weekly quota consumption (ranging 15–55% with upstream cache-replica load). Misses cost the same as a cold start and still cut repeated-context upload by about 99.6%.

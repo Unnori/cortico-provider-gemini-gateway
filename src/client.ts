@@ -229,6 +229,12 @@ export function resolveTestFastCutGraceMs(env: NodeJS.ProcessEnv = process.env):
   return Math.min(parsed, TEST_FAST_CUT_MAX_GRACE_MS);
 }
 
+class RobinVerificationError extends GatewayError {
+  constructor(detail: string) {
+    super(409, 'generation', { detail: `${detail} Tool calls withheld.` });
+  }
+}
+
 class RobinTransientError extends GatewayError {
   constructor(status: number, detail: string) {
     super(status, 'generation', { detail });
@@ -767,7 +773,7 @@ export class GatewayClient {
       },
     });
 
-    const streamTimeouts = resolveRobinStreamTimeouts(this.options, { strict, acceptRoutedOutput });
+    const streamTimeouts = resolveRobinStreamTimeouts(this.options, { strict, acceptRoutedOutput, guarded: policy?.guarded });
     if (isLongGraceArmed()) {
       streamTimeouts.timeoutMs = ROBIN_LONG_GRACE_TIMEOUT_MS;
       if (!longGraceAnnounced) {
@@ -1108,7 +1114,18 @@ export class GatewayClient {
       policy.textOnly=!matched;
       if (!upstreamComplete || streamSummary?.endedByDeadline || incompleteToolCall || (hadPendingToolMarkup && emittedToolCallCount>0)
         || (!matched && (!allowedText || emittedVisibleTextCount===0))) {
-        throw new GatewayError(409,'generation',{detail:'Robin route not verified; output stopped. Check the model and reasoning level.'});
+        const detail = streamSummary?.endedByDeadline
+          ? 'Robin deadline expired before verification. Check the connection and timeout settings.'
+          : !upstreamComplete
+            ? streamSummary?.endedByIdleTimeout
+              ? 'Robin idle timeout before upstream completion. Check idle timeouts; the last model label may be provisional.'
+              : 'Robin stream closed without completion confirmation. Check the connection.'
+            : incompleteToolCall || (hadPendingToolMarkup && emittedToolCallCount>0)
+              ? 'Robin returned incomplete tool arguments. Check the tool response.'
+              : /^used legacy model$/i.test(receipt.attribution ?? '')
+                ? 'Robin completed with a Legacy label. The requested model could not be confirmed. Check model availability.'
+                : 'Robin route not verified. Check the model and reasoning level.';
+        throw new RobinVerificationError(detail);
       }
     }
     if (strict) {
@@ -1545,7 +1562,8 @@ export class GatewayClient {
           } catch (error) {
             if (error instanceof GatewayError) status = error.status;
             if (guarded && observed && !signal.aborted) {
-              throw new GatewayError(409,'generation',{detail:'Partial output already delivered. Robin route changed or stream failed; no replay.',cause:error});
+              const reason = error instanceof RobinVerificationError ? error.body : 'Robin route changed or stream failed.';
+              throw new GatewayError(409,'generation',{detail:`Partial output already delivered. ${reason} No replay.`,cause:error});
             }
             if (guarded && error instanceof GatewayError && [502,504].includes(error.status)) {
               if (policy.dispatched || signal.aborted || reconnected) throw error;

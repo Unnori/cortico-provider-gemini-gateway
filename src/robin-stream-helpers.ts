@@ -109,15 +109,16 @@ export interface ResolvedRobinStreamTimeouts {
  * - Pure `strict` (`strict && !acceptRoutedOutput`): disables local idle cutoffs (`0`) so terminal
  *   route attribution is always verified against upstream `completed=1` / `grpc-status=0`.
  * - `acceptRoutedOutput`: applies the Issue #7 + #10 tiered policy backed by live shadow telemetry:
- *   1. Closed `end_turn` tool at tail -> `3_000ms` (high confidence turn boundary)
+ *   1. Closed `end_turn` tool at tail -> `3_000ms` without verification, `15_000ms` with it
  *   2. Closed non-`end_turn` `<tool_call>` at tail -> `15_000ms` (protects >10s inter-tool thinking pauses while eliminating 110–150s hangs)
  *   3. Open / unclosed `<tool_call>` -> `45_000ms` guard (never treated as completion; unclosed JSON is dropped)
  *   4. Plain text (`none`) -> `0` (waits for upstream completion, EOF, or deadline so >30s prose pauses are never cut early)
- * - Standard mode: forwards caller overrides if configured, otherwise delegates to `streamRobinGrpc` defaults.
+ * - Verified tools (including end_turn) need a terminal receipt even after the JSON closes.
+ *   Keep the shorter transport defaults only for callers without the output gate.
  */
 export function resolveRobinStreamTimeouts(
   options: RobinIdleTimeoutOverrides,
-  mode: { strict: boolean; acceptRoutedOutput: boolean },
+  mode: { strict: boolean; acceptRoutedOutput: boolean; guarded?: boolean },
 ): ResolvedRobinStreamTimeouts {
   const base = {
     timeoutMs: resolveRobinGenerationTimeoutMs(options),
@@ -134,13 +135,18 @@ export function resolveRobinStreamTimeouts(
       keepPartialOnDeadline: false,
     };
   }
+  const toolIdle = options.robinToolIdleTimeoutMs ?? (mode.guarded || mode.acceptRoutedOutput ? 15_000 : undefined);
+  const endIdle = options.robinEndTurnIdleTimeoutMs ?? (mode.guarded ? 15_000 : mode.acceptRoutedOutput ? 3_000 : undefined);
+  const toolTimeouts = {
+    ...(toolIdle !== undefined ? { toolIdleTimeoutMs: toolIdle } : {}),
+    ...(endIdle !== undefined ? { endTurnIdleTimeoutMs: endIdle } : {}),
+  };
   if (mode.acceptRoutedOutput) {
     return {
       ...base,
       textIdleTimeoutMs: options.robinTextIdleTimeoutMs ?? 0,
       openToolIdleTimeoutMs: options.robinOpenToolIdleTimeoutMs ?? 45_000,
-      toolIdleTimeoutMs: options.robinToolIdleTimeoutMs ?? 15_000,
-      endTurnIdleTimeoutMs: options.robinEndTurnIdleTimeoutMs ?? 3_000,
+      ...toolTimeouts,
       keepPartialOnDeadline: true,
     };
   }
@@ -148,8 +154,7 @@ export function resolveRobinStreamTimeouts(
     ...base,
     ...(options.robinTextIdleTimeoutMs !== undefined ? { textIdleTimeoutMs: options.robinTextIdleTimeoutMs } : {}),
     ...(options.robinOpenToolIdleTimeoutMs !== undefined ? { openToolIdleTimeoutMs: options.robinOpenToolIdleTimeoutMs } : {}),
-    ...(options.robinToolIdleTimeoutMs !== undefined ? { toolIdleTimeoutMs: options.robinToolIdleTimeoutMs } : {}),
-    ...(options.robinEndTurnIdleTimeoutMs !== undefined ? { endTurnIdleTimeoutMs: options.robinEndTurnIdleTimeoutMs } : {}),
+    ...toolTimeouts,
     keepPartialOnDeadline: false,
   };
 }

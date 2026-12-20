@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 · 等待工具调用的完成信号 / Wait for Robin tool confirmation
+
+- 修复 [#17](https://github.com/Unnori/cortico-provider-gemini-gateway/issues/17)：长上下文下，工具调用已生成但上游尚未确认完成时，粮仓可能提前断流并报 HTTP 409。需要最终校验的普通工具和 `end_turn` 默认允许 15 秒空闲，收到完成信号即可正常收尾。严格模式和手动设置仍按原规则生效。
+- 报错区分空闲超时、缺少完成信号和最终仍为 Legacy 等情况。未通过校验的工具调用不会交付。
+- Fixed [#17](https://github.com/Unnori/cortico-provider-gemini-gateway/issues/17): Long requests could hit HTTP 409 when the gateway stopped listening before Robin confirmed completion. Verified tools, including `end_turn`, now allow 15 seconds of inactivity by default. Strict mode and explicit overrides retain their existing behavior. Errors distinguish idle timeouts, missing completion and a final Legacy label. Unverified calls remain blocked.
+
 ## 0.4.0 · Robin 会话模式与抢占续接 / Robin session modes and interrupted replies
 
 - **升级提示**：已有 Robin 端点保留原隐私设置。新建端点默认使用「高速会话」，对话可能出现在 Gemini 历史中，回答也可能受账号记忆和个性化设置影响。需要临时会话时，请在首次发送前选择「无痕兼容」或「原生无痕」。

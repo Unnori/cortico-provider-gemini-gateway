@@ -56,6 +56,59 @@ describe('official Robin output gate',()=>{
     generationEndpoint:robin.ROBIN_GRPC_PROCESS_QUERY,verifyRobinOutput:true,...options});
   const evidence={...neonHigh,resolvedThinkingLevel:2};
   const tool='<tool_call>{"name":"reply","args":{"message":"hello"}}</tool_call>';
+  it.each(['pet_say','end_turn'])('waits past the old idle cutoff for final Helium confirmation of %s (#17)',async name=>{
+    let requests=0;
+    let completed=false;
+    await withHttp2Server((stream,_,schedule)=>{
+      requests++;
+      stream.resume();
+      stream.on('end',()=>{
+        stream.respond({':status':200,'content-type':'application/grpc'});
+        const route={resolvedModeCategory:1,resolvedThinkingLevel:1};
+        stream.write(encodeRobinFrame({...route,attribution:'Used Legacy model',
+          text:`<tool_call>{"name":"${name}","args":{}}</tool_call>`}));
+        schedule(()=>stream.write(encodeRobinFrame({...route,attribution:'Used Helium model'})),2800);
+        schedule(()=>{
+          completed=true;
+          stream.end(encodeRobinFrame({completed:true}));
+        },3000);
+      });
+    },async baseUrl=>{
+      const client=gateway({baseUrl,robinSessionMode:'compatible',auth:{accessToken:async()=>'mock'}});
+      const calls=[];
+      try {
+        for await(const c of client.stream({...request,model:'gemini-helium',
+          generationConfig:{thinkingConfig:{includeThoughts:true,thinkingLevel:'low'}},
+          tools:[{functionDeclarations:[{name,parameters:{type:'object'}}]}]})){
+          for(const part of c.candidates?.[0]?.content?.parts??[])if(part.functionCall){
+            expect(completed).toBe(true);
+            calls.push(part.functionCall.name);
+          }
+        }
+      }finally{client.stop();}
+      expect(calls).toEqual([name]);
+      expect(requests).toBe(1);
+    });
+  },10000);
+  it.each([
+    [true,false,/idle timeout before upstream completion/],
+    [false,false,/without completion confirmation/],
+    [false,true,/completed with a Legacy label/],
+  ] as const)('distinguishes Legacy at idle=%s completed=%s without delivering tools',async(idle,done,reason)=>{
+    const read=upstream([{...legacyLabel,text:tool,completed:done,resolvedModeCategory:3,resolvedThinkingLevel:2}],
+      {sawCompleted:done,sawGrpcStatusOk:done,endedByIdleTimeout:idle});
+    const out:GeminiChunk[]=[];
+    await expect(collect(gateway().stream(request),out)).rejects.toThrow(reason);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(out).toEqual([]);
+  });
+  it('honors separate idle overrides including zero and preserves strict waiting',async()=>{
+    const read=upstream([{...evidence,text:tool,completed:true}]);
+    for(const opts of [{},{acceptRoutedOutput:true},{robinToolIdleTimeoutMs:0,robinEndTurnIdleTimeoutMs:4200},{strictModelRouting:true}]){
+      await collect(gateway(opts).stream(request),[]);
+    }
+    expect(read.mock.calls.map(([o])=>[o.toolIdleTimeoutMs,o.endTurnIdleTimeoutMs])).toEqual([[15000,15000],[15000,15000],[0,4200],[0,0]]);
+  });
   it('releases held text on a metadata-only frame and stops on a late reversal',async()=>{
     const read=upstream([{text:'Visible body'},legacyLabel,evidence,{resolvedThinkingLevel:1}]);
     const stream=gateway().stream(request);
@@ -343,6 +396,7 @@ describe('strict Robin model routing', () => {
 });
 
 function encodeRobinFrame(opts: {
+  resolvedThinkingLevel?: number;
   text?: string;
   thought?: string;
   responseId?: string;
@@ -358,6 +412,7 @@ function encodeRobinFrame(opts: {
   if (opts.completed !== undefined) clientParts.push(robin.varintField(9, opts.completed ? 1 : 0));
   if (opts.attribution) clientParts.push(robin.stringField(30, opts.attribution));
   if (opts.resolvedModeCategory !== undefined) clientParts.push(robin.varintField(41, opts.resolvedModeCategory));
+  if (opts.resolvedThinkingLevel !== undefined) clientParts.push(robin.varintField(42, opts.resolvedThinkingLevel));
   return robin.frameGrpcMessage(robin.lengthDelimited(1003, lengthDelimitedBody(clientParts)));
 }
 
