@@ -4,7 +4,9 @@
 
 - 修复 Free 手填 Helium 和 Flash-Lite 收到正常 Auto 标签时的两类 409。面板展示上游实际报告的模型和思考深度，未披露型号时标明 Auto。
 - 同模型额度全部用尽后改用 Auto 需要预授权，默认关闭。严格路由始终禁止降级。
+- Free 用户可直接选择 `gemini-auto` 或 Flash-Lite，建议从 Low 开始。无需打开额外开关。需要精确选模时，展开「会话与模型设置 → 路由、续接与用量统计」即可开启严格模型路由。
 - Fixed two 409 errors affecting Free Helium preferences and normal Flash-Lite Auto labels. The panel shows reported attribution and reasoning without guessing undisclosed models. Quota fallback requires opt-in and never overrides strict routing.
+- Free users can start with `gemini-auto` or Flash-Lite at Low. No extra switches are needed. To require an exact match, enable strict routing under **Session & model settings → Routing, continuation & usage**.
 
 ## 0.4.1 · 等待工具调用的完成信号 / Wait for Robin tool confirmation
 

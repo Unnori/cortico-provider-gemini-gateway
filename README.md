@@ -82,7 +82,7 @@
    ```text
    cortico-provider-gemini-gateway
    ```
-   > 指定版本安装：`cortico-provider-gemini-gateway@0.4.1`。若镜像尚未同步，可将「npm 源」留空保存，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包，解压后选择「从本机目录安装」。
+   > 指定版本安装：`cortico-provider-gemini-gateway@0.4.2`。若镜像尚未同步，可将「npm 源」留空保存，或从 [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases) 下载压缩包，解压后选择「从本机目录安装」。
 3. 安装完成后重启 Coopanion，在 **模型供应商 → 新建** 中选中本扩展。
 4. 打开 **接入与账号**。展开「连接模式与自动地址」选择协议，在同一区域完成鉴权和连接测试。
    - **Robin 模式**：粘入自备的桌面 OAuth 客户端 JSON，点击「保存 OAuth 配置」，再点击「打开浏览器认证」。首次发送前，在「会话与模型设置」确认会话模式。新建端点默认使用高速会话，对话可能出现在 Gemini 历史中。
@@ -109,7 +109,7 @@
 - **原生无痕**：使用原生临时请求。Google 可能把指定模型换成 Auto。此时不能执行工具；如需自动调度工具，可直接选择 Auto。
 - **从旧版升级**：原来使用临时会话或未设置 `temporaryChat` 的端点沿用无痕兼容。原普通会话保留旧清理方式；手动选择「高速会话」后，新会话才启用闲置清理。
 - **模型选择**：Free 推荐 `gemini-auto`。仅有 Free 账号、目录只提供 Flash-Lite 时，普通模式下填写 Helium 或旧 Hydrogen 会改用 Auto。Flash-Lite 的模式 6 也可能收到 Auto 标签；这时无法确认底层模型。模型面板分别显示请求偏好、实际策略、上游归属和思考档位。
-- **额度降级**：优先使用支持同一模型的账号。开启「额度耗尽后允许 Auto」后，确认全部匹配账号额度耗尽才会转 Auto。网络错误和临时限流不算耗尽。下一轮重新优先所选模型。
+- **路由设置**：展开「会话与模型设置 → 路由、续接与用量统计」，可找到「严格模型路由」和「额度耗尽后允许 Auto」。两项默认关闭，Free 兼容调度无需开启。允许额度降级后，只有确认所有匹配账号额度用尽才会转 Auto。网络错误和临时限流不算耗尽。下一轮重新优先所选模型。
 - **放行策略**：普通模式接受已核实的同模型思考调整。严格模式等待最终确认，指定模型和思考档位必须命中，禁用额度降级；主动选 Auto 则由上游决定两者。工具（包括预先安排的 Auto 请求）须通过最终路由和参数完整性校验。已交付部分内容后遇到异常不重放。
 - **被动收流影子观测（`robinIdleShadow: true`）**：以只读单调时钟记录候选收尾窗口命中与晚到帧类别统计，不改变原有超时、切号或输出行为。
 
@@ -176,7 +176,7 @@ WebUI 修改会自动同步至配置。手写配置时可参考 [配置示例](.
 | `historyMedia` | `'auto'` | 历史附件发送策略：`'auto'`（官方 API 保留历史含 18 MB 兜底，Web2API / RPC / Robin 仅发本轮）、`'latest'` 或 `'all'` |
 | `strictModelRouting` | `false` | 按单账号授权目录选号，并在收到完成确认且核对模型归属后再交付可见内容 |
 | `robinQuotaAutoFallback` | `false` | 仅普通模式，允许同模型账号额度全部耗尽后改用 Auto；旧的换模正文选项不会开启此权限 |
-| `acceptRoutedOutput` | `false` | 仅非严格时允许已知路由变化的正文 |
+| `acceptRoutedOutput` | `false` | 仅非严格时接受部分已知换模的正文；不能绕过指定付费模型的保护，也不授权降级 |
 | `robinStatefulSession` | `true` | 同会话增量续接，关闭后每轮发送完整上下文 |
 | `robinQuotaTelemetry` | `false` | 仅 Robin：本地脱敏记录高精度 5h / 周额度变化快照（不含密钥与正文），驱动 WebUI 折叠式多账号额度曲线与混档轮数分布图 |
 | `robinIdleShadow` | `false` | 只读记录各窗口候选收尾时机与晚到帧分类统计 |

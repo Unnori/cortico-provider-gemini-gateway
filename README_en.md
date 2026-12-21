@@ -82,7 +82,7 @@ Choose a protocol under **Connection & accounts** to see the authentication and 
    ```text
    cortico-provider-gemini-gateway
    ```
-   > To install this version, enter `cortico-provider-gemini-gateway@0.4.1`. If a mirror lags, clear the npm registry field or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases), extract it and install from the local folder.
+   > To install this version, enter `cortico-provider-gemini-gateway@0.4.2`. If a mirror lags, clear the npm registry field or download an archive from [GitHub Releases](https://github.com/Unnori/cortico-provider-gemini-gateway/releases), extract it and install from the local folder.
 3. Restart Coopanion, navigate to **Model connections → New**, and select this extension.
 4. Open **Connection & accounts**. Expand the connection settings to select a protocol, authenticate and test it.
    - **Robin mode**: Paste your desktop OAuth client JSON, click **Save OAuth config**, then **Open browser auth**. Check **Session & model settings** before sending your first message. New endpoints default to Fast, so chats may appear in Gemini history.
@@ -109,7 +109,7 @@ Choose a protocol under **Connection & accounts** to see the authentication and 
 - **Private · native** uses native temporary chats. Google may switch a named route to Auto. Tools are blocked on unexpected switches. Choose Auto explicitly to let Google route tool requests.
 - **Upgrading:** Older endpoints with temporary chats enabled or `temporaryChat` omitted use Private · compatible. Older regular chats keep their previous cleanup behavior. Select Fast to enable idle cleanup for new chats.
 - **Model selection:** Free users can choose `gemini-auto`. With only Free accounts listing Flash-Lite alone, non-strict Helium and legacy Hydrogen requests use Auto. Flash-Lite mode 6 can also report Auto without disclosing the underlying model. The panel shows the original preference, effective route, attribution and reasoning levels.
-- **Quota fallback:** Matching accounts take priority. Opt in to Auto when all matching accounts have exhausted their quota. Network errors and transient throttling do not count. Each new call prefers the original model again.
+- **Routing settings:** Expand **Session & model settings → Routing, continuation & usage** for strict routing and quota fallback. Both are off by default. Free compatibility requires neither. If you opt in, Auto takes over only when all matching accounts have exhausted their quota. Network errors and transient throttling do not count. Each new call prefers the original model again.
 - **Output:** Normal routing accepts verified reasoning adjustments on the same model. Strict routing waits for a final model and reasoning match and disables quota fallback. Explicit Auto lets the backend choose both. Tools, including planned Auto calls, require final verification and complete arguments. Partial output is never replayed.
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
 
@@ -176,7 +176,7 @@ The WebUI saves changes to your endpoint configuration. For manual setup, see th
 | `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
 | `robinQuotaAutoFallback` | `false` | Allow Auto on confirmed exhaustion of all matching accounts outside strict mode. Accepting changed text does not grant this permission. |
-| `acceptRoutedOutput` | `false` | Non-strict only: accept text on known routing changes |
+| `acceptRoutedOutput` | `false` | Non-strict only: accept text on some known routing changes. Does not override paid model protection or authorize fallback. |
 | `robinStatefulSession` | `true` | Reuse matching conversations; disable to send full context every turn |
 | `robinQuotaTelemetry` | `false` | Robin only: privacy-safe local high-precision 5h / weekly quota delta snapshots (no secrets or prompts), powering the collapsible WebUI trajectory chart and mixed-tier turns breakdown |
 | `robinIdleShadow` | `false` | Passive monotonic-clock logging of candidate idle cutoffs and late upstream frames |
