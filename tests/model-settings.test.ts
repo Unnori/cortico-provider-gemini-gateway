@@ -281,6 +281,18 @@ describe('model declared formats and automatic pricing (opencode style)', () => 
       const initialState = await ui.invoke!(MODEL_SETTINGS_PANEL, 'pricing-state', [{ name: 'local-robin' }]) as ModelSettings;
       expect(initialState.inputs.find(i => i.kind === 'image')?.enabled).toBe(true);
       expect(initialState.configuredContextWindow).toBe(65_536);
+      expect(initialState.routing).toMatchObject({strict:false,quotaAuto:false});
+      const policy = (key:string,enabled:unknown) => ui.invoke!(MODEL_SETTINGS_PANEL,'robin-routing-save',[
+        {name:'local-robin',key,enabled},
+      ]);
+      await expect(policy('robinQuotaAutoFallback','true')).rejects.toThrow();
+      await expect(policy('accountRouting',true)).rejects.toThrow();
+      await policy('robinQuotaAutoFallback',true);
+      await policy('strictModelRouting',true);
+      await expect(policy('robinQuotaAutoFallback',false)).rejects.toThrow();
+      expect(currentEntry.options).toMatchObject({strictModelRouting:true,robinQuotaAutoFallback:true});
+      await policy('strictModelRouting',false);
+      await policy('robinQuotaAutoFallback',false);
 
       // Simulate user manually typing a new model name directly into host input before toggling another switch.
       currentEntry.spec = { ...currentEntry.spec!, model: 'gemini-2.5-flash' };

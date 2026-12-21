@@ -920,6 +920,26 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     expect(count.textContent).toBe('10 件');
   });
 
+  it('keeps quota consent dormant in strict mode and distinguishes Auto from a named attribution', async () => {
+    let strict = false;
+    const fx = await mountPanel(async (method:string,args?:unknown[])=>{
+      if (method==='robin-routing-save') strict = (args![0] as {enabled:boolean}).enabled;
+      return makeSettings({routing:{strict, quotaAuto:true,receipt:{
+        preference:'gemini-helium',effective:'gemini-auto',reason:'free',attribution:'Used auto model selection',
+        requestedLevel:2,resolvedLevel:1,verification:'confirmed',completed:true,delivered:true,
+      }}});
+    });
+    cleanups.push(fx.dispose);
+    const [lock, consent] = fx.root.querySelector('.ggw-routing')!.querySelectorAll('input');
+    expect(fx.root.querySelector('.ggw-last-route')!.textContent).toContain('具体模型未披露');
+    expect(consent.checked).toBe(true);
+    lock.checked=true;
+    lock.dispatchEvent(new Event('change'));
+    await vi.waitFor(()=>expect(lock.disabled).toBe(false));
+    expect(consent.checked).toBe(true);
+    expect(consent.disabled).toBe(true);
+  });
+
   it('renders grouped Robin switches with uniform controls and dispatches robin-session-save and quota-telemetry-save cleanly', async () => {
     let stateful = false;
     let telemetry = false;

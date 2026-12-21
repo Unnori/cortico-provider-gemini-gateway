@@ -22,6 +22,8 @@ export function inferRobinPlanFromPolicy(policy?: string): { plan: string; userT
   if (!lower) return undefined;
   if (lower.includes('ultra')) return { plan: 'Ultra', userTier: 'TIER2' };
   if (lower.includes('pro')) return { plan: 'Pro', userTier: 'TIER1' };
+  // launch_free_helium_policy describes Free eligibility, not a Plus subscription.
+  if (/(?:^|[_-])free(?:[_-]|$)/.test(lower)) return { plan: 'Free', userTier: 'TIER_BASIC' };
   if (lower.includes('plus') || lower.includes('lite') || lower.includes('helium')) {
     return { plan: 'Plus', userTier: 'TIER_PLUS' };
   }

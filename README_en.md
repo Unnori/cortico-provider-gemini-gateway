@@ -106,9 +106,11 @@ Choose a protocol under **Connection & accounts** to see the authentication and 
 
 - **Fast** uses regular chats. After 10 idle minutes the original account requests deletion of verified chats created by this instance. The local queue retries after 1, 5 and 30 minutes, then allows manual retry. Check history if identifiers are missing, access is lost or the instance is deleted. A receipt does not guarantee complete erasure.
 - **Private · compatible** uses an experimental temporary request to keep your selected model. It may increase latency or affect tools and quota.
-- **Private · native** uses native temporary chats. Google may switch to Auto. When it explicitly reports Auto, the gateway accepts only text.
+- **Private · native** uses native temporary chats. Google may switch a named route to Auto. Tools are blocked on unexpected switches. Choose Auto explicitly to let Google route tool requests.
 - **Upgrading:** Older endpoints with temporary chats enabled or `temporaryChat` omitted use Private · compatible. Older regular chats keep their previous cleanup behavior. Select Fast to enable idle cleanup for new chats.
-- **Output** streams once model, mode and reasoning match. A late reversal stops partial output without replay. Strict mode waits for final evidence. Non-strict mode can opt in to text on known changes. Tools always require final verification and complete arguments.
+- **Model selection:** Free users can choose `gemini-auto`. With only Free accounts listing Flash-Lite alone, non-strict Helium and legacy Hydrogen requests use Auto. Flash-Lite mode 6 can also report Auto without disclosing the underlying model. The panel shows the original preference, effective route, attribution and reasoning levels.
+- **Quota fallback:** Matching accounts take priority. Opt in to Auto when all matching accounts have exhausted their quota. Network errors and transient throttling do not count. Each new call prefers the original model again.
+- **Output:** Normal routing accepts verified reasoning adjustments on the same model. Strict routing waits for a final model and reasoning match and disables quota fallback. Explicit Auto lets the backend choose both. Tools, including planned Auto calls, require final verification and complete arguments. Partial output is never replayed.
 - **Passive Shadow Telemetry (`robinIdleShadow: true`)**: Records monotonic-clock candidate idle triggers and late-arriving frame categories into structured logs without altering failover or stream delivery behavior.
 
 ### Continuation and diagnostics
@@ -173,6 +175,7 @@ The WebUI saves changes to your endpoint configuration. For manual setup, see th
 | `robinMaxAttachments` | `4` | Robin gRPC limit per request (1–10 files across all types, under **Session & model settings**). Native uploads have a 20 MiB total budget. Newer files take priority and are sent in their original order. Worlds set their own batch sizes. |
 | `historyMedia` | `'auto'` | Historical media policy: `'auto'` (Official API keeps history with 18 MB safeguard; Web2API / RPC / Robin send latest turn only), `'latest'`, or `'all'` |
 | `strictModelRouting` | `false` | Filter accounts by authorized catalog and hold output until matching completion attribution |
+| `robinQuotaAutoFallback` | `false` | Allow Auto on confirmed exhaustion of all matching accounts outside strict mode. Accepting changed text does not grant this permission. |
 | `acceptRoutedOutput` | `false` | Non-strict only: accept text on known routing changes |
 | `robinStatefulSession` | `true` | Reuse matching conversations; disable to send full context every turn |
 | `robinQuotaTelemetry` | `false` | Robin only: privacy-safe local high-precision 5h / weekly quota delta snapshots (no secrets or prompts), powering the collapsible WebUI trajectory chart and mixed-tier turns breakdown |

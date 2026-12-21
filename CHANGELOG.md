@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 · Robin 自动调度与归属 / Robin routing and attribution
+
+- 修复 Free 手填 Helium 和 Flash-Lite 收到正常 Auto 标签时的两类 409。面板展示上游实际报告的模型和思考深度，未披露型号时标明 Auto。
+- 同模型额度全部用尽后改用 Auto 需要预授权，默认关闭。严格路由始终禁止降级。
+- Fixed two 409 errors affecting Free Helium preferences and normal Flash-Lite Auto labels. The panel shows reported attribution and reasoning without guessing undisclosed models. Quota fallback requires opt-in and never overrides strict routing.
+
 ## 0.4.1 · 等待工具调用的完成信号 / Wait for Robin tool confirmation
 
 - 修复 [#17](https://github.com/Unnori/cortico-provider-gemini-gateway/issues/17)：长上下文下，工具调用已生成但上游尚未确认完成时，粮仓可能提前断流并报 HTTP 409。需要最终校验的普通工具和 `end_turn` 默认允许 15 秒空闲，收到完成信号即可正常收尾。严格模式和手动设置仍按原规则生效。

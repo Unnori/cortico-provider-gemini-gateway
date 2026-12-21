@@ -42,7 +42,7 @@ import {
   type RobinRoutingObservation,
   type RobinUploadedAttachment,
 } from './robin-grpc.ts';
-import { knownRobinModel } from './robin-models.ts';
+import { canonicalRobinModelId, isRobinThinkingClampOnly, knownRobinModel } from './robin-models.ts';
 import {
   RobinSessionCache,
   type RobinSessionDescriptor,
@@ -77,10 +77,23 @@ export {
   type RobinAttemptRouting,
 };
 
+export interface RobinRoutePlan {
+  /** Ordered accounts selected by the official account planner. */
+  accounts: string[];
+  /** The model the user asked for (the preference recorded on receipts). */
+  requestedModel: string;
+  /** The model actually sent on the wire (`gemini-auto` for a planned Auto fallback). */
+  effectiveModel: string;
+  /** Why the planner changed the wire model; absent for active Auto or named routes. */
+  autoReason?: 'free' | 'quota';
+}
+
 export interface GatewayAuthProvider {
   accessToken(force?: boolean): Promise<string>;
   enabled?: () => boolean;
   selectAccounts?: (model?: string, signal?: AbortSignal) => string[] | Promise<string[]>;
+  /** Official Robin account planning hook. Return `undefined` to use `selectAccounts`. */
+  planRobinRoute?: (model?: string, signal?: AbortSignal) => RobinRoutePlan | undefined | Promise<RobinRoutePlan | undefined>;
   isAccountCoolingDown?: (accountId: string) => boolean;
   isAccountStickyHealthy?: (accountId: string, model?: string) => boolean;
   accessTokenFor?: (accountId: string, force?: boolean, failedToken?: string) => Promise<string>;
@@ -123,6 +136,8 @@ export interface GatewayClientOptions {
   strictModelRouting?: boolean;
   /** Deliver usable output on its observed route, including incomplete responses. */
   acceptRoutedOutput?: boolean;
+  /** Explicit opt-in for planning Auto once when every eligible account's quota is confirmed exhausted. */
+  robinQuotaAutoFallback?: boolean;
   estimateRobinTokens?: boolean | (() => boolean);
   robinStatefulSession?: boolean | (() => boolean);
   robinSessionCache?: RobinSessionCache;
@@ -141,6 +156,8 @@ export interface GatewayClientOptions {
     elapsedMs: number;
     completed: boolean;
     aborted: boolean;
+    /** True once at least one chunk from this attempt was yielded to the caller. */
+    delivered?: boolean;
     robinRouting: RobinAttemptRouting;
   }) => void;
   onToolCallRepair?: (info: { name: string; strategy: ToolCallRepairStrategy }) => void;
@@ -260,13 +277,18 @@ class RobinContinuationFallbackError extends Error {
   }
 }
 
-function verifiedRoute(r?: RobinAttemptRouting): boolean {
-  if (r?.requestedModel==='gemini-auto') return /^used auto model selection$/i.test(r.attribution ?? '') && !r.fallback && !r.downgradeReason;
-  const level=/\b(low|medium|high)(?: model)?$/i.exec(r?.attribution ?? '')?.[1]?.toLowerCase();
-  if (level && ({low:1,medium:4,high:2} as Record<string,number>)[level]!==r?.requestedThinkingLevel) return false;
-  return !!r && r.verification==='confirmed' && !!r.attribution
-    && r.requestedModeCategory!==undefined && r.resolvedModeCategory===r.requestedModeCategory
-    && (r.requestedThinkingLevel===undefined || r.requestedThinkingLevel===r.resolvedThinkingLevel);
+const ROBIN_LEVEL_BY_LABEL: Record<string, number> = { low: 1, medium: 4, high: 2 };
+
+function verifiedRoute(r?: RobinAttemptRouting, opts?: { strict?: boolean }): boolean {
+  if (r?.requestedModel==='gemini-auto') return r.verification==='confirmed' && !!r.attribution && !r.fallback && !r.downgradeReason;
+  if (!r || r.verification !== 'confirmed' || !r.attribution
+    || r.requestedModeCategory === undefined || r.resolvedModeCategory !== r.requestedModeCategory) return false;
+  const strict = opts?.strict === true;
+  const level = /\b(low|medium|high)(?: model)?$/i.exec(r.attribution)?.[1]?.toLowerCase();
+  if (level && ROBIN_LEVEL_BY_LABEL[level] !== r.resolvedThinkingLevel) return false;
+  if (r.requestedThinkingLevel === undefined || r.requestedThinkingLevel === r.resolvedThinkingLevel) return true;
+  return !strict && !r.fallback && [0,1,2,4].includes(r.resolvedThinkingLevel ?? -1)
+    && (!r.downgradeReason || isRobinThinkingClampOnly(r));
 }
 
 export class GatewayClient {
@@ -643,14 +665,18 @@ export class GatewayClient {
       observe?: (cid: string) => void; receipt?: RobinAttemptRouting;
       upstreamMs?: number; firstToolMs?: number; started: number;
     },
+    routingContext?: { requestedPreference?: string; autoReason?: 'free' | 'quota'; protectedTarget?: boolean },
   ): AsyncGenerator<GeminiChunk> {
     const startedAt = performance.now();
     const thinkingCfg = record(input.generationConfig?.thinkingConfig);
     const includeThoughts = typeof thinkingCfg?.includeThoughts === 'boolean' ? thinkingCfg.includeThoughts : true;
     const reasoningEffort = typeof thinkingCfg?.thinkingLevel === 'string' ? thinkingCfg.thinkingLevel : undefined;
-    const overrideModeCategory = this.options.resolveRobinModeCategory?.(input.model, accountId);
+    const isAutoModel = canonicalRobinModelId(input.model) === 'gemini-auto';
+    const requestedOverrideModeCategory = this.options.resolveRobinModeCategory?.(input.model, accountId);
+    const overrideModeCategory = isAutoModel ? undefined : requestedOverrideModeCategory;
     const requestedMode = resolveRobinMode(input.model, includeThoughts, reasoningEffort, overrideModeCategory);
     if ((strict || (acceptRoutedOutput && this.options.strictModelRouting))
+        && !isAutoModel
         && (requestedMode.smartModelSelection || (overrideModeCategory === undefined && !knownRobinModel(input.model)))) {
       throw new GatewayError(400, 'generation', { detail: 'Strict Robin routing requires a known fixed model from the model catalog' });
     }
@@ -758,6 +784,8 @@ export class GatewayClient {
     onMeta({
       readRouting: () => {
         const receipt = tracker.buildReceipt({ strict, acceptRoutedOutput, streamSummary });
+        if (routingContext?.requestedPreference) receipt.requestedPreference = routingContext.requestedPreference;
+        if (routingContext?.autoReason) receipt.autoReason = routingContext.autoReason;
         if (session) {
           if (session.plan.mode === 'continue') {
             receipt.sessionReuse = 'continued';
@@ -853,9 +881,9 @@ export class GatewayClient {
       if (frame.responseId) latestRc = frame.responseId;
       tracker.observeFrame(frame, Math.round(performance.now() - startedAt));
       if (policy) {
-        const ready=verifiedRoute(policy.receipt);
+        const ready=verifiedRoute(policy.receipt,{strict});
         policy.receipt=routingReceipt(tracker.snapshot());
-        if (policy.guarded && !strict && !ready && verifiedRoute(policy.receipt) && continuationVerified && yieldedAnyChunk) {
+        if (policy.guarded && !strict && !ready && verifiedRoute(policy.receipt,{strict}) && continuationVerified && yieldedAnyChunk) {
           yield {};
         }
         if (frame.completed) policy.upstreamMs ??= Date.now()-policy.started;
@@ -1106,11 +1134,12 @@ export class GatewayClient {
 
     if (policy?.guarded) {
       const receipt=routingReceipt(observation);
-      const matched=verifiedRoute(receipt) && !finalDowngrade;
+      const matched=verifiedRoute(receipt,{strict}) && !finalDowngrade;
       const auto=/^used auto model selection$/i.test(receipt.attribution ?? '');
       const known=auto || (receipt.attribution && !/legacy/i.test(receipt.attribution)
         && receipt.resolvedModeCategory!==undefined && receipt.resolvedThinkingLevel!==undefined);
-      const allowedText=!strict && ((policy.native && auto) || (acceptRoutedOutput && known));
+      const allowedText=!strict && !routingContext?.protectedTarget && !routingContext?.autoReason
+        && ((policy.native && auto) || (acceptRoutedOutput && known));
       policy.textOnly=!matched;
       if (!upstreamComplete || streamSummary?.endedByDeadline || incompleteToolCall || (hadPendingToolMarkup && emittedToolCallCount>0)
         || (!matched && (!allowedText || emittedVisibleTextCount===0))) {
@@ -1153,7 +1182,7 @@ export class GatewayClient {
       && !incompleteToolCall
       && !signal.aborted
       && !finalDowngrade
-      && (!policy?.guarded || verifiedRoute(routingReceipt(observation)))
+      && (!policy?.guarded || verifiedRoute(routingReceipt(observation),{strict}))
       && (!expectedContinuationCid || latestCid === expectedContinuationCid),
     );
     const turnImages = attachments.filter(att => att.mimeType.startsWith('image/')).length;
@@ -1192,8 +1221,9 @@ export class GatewayClient {
     const usePool=this.options.robinPool===true;
     const proxy=this.options.proxyUrl;
     const connector=this.options.connectHttp2 ?? (guarded ? createHttp2Connector(proxy) : this.h2Connector);
-    const acceptRoutedOutput = useRobinGrpc && this.options.acceptRoutedOutput === true && !(guarded && this.options.strictModelRouting);
-    const strict = this.protocol === 'robin' && this.options.strictModelRouting === true && !acceptRoutedOutput;
+    const baseAcceptRoutedOutput = useRobinGrpc && this.options.acceptRoutedOutput === true && !(guarded && this.options.strictModelRouting);
+    const baseStrict = this.protocol === 'robin' && this.options.strictModelRouting === true && !baseAcceptRoutedOutput;
+    const planRoute = this.options.auth?.planRobinRoute;
     const sessionDescriptor = options.session;
     const statefulEnabled = useRobinGrpc
       && this.isRobinStatefulSessionEnabled()
@@ -1208,7 +1238,7 @@ export class GatewayClient {
       releaseQueue = await this.queue.acquire(options.signal, effectiveConcurrency);
       if (this.lastMode!==mode) this.robinSessions.forget();
       this.lastMode=mode;
-      if (strict && !useRobinGrpc) {
+      if (baseStrict && !useRobinGrpc) {
         throw new GatewayError(400, 'generation', { detail: 'Strict Robin routing requires the native ProcessQuery endpoint' });
       }
       const isOfficialGemini = this.protocol === 'gemini' && isOfficialGeminiBaseUrl(this.base);
@@ -1229,23 +1259,44 @@ export class GatewayClient {
       const deadline = AbortSignal.timeout(this.protocol === 'robin' ? generationTimeoutMs + 300_000 : generationTimeoutMs);
       const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
       const authActive = Boolean(this.options.auth && (!this.options.auth.enabled || this.options.auth.enabled()));
-      const selectedIds = authActive && this.options.auth?.selectAccounts
-        ? await this.options.auth.selectAccounts(input.model, signal)
-        : [];
+      const routePlan = authActive && planRoute
+        ? await planRoute(input.model, signal)
+        : undefined;
+      signal.throwIfAborted();
+      let selectedIds: string[];
+      if (routePlan) {
+        if (!Array.isArray(routePlan.accounts) || routePlan.accounts.length === 0) {
+          throw new GatewayError(409, 'model selection', { detail: 'No available Robin account for this request' });
+        }
+        selectedIds = [...routePlan.accounts];
+      } else {
+        selectedIds = authActive && this.options.auth?.selectAccounts
+          ? await this.options.auth.selectAccounts(input.model, signal)
+          : [];
+      }
+      const requestedModel = routePlan?.requestedModel ?? input.model;
+      const plannedModel = routePlan?.effectiveModel ?? input.model;
+      const plannedAuto = !!routePlan?.autoReason;
+      if (plannedAuto && (!useRobinGrpc || baseStrict || plannedModel !== 'gemini-auto')) {
+        throw new GatewayError(400, 'generation', { detail: 'Planned Robin Auto requires the native ProcessQuery endpoint' });
+      }
+      const protectedTarget = !!routePlan && canonicalRobinModelId(plannedModel) !== 'gemini-3.5-flash-lite';
+      const acceptRoutedOutput = !protectedTarget && baseAcceptRoutedOutput;
+      const strict = baseStrict;
       const accountCandidates: (string | undefined)[] = selectedIds.length > 0 ? [...selectedIds] : [undefined];
       const thinkingCfg = record(input.generationConfig?.thinkingConfig);
       const sessionThinkingLevel = resolveRobinMode(
-        input.model,
+        plannedModel,
         typeof thinkingCfg?.includeThoughts === 'boolean' ? thinkingCfg.includeThoughts : true,
         typeof thinkingCfg?.thinkingLevel === 'string' ? thinkingCfg.thinkingLevel : undefined,
       ).thinkingLevel;
       if (statefulEnabled && sessionDescriptor && accountCandidates.length > 1) {
         const isStickyHealthy = this.options.auth?.isAccountStickyHealthy
-          ? (id: string) => this.options.auth!.isAccountStickyHealthy!(id, input.model)
+          ? (id: string) => this.options.auth!.isAccountStickyHealthy!(id, plannedModel)
           : (id: string) => !this.options.auth?.isAccountCoolingDown?.(id);
         const stickyId = this.robinSessions.findStickyAccount(
           sessionDescriptor,
-          input.model,
+          plannedModel,
           sessionThinkingLevel,
           accountCandidates,
           isStickyHealthy,
@@ -1320,6 +1371,7 @@ export class GatewayClient {
           signal.throwIfAborted();
           const conversations = new Set<string>();
           let observed = false;
+          let delivered = false;
           let started: number | undefined;
           let status: number | null = null;
           let upstreamRejected = false;
@@ -1336,7 +1388,9 @@ export class GatewayClient {
             previousImages: number;
             turnImages: number;
           } | null | undefined;
-          const effectiveModel=accountId && guarded ? this.options.effectiveRobinModel?.(input.model,accountId) ?? input.model : input.model;
+          const effectiveModel = routePlan
+            ? plannedModel
+            : (accountId && guarded ? this.options.effectiveRobinModel?.(input.model,accountId) ?? input.model : input.model);
           if (sessionDescriptor && guarded) this.robinSessions.retireOthers(sessionDescriptor.sessionKey,sessionAccountKey);
           let sessionPlan = statefulEnabled && sessionDescriptor
             ? this.robinSessions.plan(
@@ -1392,7 +1446,11 @@ export class GatewayClient {
               }, accountId, allowDowngradeFailover && !policy.native, strict, acceptRoutedOutput, sessionPlan ? {
                 plan: sessionPlan,
                 ...(fallbackFromReason ? { fallbackFrom: fallbackFromReason } : {}),
-              } : undefined, temporaryChat, policy)) {
+              } : undefined, temporaryChat, policy, {
+                requestedPreference: requestedModel,
+                protectedTarget,
+                ...(plannedAuto && routePlan?.autoReason ? { autoReason: routePlan.autoReason } : {}),
+              })) {
                 if (guarded) {
                   if (chunk.candidates?.some(c=>c.content?.parts.some(p=>p.functionCall))) {
                     timings.firstToolMs ??= Date.now()-started;
@@ -1404,13 +1462,14 @@ export class GatewayClient {
                     firstHeldTool ??= pending.length;
                   }
                   if (chunk.candidates?.length) pending.push(chunk);
-                  if (!strict && verifiedRoute(policy.receipt)) {
+                  if (!strict && !plannedAuto && verifiedRoute(policy.receipt)) {
                     const count=firstHeldTool ?? pending.length;
                     if (firstHeldTool!==undefined) firstHeldTool=0;
                     for (const ready of pending.splice(0,count)) {
                       signal.throwIfAborted();
                       observed=true;
                       if (ready.candidates?.some(c=>c.content?.parts.some(p=>p.text && !p.thought))) timings.firstBodyMs ??=Date.now()-started;
+                      delivered=true;
                       yield {...ready,modelVersion:policy.receipt?.attribution ?? effectiveModel};
                     }
                   }
@@ -1421,6 +1480,7 @@ export class GatewayClient {
                 if (strict || holdTool) pending.push(chunk);
                 else if (!acceptRoutedOutput || chunk.candidates?.length) {
                   if (acceptRoutedOutput) observed = true;
+                  delivered = true;
                   yield chunk;
                 }
               }
@@ -1438,6 +1498,7 @@ export class GatewayClient {
                   }
                   observed = true;
                   if (chunk.candidates?.some(c=>c.content?.parts.some(p=>p.text && !p.thought))) timings.firstBodyMs ??=Date.now()-started;
+                  delivered = true;
                   yield { ...chunk, modelVersion: verifiedModel };
                 }
               }
@@ -1545,6 +1606,7 @@ export class GatewayClient {
               received ||= Boolean(parts.length || event.parts?.length || event.finishReason);
               if (parts.length || event.usageMetadata || event.responseId || event.modelVersion) {
                 observed = true;
+                delivered = true;
                 yield {
                   ...(parts.length ? { candidates: [{ content: { role: 'model', parts } }] } : {}),
                   usageMetadata: event.usageMetadata, responseId: event.responseId, modelVersion: event.modelVersion,
@@ -1556,6 +1618,7 @@ export class GatewayClient {
             const parserTail = parser.finish();
             const parts = robinFilter ? [...robinFilter.feed(parserTail), ...robinFilter.finish()] : parserTail;
             completed = true;
+            delivered = true;
             yield { candidates: [{ ...(parts.length ? { content: { role: 'model', parts } } : {}), finishReason: finishReason ?? 'STOP' }] };
             if (accountId) this.options.auth?.onAccountSuccess?.(accountId, false, started);
             return;
@@ -1722,14 +1785,19 @@ export class GatewayClient {
             if (!lease) await this.cleanup(conversations, headers);
             if (started !== undefined) {
               const robinRouting = useRobinGrpc
-                ? (readRouting?.() ?? { requestedModel: input.model, verification: 'unconfirmed' })
+                ? (readRouting?.() ?? {
+                  requestedModel: plannedModel,
+                  requestedPreference: requestedModel,
+                  verification: 'unconfirmed',
+                  ...(plannedAuto && routePlan?.autoReason ? { autoReason: routePlan.autoReason } : {}),
+                } as RobinAttemptRouting)
                 : undefined;
               const elapsedMs = Date.now() - started;
               if (robinRouting && guarded) {
                 Object.assign(robinRouting,timings,{upstreamMs:policy.upstreamMs,
                   tailMs:policy.upstreamMs===undefined?undefined:Math.max(0,elapsedMs-policy.upstreamMs),
-                  ...(effectiveModel!==input.model?{migratedFrom:input.model}:{})});
-                if (robinRouting.verification==='confirmed' && !verifiedRoute(robinRouting)) {
+                  ...(effectiveModel!==input.model && !plannedAuto?{migratedFrom:input.model}:{})});
+                if (robinRouting.verification==='confirmed' && !verifiedRoute(robinRouting,{strict})) {
                   robinRouting.verification=robinRouting.resolvedThinkingLevel!==undefined
                     && robinRouting.requestedThinkingLevel!==robinRouting.resolvedThinkingLevel?'different':'unconfirmed';
                 }
@@ -1750,6 +1818,7 @@ export class GatewayClient {
                     elapsedMs,
                     completed,
                     aborted: signal.aborted,
+                    delivered,
                     robinRouting,
                   });
                 } catch {}

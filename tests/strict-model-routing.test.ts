@@ -56,6 +56,26 @@ describe('official Robin output gate',()=>{
     generationEndpoint:robin.ROBIN_GRPC_PROCESS_QUERY,verifyRobinOutput:true,...options});
   const evidence={...neonHigh,resolvedThinkingLevel:2};
   const tool='<tool_call>{"name":"reply","args":{"message":"hello"}}</tool_call>';
+  it.each([
+    ['gemini-auto', 'Used Helium model', 1, true],
+    ['gemini-auto', 'Used auto model selection', 6, true],
+    ['gemini-3.5-flash-lite', 'Used auto model selection', 6, false],
+    ['gemini-helium', 'Used Helium model', 1, false],
+  ] as const)('delivers one verified tool for %s / %s when reasoning is adjusted',async(model,modelVersion,resolvedModeCategory,strict)=>{
+    const read=upstream([{text:tool,modelVersion,resolvedModeCategory,resolvedThinkingLevel:1,completed:true}]);
+    const out:GeminiChunk[]=[];
+    await collect(gateway({strictModelRouting:strict}).stream({...request,model}),out);
+    expect(out.flatMap(c=>c.candidates?.[0]?.content?.parts??[]).filter(p=>p.functionCall)).toHaveLength(1);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+  it.each([{resolvedThinkingLevel:1},{fallback:1},{downgradeReason:2},{resolvedModeCategory:1}])(
+    'strict mode blocks contradictory mode 6 evidence %j even with prior consent',async change=>{
+      upstream([{text:tool,modelVersion:'Used auto model selection',resolvedModeCategory:6,resolvedThinkingLevel:2,completed:true,...change}]);
+      const out:GeminiChunk[]=[];
+      await expect(collect(gateway({strictModelRouting:true,robinQuotaAutoFallback:true,acceptRoutedOutput:true})
+        .stream({...request,model:'gemini-flash-lite'}),out)).rejects.toThrow();
+      expect(out).toEqual([]);
+    });
   it.each(['pet_say','end_turn'])('waits past the old idle cutoff for final Helium confirmation of %s (#17)',async name=>{
     let requests=0;
     let completed=false;

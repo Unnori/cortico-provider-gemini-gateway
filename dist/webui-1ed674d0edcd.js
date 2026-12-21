@@ -280,6 +280,67 @@ var modelSettingsPanel = {
     const inputTypes = ui.h("p", "tdesc");
     const sourceNote = ui.h("p", "tdesc");
     const routeNote = ui.h("p", "tdesc ggw-route-note");
+    const tr = (zh, hant, english) => en ? english : zhHant ? hant : zh;
+    const policy = ui.h("div", "ggw-routing");
+    policy.hidden = true;
+    const policyControls = ui.rowbar();
+    const policyHint = ui.h("p", "tdesc");
+    const lastRoute = ui.h("p", "tdesc ggw-last-route");
+    lastRoute.setAttribute("role", "status");
+    const [strict, quotaAuto] = ["strictModelRouting", "robinQuotaAutoFallback"].map((key) => {
+      const label2 = ui.h("label");
+      const toggle = ui.h("input", "connection-switch");
+      toggle.type = "checkbox";
+      toggle.name = key;
+      label2.append(toggle, key === "strictModelRouting" ? tr("\u4E25\u683C\u6A21\u578B\u8DEF\u7531", "\u56B4\u683C\u6A21\u578B\u8DEF\u7531", "Strict routing") : tr("\u989D\u5EA6\u8017\u5C3D\u540E\u5141\u8BB8 Auto", "\u984D\u5EA6\u8017\u76E1\u5F8C\u5141\u8A31 Auto", "Allow Auto when quota is exhausted"));
+      toggle.addEventListener("change", async () => {
+        strict.disabled = quotaAuto.disabled = true;
+        try {
+          await saveSwitch("robin-routing-save", toggle, { key });
+        } finally {
+          strict.disabled = false;
+          quotaAuto.disabled = strict.checked;
+        }
+      }, { signal: ctx.signal });
+      policyControls.append(label2);
+      return toggle;
+    });
+    policy.append(policyControls, policyHint, lastRoute);
+    function paintPolicy(next) {
+      const routing = next.routing;
+      policy.hidden = !routing;
+      if (!routing) return;
+      strict.checked = routing.strict;
+      quotaAuto.checked = routing.quotaAuto;
+      quotaAuto.disabled = routing.strict;
+      policyHint.textContent = routing.strict ? tr(
+        "\u6307\u5B9A\u6A21\u578B\u548C\u601D\u8003\u6863\u4F4D\u5FC5\u987B\u547D\u4E2D\uFF0C\u989D\u5EA6\u8017\u5C3D\u5373\u505C\u6B62\u3002\u4E3B\u52A8\u9009 Auto \u65F6\u7531\u4E0A\u6E38\u51B3\u5B9A\u6A21\u578B\u4E0E\u6DF1\u5EA6\u3002",
+        "\u6307\u5B9A\u6A21\u578B\u8207\u601D\u8003\u6A94\u4F4D\u5FC5\u9808\u547D\u4E2D\uFF0C\u984D\u5EA6\u8017\u76E1\u5373\u505C\u6B62\u3002\u4E3B\u52D5\u9078 Auto \u6642\u7531\u4E0A\u6E38\u6C7A\u5B9A\u6A21\u578B\u8207\u6DF1\u5EA6\u3002",
+        "Require the selected model and level. Stop on exhaustion. Explicit Auto lets the backend choose both."
+      ) : tr(
+        "\u4EC5\u6709 Free \u8D26\u53F7\u65F6\uFF0C\u672A\u5217\u51FA\u7684 Helium \u504F\u597D\u8D70 Auto\u3002\u5F00\u542F\u989D\u5EA6\u964D\u7EA7\u540E\uFF0C\u540C\u6A21\u578B\u8D26\u53F7\u989D\u5EA6\u5168\u90E8\u7528\u5C3D\u624D\u8F6C Auto\u3002\u6A21\u578B\u548C\u6DF1\u5EA6\u53EF\u80FD\u6539\u53D8\uFF0C\u9A8C\u8BC1\u901A\u8FC7\u7684\u5DE5\u5177\u4ECD\u4F1A\u6267\u884C\u3002",
+        "\u50C5\u6709 Free \u5E33\u865F\u6642\uFF0C\u672A\u5217\u51FA\u7684 Helium \u504F\u597D\u8D70 Auto\u3002\u958B\u555F\u984D\u5EA6\u964D\u7D1A\u5F8C\uFF0C\u540C\u6A21\u578B\u5E33\u865F\u984D\u5EA6\u5168\u90E8\u7528\u76E1\u624D\u8F49 Auto\u3002\u6A21\u578B\u8207\u6DF1\u5EA6\u53EF\u80FD\u6539\u8B8A\uFF0C\u9A57\u8B49\u901A\u904E\u7684\u5DE5\u5177\u4ECD\u6703\u57F7\u884C\u3002",
+        "Free-only: unlisted Helium uses Auto. With permission, Auto also takes over when all matching accounts run out. Model and level may change; verified tools can still run."
+      );
+      const r = routing.receipt;
+      lastRoute.hidden = !r;
+      if (!r) {
+        lastRoute.textContent = "";
+        return;
+      }
+      const level = (n) => formatThinkingLevel(n, en, zhHant) ?? "\u2014";
+      const via = r.reason === "free" ? tr("Free \u517C\u5BB9", "Free \u76F8\u5BB9", "Free compatibility") : r.reason === "quota" ? tr("\u989D\u5EA6\u964D\u7EA7", "\u984D\u5EA6\u964D\u7D1A", "Quota fallback") : "";
+      const actual = /^used auto model selection$/i.test(r.attribution ?? "") ? tr("Auto\uFF08\u5177\u4F53\u6A21\u578B\u672A\u62AB\u9732\uFF09", "Auto\uFF08\u5177\u9AD4\u6A21\u578B\u672A\u62AB\u9732\uFF09", "Auto (model undisclosed)") : r.attribution || tr("\u672A\u77E5", "\u672A\u77E5", "Unknown");
+      lastRoute.textContent = [
+        `${tr("\u6700\u8FD1\u4E00\u6B21", "\u6700\u8FD1\u4E00\u6B21", "Last attempt")}: ${r.preference} \u2192 ${r.effective}`,
+        via,
+        `${tr("\u4E0A\u6E38", "\u4E0A\u6E38", "Backend")}: ${actual}`,
+        `${level(r.requestedLevel)} \u2192 ${level(r.resolvedLevel)}`,
+        r.verification === "confirmed" ? tr("\u8BF7\u6C42\u7B56\u7565\u5DF2\u786E\u8BA4", "\u8ACB\u6C42\u7B56\u7565\u5DF2\u78BA\u8A8D", "Route verified") : r.verification === "different" ? tr("\u8DEF\u7531\u6709\u5DEE\u5F02", "\u8DEF\u7531\u6709\u5DEE\u7570", "Route changed") : tr("\u5F52\u5C5E\u672A\u786E\u8BA4", "\u6B78\u5C6C\u672A\u78BA\u8A8D", "Unverified"),
+        r.completed ? tr("\u4E0A\u6E38\u5DF2\u5B8C\u6210", "\u4E0A\u6E38\u5DF2\u5B8C\u6210", "Completed") : tr("\u672A\u786E\u8BA4\u5B8C\u6210", "\u672A\u78BA\u8A8D\u5B8C\u6210", "Completion unknown"),
+        r.delivered ? tr("\u5DF2\u4EA4\u4ED8", "\u5DF2\u4EA4\u4ED8", "Delivered") : tr("\u672A\u4EA4\u4ED8", "\u672A\u4EA4\u4ED8", "Not delivered")
+      ].filter(Boolean).join(" \xB7 ");
+    }
     const tierNotice = ui.h("div", "ggw-tier-notice");
     tierNotice.hidden = true;
     const manualRouteText = ui.h("span", "ggw-manual-route-text");
@@ -365,7 +426,7 @@ var modelSettingsPanel = {
     const settings = ui.h("details", "ggw-details");
     settings.append(ui.h("summary", null, en ? "Continuation, telemetry & usage" : zhHant ? "\u7E8C\u63A5\u3001\u7D71\u8A08\u8207\u7528\u91CF" : "\u7EED\u63A5\u3001\u7EDF\u8BA1\u4E0E\u7528\u91CF"), mirror);
     const session = sessionPanel(ctx);
-    ctx.root.append(session.root, tierNotice, manualRouteBar, switches, historyMediaBox, settings, pricing);
+    ctx.root.append(session.root, policy, tierNotice, manualRouteBar, switches, historyMediaBox, settings, pricing);
     let state;
     let fingerprint = "";
     let pricingFingerprint = "";
@@ -592,6 +653,14 @@ var modelSettingsPanel = {
     function renderManualRoute(next) {
       const legacy = /^(?:models\/)?gemini-(?:4-hydrogen|hydrogen|robin-fast)$/i.test(next.model);
       manualRouteBar.hidden = next.protocol !== "robin" || !legacy;
+      if (next.routing?.strict) {
+        manualRouteText.textContent = tr(
+          "\u4E25\u683C\u6A21\u5F0F\u4E0D\u4F1A\u5C06 Hydrogen \u6539\u4E3A Helium\uFF0C\u8BF7\u660E\u786E\u9009\u62E9\u6A21\u578B\u3002",
+          "\u56B4\u683C\u6A21\u5F0F\u4E0D\u6703\u5C07 Hydrogen \u6539\u70BA Helium\uFF0C\u8ACB\u660E\u78BA\u9078\u64C7\u6A21\u578B\u3002",
+          "Strict mode does not migrate Hydrogen. Select Helium explicitly."
+        );
+        return;
+      }
       manualRouteText.textContent = en ? "Hydrogen is preferred across accounts. If unavailable, an authorized Helium route may be used." : zhHant ? "\u512A\u5148\u5C0B\u627E\u6709\u6B0A\u4F7F\u7528 Hydrogen \u7684\u5E33\u865F\u3002\u627E\u4E0D\u5230\u6642\uFF0C\u50C5\u5141\u8A31\u6539\u7528\u76EE\u9304\u5DF2\u6388\u6B0A\u7684 Helium\u3002" : "\u4F18\u5148\u5BFB\u627E\u6709\u6743\u4F7F\u7528 Hydrogen \u7684\u8D26\u53F7\u3002\u627E\u4E0D\u5230\u65F6\uFF0C\u4EC5\u5141\u8BB8\u6539\u7528\u76EE\u5F55\u5DF2\u6388\u6743\u7684 Helium\u3002";
     }
     function paint(next, opts) {
@@ -666,6 +735,7 @@ var modelSettingsPanel = {
           routeNote.hidden = true;
         }
         renderTierNotice(next);
+        paintPolicy(next);
         renderManualRoute(next);
         const inferred = next.inputs.some((s) => s.inferred);
         inputTypes.textContent = inferred ? en ? "No model declaration. Choose which Robin inputs to send using the switches above." : zhHant ? "\u6A21\u578B\u5C1A\u672A\u8072\u660E\u8F38\u5165\u683C\u5F0F\uFF0C\u53EF\u7528\u4E0A\u65B9\u958B\u95DC\u9078\u64C7\u8981\u50B3\u9001\u7684\u9644\u4EF6\u985E\u578B\u3002" : "\u6A21\u578B\u5C1A\u672A\u58F0\u660E\u8F93\u5165\u683C\u5F0F\uFF0C\u53EF\u7528\u4E0A\u65B9\u5F00\u5173\u9009\u62E9\u8981\u53D1\u9001\u7684\u9644\u4EF6\u7C7B\u578B\u3002" : next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");

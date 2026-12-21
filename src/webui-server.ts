@@ -89,7 +89,7 @@ export function preservedConnectionOptions(
       if (typeof rawOptions[key] === 'string' && rawOptions[key]) preserved[key] = rawOptions[key];
     }
   }
-  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinIdleShadow', 'robinStatefulSession', 'robinQuotaTelemetry'] as const) {
+  for (const key of ['apiKeyConfigured', 'strictModelRouting', 'acceptRoutedOutput', 'robinQuotaAutoFallback', 'robinIdleShadow', 'robinStatefulSession', 'robinQuotaTelemetry'] as const) {
     if (typeof rawOptions[key] === 'boolean') preserved[key] = rawOptions[key];
   }
   const rawConcurrency = rawOptions.maxConcurrency;
@@ -408,11 +408,11 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
             pool:cfg.robinPool,gzip:cfg.robinGzip,diagnostics:control.diagnostics?.()};
         }
         const metaFor = (target: LLMProviderEntry) => control.metadata(target.spec?.model ?? '');
-        const settingsFor = (target: LLMProviderEntry) => modelSettings(
-          target,
-          metaFor(target),
-          control.robinRouteSummary(target.spec?.model ?? ''),
-        );
+        const settingsFor = (target: LLMProviderEntry) => {
+          const result = modelSettings(target, metaFor(target), control.robinRouteSummary(target.spec?.model ?? ''));
+          if (result.routing) result.routing.receipt = control.getLastRouteReceipt?.();
+          return result;
+        };
         const syncDefaultMultimodal = (target: LLMProviderEntry): LLMProviderEntry => {
           if (target.multimodal !== undefined) return target;
           const image = settingsFor(target).inputs.find(item => item.kind === 'image');
@@ -475,6 +475,19 @@ export function gatewayWebUi(host: ProviderWebUiHost): Partial<WebUiPageContribu
           const next: LLMProviderEntry = { ...entry, options: { ...entry.options, estimateRobinTokens: enabled } };
           configuration(next);
           host.save(name, next);
+          return settingsFor(next);
+        }
+        if (method === 'robin-routing-save') {
+          const cfg = configuration(entry);
+          const key = raw.key;
+          if (!cfg.robinIdleMinutes || typeof raw.enabled !== 'boolean'
+            || (key !== 'strictModelRouting' && key !== 'robinQuotaAutoFallback')
+            || (key === 'robinQuotaAutoFallback' && cfg.strictModelRouting)) {
+            throw Error(en ? 'Invalid route policy' : '当前不能更改此路由策略');
+          }
+          const next = {...entry, options:{...entry.options, [key]:raw.enabled}};
+          configuration(next);
+          host.save(name,next);
           return settingsFor(next);
         }
         if (method === 'robin-session-save') {

@@ -11,6 +11,8 @@ import { record } from './state.ts';
 export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thoughtChars' | 'observedAt'>> & {
   requestedModel: string;
   migratedFrom?: string;
+  requestedPreference?: string;
+  autoReason?: 'free' | 'quota';
   connectMs?: number;
   reusedConnection?: boolean;
   firstToolMs?: number;

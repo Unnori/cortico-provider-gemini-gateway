@@ -54,6 +54,62 @@ export const modelSettingsPanel: WebUiPanel = {
     const inputTypes = ui.h('p', 'tdesc');
     const sourceNote = ui.h('p', 'tdesc');
     const routeNote = ui.h('p', 'tdesc ggw-route-note');
+    const tr = (zh:string, hant:string, english:string) => en ? english : zhHant ? hant : zh;
+    const policy = ui.h('div', 'ggw-routing');
+    policy.hidden = true;
+    const policyControls = ui.rowbar();
+    const policyHint = ui.h('p', 'tdesc');
+    const lastRoute = ui.h('p', 'tdesc ggw-last-route');
+    lastRoute.setAttribute('role','status');
+    const [strict, quotaAuto] = (['strictModelRouting','robinQuotaAutoFallback'] as const).map(key => {
+      const label = ui.h('label');
+      const toggle = ui.h('input', 'connection-switch');
+      toggle.type = 'checkbox';
+      toggle.name = key;
+      label.append(toggle, key === 'strictModelRouting'
+        ? tr('严格模型路由','嚴格模型路由','Strict routing')
+        : tr('额度耗尽后允许 Auto','額度耗盡後允許 Auto','Allow Auto when quota is exhausted'));
+      toggle.addEventListener('change', async () => {
+        strict.disabled = quotaAuto.disabled = true;
+        try { await saveSwitch('robin-routing-save',toggle,{key}); }
+        finally { strict.disabled = false; quotaAuto.disabled = strict.checked; }
+      }, {signal:ctx.signal});
+      policyControls.append(label);
+      return toggle;
+    });
+    policy.append(policyControls,policyHint,lastRoute);
+    function paintPolicy(next:ModelSettings) {
+      const routing = next.routing;
+      policy.hidden = !routing;
+      if (!routing) return;
+      strict.checked = routing.strict;
+      quotaAuto.checked = routing.quotaAuto;
+      quotaAuto.disabled = routing.strict;
+      policyHint.textContent = routing.strict
+        ? tr('指定模型和思考档位必须命中，额度耗尽即停止。主动选 Auto 时由上游决定模型与深度。',
+          '指定模型與思考檔位必須命中，額度耗盡即停止。主動選 Auto 時由上游決定模型與深度。',
+          'Require the selected model and level. Stop on exhaustion. Explicit Auto lets the backend choose both.')
+        : tr('仅有 Free 账号时，未列出的 Helium 偏好走 Auto。开启额度降级后，同模型账号额度全部用尽才转 Auto。模型和深度可能改变，验证通过的工具仍会执行。',
+          '僅有 Free 帳號時，未列出的 Helium 偏好走 Auto。開啟額度降級後，同模型帳號額度全部用盡才轉 Auto。模型與深度可能改變，驗證通過的工具仍會執行。',
+          'Free-only: unlisted Helium uses Auto. With permission, Auto also takes over when all matching accounts run out. Model and level may change; verified tools can still run.');
+      const r = routing.receipt;
+      lastRoute.hidden = !r;
+      if (!r) { lastRoute.textContent=''; return; }
+      const level = (n?:number) => formatThinkingLevel(n,en,zhHant) ?? '—';
+      const via = r.reason === 'free' ? tr('Free 兼容','Free 相容','Free compatibility')
+        : r.reason === 'quota' ? tr('额度降级','額度降級','Quota fallback') : '';
+      const actual = /^used auto model selection$/i.test(r.attribution ?? '')
+        ? tr('Auto（具体模型未披露）','Auto（具體模型未披露）','Auto (model undisclosed)')
+        : r.attribution || tr('未知','未知','Unknown');
+      lastRoute.textContent = [
+        `${tr('最近一次','最近一次','Last attempt')}: ${r.preference} → ${r.effective}`,via,
+        `${tr('上游','上游','Backend')}: ${actual}`, `${level(r.requestedLevel)} → ${level(r.resolvedLevel)}`,
+        r.verification === 'confirmed' ? tr('请求策略已确认','請求策略已確認','Route verified')
+          : r.verification === 'different' ? tr('路由有差异','路由有差異','Route changed') : tr('归属未确认','歸屬未確認','Unverified'),
+        r.completed ? tr('上游已完成','上游已完成','Completed') : tr('未确认完成','未確認完成','Completion unknown'),
+        r.delivered ? tr('已交付','已交付','Delivered') : tr('未交付','未交付','Not delivered'),
+      ].filter(Boolean).join(' · ');
+    }
     const tierNotice = ui.h('div', 'ggw-tier-notice');
     tierNotice.hidden = true;
     const manualRouteText = ui.h('span', 'ggw-manual-route-text');
@@ -181,7 +237,7 @@ export const modelSettingsPanel: WebUiPanel = {
     const settings=ui.h('details','ggw-details');
     settings.append(ui.h('summary',null,en?'Continuation, telemetry & usage':zhHant?'續接、統計與用量':'续接、统计与用量'),mirror);
     const session=sessionPanel(ctx);
-    ctx.root.append(session.root,tierNotice,manualRouteBar,switches,historyMediaBox,settings,pricing);
+    ctx.root.append(session.root,policy,tierNotice,manualRouteBar,switches,historyMediaBox,settings,pricing);
 
     let state: ModelSettings | undefined;
     let fingerprint = '';
@@ -465,6 +521,11 @@ export const modelSettingsPanel: WebUiPanel = {
     function renderManualRoute(next: ModelSettings) {
       const legacy = /^(?:models\/)?gemini-(?:4-hydrogen|hydrogen|robin-fast)$/i.test(next.model);
       manualRouteBar.hidden = next.protocol !== 'robin' || !legacy;
+      if (next.routing?.strict) {
+        manualRouteText.textContent = tr('严格模式不会将 Hydrogen 改为 Helium，请明确选择模型。',
+          '嚴格模式不會將 Hydrogen 改為 Helium，請明確選擇模型。','Strict mode does not migrate Hydrogen. Select Helium explicitly.');
+        return;
+      }
       manualRouteText.textContent = en
         ? 'Hydrogen is preferred across accounts. If unavailable, an authorized Helium route may be used.'
         : zhHant
@@ -581,6 +642,7 @@ export const modelSettingsPanel: WebUiPanel = {
         routeNote.hidden = true;
       }
       renderTierNotice(next);
+      paintPolicy(next);
       renderManualRoute(next);
 
       const inferred = next.inputs.some(s => s.inferred);
@@ -959,7 +1021,7 @@ export const modelSettingsPanel: WebUiPanel = {
     }
 
     async function saveSwitch(
-      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate' | 'robin-session-save' | 'quota-telemetry-save',
+      method: 'input-save' | 'pricing-mirror' | 'pricing-estimate' | 'robin-session-save' | 'quota-telemetry-save' | 'robin-routing-save',
       toggle: HTMLInputElement,
       args: Record<string, unknown> = {},
     ) {

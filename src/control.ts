@@ -37,6 +37,9 @@ import {
   knownRobinModel,
   planTierRank,
 } from './robin-models.ts';
+import { isFreePlan } from './robin-tier.ts';
+import type { RobinAttemptRouting } from './robin-stream-helpers.ts';
+import type { RobinRoutePlan } from './client.ts';
 import {
   type AccountQuotaOption,
   type AccountQuotaSnapshot,
@@ -201,6 +204,32 @@ export interface RecordedRobinRouting extends RobinRoutingObservation {
   accountId?: string;
 }
 
+export interface RobinLastRouteReceipt {
+  preference: string;
+  effective: string;
+  reason?: 'free' | 'quota';
+  attribution?: string;
+  requestedLevel?: number;
+  resolvedLevel?: number;
+  verification: string;
+  completed: boolean;
+  delivered: boolean;
+}
+
+const ROBIN_RECEIPT_ATTRIBUTION_RE = /^(?:(?:used |gemini[- ]){0,2}(?:\d+(?:\.\d+)?[- ])?(?:neon|helium|hydrogen|argon|carbon|pro|flash(?:[- ]lite)?)(?:[- ](?:low|medium|high))?(?: model)?|used auto model selection|used legacy model)$/i;
+const ROBIN_RECEIPT_MODEL_RE = /^[a-z0-9][a-z0-9._:-]{0,63}$/i;
+
+function receiptModelLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return ROBIN_RECEIPT_MODEL_RE.test(trimmed) ? trimmed : undefined;
+}
+
+function isFlashLiteRobinMode(mode: RobinUserStatus['modes'][number]): boolean {
+  return mode.entitled !== false && mode.modeCategory === 6
+    && canonicalRobinModelId(mode.modelId) === 'gemini-3.5-flash-lite';
+}
+
 export class GatewayControl {
   readonly oauthDir: string;
   readonly auth: DesktopOAuth;
@@ -217,6 +246,7 @@ export class GatewayControl {
   private activeProxyUrl?: string;
   private cachedProxyFetch?: { proxyUrl?: string; fn: typeof fetch };
   private lastNonOAuthQuota?: { key: string; snapshot: QuotaSnapshot };
+  private lastRouteReceipt?: RobinLastRouteReceipt;
 
   private static emptyOAuthConfig() {
     return {
@@ -414,6 +444,7 @@ export class GatewayControl {
     this.selectionProbes.clear();
     this.observedRouting.clear();
     this.deliveredRoutes.clear();
+    this.lastRouteReceipt = undefined;
     this.rrCursor = 0;
   }
 
@@ -867,7 +898,10 @@ export class GatewayControl {
     const live = await this.refreshDirectories(entry,host,ids,false,signal);
     const exact = ids.filter(id => live.has(id) && typeof this.strictCatalogMode(model,id) === 'number');
     if (exact.length) return exact;
-    const migrated = ids.filter(id => live.has(id) && this.effectiveModel(model,id) !== model);
+    // Strict official sessions never migrate across model generations.
+    const migrated = configuration(entry).robinIdleMinutes && configuration(entry).strictModelRouting
+      ? []
+      : ids.filter(id => live.has(id) && this.effectiveModel(model,id) !== model);
     if (migrated.length) return migrated;
     throw new GatewayError(409,'model selection',{detail:'No fresh authorized Robin model. Refresh the account catalogs.'});
   }
@@ -891,6 +925,216 @@ export class GatewayControl {
     return undefined;
   }
 
+  private isExplicitFreeRobinStatus(accountId: string, status: RobinUserStatus): boolean {
+    const plan = this.accountRuntime.get(accountId)?.plan;
+    if (plan && plan.expiresAt > Date.now() && plan.plan && !isFreePlan(plan.plan)) return false;
+    const fromPolicy = inferRobinPlanFromPolicy(status.policy);
+    if (fromPolicy) return isFreePlan(fromPolicy.plan, fromPolicy.userTier);
+    if (!plan || (!plan.plan && !plan.userTier)) return false;
+    if (plan.expiresAt !== undefined && plan.expiresAt <= Date.now()) return false;
+    return isFreePlan(plan.plan, plan.userTier);
+  }
+
+  private modeCategoryEntitledForStatus(status: RobinUserStatus, model: string): number | null | undefined {
+    const modelId = geminiModelId(model).toLowerCase();
+    const canonical = canonicalRobinModelId(model);
+    const modes = status.modes;
+    const exact = modes.filter(mode => mode.modelId.toLowerCase() === modelId);
+    const eligible = exact.length
+      ? exact
+      : modes.filter(mode => canonicalRobinModelId(mode.modelId) === canonical);
+    const matched = eligible.find(mode => mode.entitled !== false);
+    if (matched) return matched.modeCategory;
+    return eligible.length || status.hasEntitlementPolicy ? null : undefined;
+  }
+
+  private isAccountQuotaDefinitelyExhausted(accountId: string, now = Date.now()): boolean {
+    const rt = this.accountRuntime.get(accountId);
+    const quota = rt?.quota;
+    if (!quota || rt?.quotaError || quota.windows.length === 0) return false;
+    return quota.windows.some(w => (w.id === 'fiveHour' || w.id === 'weekly')
+      && w.remainingPercent === 0 && (w.exactUsedPercent ?? w.usedPercent) >= 100
+      && !!w.resetsAt && Date.parse(w.resetsAt) > now);
+  }
+
+  private async refreshRobinDirectoryEvidence(
+    entry: LLMProviderEntry,
+    host: Pick<ProviderHost, 'secret'>,
+    ids: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<Map<string, RobinUserStatus>> {
+    const found = new Map<string, RobinUserStatus>();
+    const todo = [...ids];
+    const worker = async () => {
+      while (todo.length) {
+        signal?.throwIfAborted();
+        const id = todo.shift()!;
+        try {
+          const status = await this.queryUserStatus(entry, host, signal, false, id);
+          if (status) found.set(id, status);
+        } catch (error) {
+          signal?.throwIfAborted();
+          this.classifyRobinDirectoryError(id, error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, todo.length) }, () => worker()));
+    signal?.throwIfAborted();
+    return found;
+  }
+
+  private classifyRobinDirectoryError(accountId: string, error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    const body = error instanceof GatewayError ? (error as unknown as { body?: unknown }).body : undefined;
+    const detail = typeof body === 'string' && body && !message.includes(body) ? `${message} ${body}` : message;
+    if (isRobinTermsError(detail)) {
+      this.markAccountTermsRequired(accountId);
+      return;
+    }
+    if (error instanceof GatewayError && error.status === 401 && isPermanentOAuthFailure(detail)) {
+      this.markAccountAuthInvalid(accountId, detail);
+    }
+  }
+
+  /**
+   * Plans the official Robin account route before dispatch. Named entitlements always win.
+   * Only explicit Free+Flash-Lite-only pools for hand-entered Helium/old Hydrogen, or an
+   * explicitly exhausted eligible pool with `robinQuotaAutoFallback === true`, may plan
+   * one Auto request. Strict routing never plans Auto and never migrates Hydrogen across
+   * model generations.
+   */
+  async planOfficialRobinRoute(
+    entry: LLMProviderEntry,
+    host: Pick<ProviderHost, 'secret'>,
+    routing: AccountRoutingMode,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<RobinRoutePlan> {
+    signal?.throwIfAborted();
+    this.refreshBundledConfig();
+    const config = configuration(entry);
+    this.setProxyUrl(config.proxyUrl);
+    const requestedModel = model.trim();
+    const canonical = canonicalRobinModelId(requestedModel);
+    const accounts = this.auth.listAccounts();
+    const allIds = accounts.map(account => account.id);
+    const orderedIds = this.pickAccountOrder(routing, requestedModel);
+
+    if (!allIds.length) {
+      throw new GatewayError(409, 'model selection', { detail: 'No fresh authorized Robin model. Refresh the account catalogs.' });
+    }
+
+    const strict = config.strictModelRouting === true;
+    const accountById = new Map(accounts.map(account => [account.id, account]));
+    const usable = (id: string): boolean => {
+      const account = accountById.get(id);
+      if (!account || account.termsStatus === 'required') return false;
+      const rt = this.accountRuntime.get(id);
+      if (this.activeAuthInvalid(id, rt, account.expiresAt)) return false;
+      return !this.isAccountCoolingDown(id);
+    };
+    const selectOrdered = (ids: readonly string[]): string[] => {
+      const wanted = new Set(ids);
+      return orderedIds.filter(id => wanted.has(id) && usable(id));
+    };
+
+    if (canonical === 'gemini-auto') {
+      const selected=selectOrdered(allIds);
+      if (!selected.length) throw new GatewayError(503,'model selection',{detail:'No available Robin account for Auto.'});
+      return {accounts:selected,requestedModel,effectiveModel:'gemini-auto'};
+    }
+    const evidence = await this.refreshRobinDirectoryEvidence(entry, host, allIds, signal);
+    const allFresh = allIds.every(id => !!evidence.get(id)?.modes.length);
+    let effectiveModel = requestedModel;
+    let entitledIds = allIds.filter(id => {
+      const status = evidence.get(id);
+      return status !== undefined && typeof this.modeCategoryEntitledForStatus(status, requestedModel) === 'number';
+    });
+
+    if (!strict && !entitledIds.length && canonical === 'gemini-4-hydrogen') {
+      entitledIds = allIds.filter(id => evidence.has(id) && this.effectiveModel(requestedModel,id) === 'gemini-helium');
+      if (entitledIds.length) effectiveModel = 'gemini-helium';
+    }
+    if (entitledIds.length > 0) {
+      const selected = selectOrdered(entitledIds).filter(id=>!this.isAccountQuotaDefinitelyExhausted(id));
+      const allExhausted = entitledIds.every(id => this.isAccountQuotaDefinitelyExhausted(id));
+      if (allExhausted && allFresh) {
+        const candidates = selectOrdered(allIds).filter(id=>evidence.get(id)?.modes.some(m=>m.entitled!==false));
+        if (!strict && config.robinQuotaAutoFallback === true && candidates.length) {
+          return { accounts: candidates, requestedModel, effectiveModel: 'gemini-auto', autoReason: 'quota' };
+        }
+        throw new GatewayError(409,'model selection',{detail:'Matching Robin accounts have exhausted their quota. Auto fallback is unavailable.'});
+      }
+      if (selected.length > 0) {
+        return { accounts: selected, requestedModel, effectiveModel };
+      }
+      throw new GatewayError(409, 'model selection', { detail: allFresh ? 'Matching accounts unavailable: check cooldown, quota or sign-in.' : 'Robin directory unavailable. Refresh the account catalogs.' });
+    }
+
+    const pureFreePool = allFresh && allIds.length > 0 && allIds.every(id => {
+      const status = evidence.get(id)!;
+      return this.isExplicitFreeRobinStatus(id, status)
+        && status.modes.length > 0
+        && status.modes.every(isFlashLiteRobinMode);
+    });
+    const freeAutoEligible = canonical === 'gemini-helium'
+      || canonical === 'gemini-4-helium'
+      || canonical === 'gemini-4-hydrogen';
+    if (!strict && pureFreePool && freeAutoEligible) {
+      const selected = selectOrdered(allIds);
+      if (selected.length > 0) {
+        return { accounts: selected, requestedModel, effectiveModel: 'gemini-auto', autoReason: 'free' };
+      }
+    }
+    throw new GatewayError(409, 'model selection', { detail: !allFresh ? 'Robin directory unavailable. Refresh the account catalogs.'
+      : strict && canonical==='gemini-4-hydrogen' ? 'Strict routing cannot migrate Hydrogen. Select Helium explicitly.'
+      : knownRobinModel(model) ? 'No account lists this Robin model as available.' : 'Unknown Robin model. Refresh the account catalogs.' });
+  }
+
+  recordRobinAttempt(info: {
+    accountId?: string;
+    model?: string;
+    completed?: boolean;
+    delivered?: boolean;
+    robinRouting?: RobinAttemptRouting;
+  }): void {
+    const r = info.robinRouting;
+    if (!r) return;
+    const preference = receiptModelLabel(r.requestedPreference)
+      ?? receiptModelLabel(info.model)
+      ?? receiptModelLabel(r.requestedModel)
+      ?? 'unknown';
+    const effective = receiptModelLabel(r.requestedModel) ?? preference;
+    const reason = r.autoReason === 'free' || r.autoReason === 'quota' ? r.autoReason : undefined;
+    const attribution = typeof r.attribution === 'string' && ROBIN_RECEIPT_ATTRIBUTION_RE.test(r.attribution)
+      ? r.attribution
+      : undefined;
+    const requestedLevel = typeof r.requestedThinkingLevel === 'number' && Number.isFinite(r.requestedThinkingLevel)
+      ? r.requestedThinkingLevel
+      : undefined;
+    const resolvedLevel = typeof r.resolvedThinkingLevel === 'number' && Number.isFinite(r.resolvedThinkingLevel)
+      ? r.resolvedThinkingLevel
+      : undefined;
+    const verification = r.verification === 'confirmed' || r.verification === 'unconfirmed' || r.verification === 'different'
+      ? r.verification
+      : 'unconfirmed';
+    this.lastRouteReceipt = {
+      preference,
+      effective,
+      ...(reason ? { reason } : {}),
+      ...(attribution ? { attribution } : {}),
+      ...(requestedLevel !== undefined ? { requestedLevel } : {}),
+      ...(resolvedLevel !== undefined ? { resolvedLevel } : {}),
+      verification,
+      completed: r.upstreamCompletion ?? info.completed === true,
+      delivered: info.delivered === undefined ? info.completed === true : info.delivered === true,
+    };
+  }
+
+  getLastRouteReceipt(): RobinLastRouteReceipt | undefined {
+    return this.lastRouteReceipt ? { ...this.lastRouteReceipt } : undefined;
+  }
+
   rememberAcceptedRoute(model: string, accountId: string, changed: boolean, confirmedMatch = false): void {
     const key = geminiModelId(model).toLowerCase();
     const route = this.deliveredRoutes.get(key) ?? { lastAccount: accountId, lastChanged: false, changedUntil: new Map<string, number>() };
@@ -909,6 +1153,13 @@ export class GatewayControl {
     routing: AccountRoutingMode, model: string, signal?: AbortSignal,
   ): Promise<string[]> {
     signal?.throwIfAborted();
+    if (canonicalRobinModelId(model) === 'gemini-auto') {
+      const ordered = this.rankAccounts(routing, model, true);
+      if (!ordered.length) {
+        throw new GatewayError(503, 'model selection', { detail: 'No available Robin account for this request' });
+      }
+      return ordered;
+    }
     let ordered = this.rankAccounts(routing, model, true);
     const accepting = entry.options?.acceptRoutedOutput === true;
     const last = accepting ? this.deliveredRoutes.get(geminiModelId(model).toLowerCase()) : undefined;
@@ -1068,6 +1319,7 @@ export class GatewayControl {
   }
 
   resolveDiscoveredModeCategory(model: string, accountId?: string, strict = false, accepting = false): number | undefined {
+    if (canonicalRobinModelId(model) === 'gemini-auto') return undefined;
     const id = geminiModelId(model).toLowerCase();
     const resolvedId = accountId ?? this.auth.primaryAccountId();
     if (strict) {

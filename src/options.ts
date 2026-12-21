@@ -46,6 +46,7 @@ export interface GatewayConfiguration extends GatewayClientOptions {
   estimateRobinTokens?: boolean;
   robinStatefulSession?: boolean;
   robinQuotaTelemetry?: boolean;
+  robinQuotaAutoFallback?: boolean;
   robinQuotaSettleDelayMs?: number;
 }
 
@@ -177,6 +178,7 @@ export function configuration(entry: LLMProviderEntry): GatewayConfiguration {
     accountRouting,
     strictModelRouting: boolOpt('strictModelRouting'),
     acceptRoutedOutput: boolOpt('acceptRoutedOutput'),
+    robinQuotaAutoFallback: boolOpt('robinQuotaAutoFallback') ?? false,
     generationEndpoint,
     uploadEndpoint,
     deleteEndpoint,

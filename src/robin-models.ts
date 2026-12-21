@@ -50,6 +50,7 @@ export interface RobinRouteSummary {
 }
 
 export interface BuildRobinListedModelsOptions {
+  includeAuto?: boolean;
   userStatus?: RobinUserStatus | null;
   /** Additional live `GetUserStatus` snapshots from other accounts in the pool. */
   poolStatuses?: readonly (RobinUserStatus | null | undefined)[];
@@ -170,6 +171,7 @@ const ROBIN_CANONICAL_MODEL_ALIASES: Readonly<Record<string, string>> = {
   'gemini-neon': 'gemini-4-neon',
   'gemini-carbon': 'gemini-4-carbon',
   'gemini-hydrogen': 'gemini-4-hydrogen',
+  'gemini-4-helium': 'gemini-helium',
   'gemini-robin-pro': 'gemini-4-neon',
   'gemini-robin-fast': 'gemini-4-hydrogen',
   'gemini-robin-flash-lite': 'gemini-3.5-flash-lite',
@@ -199,7 +201,24 @@ export function checkStrictRobinRoute(input: RobinDowngradeCheckInput): 'confirm
   const expected = canonicalRobinModelId(input.requestedModel).replace(/^gemini-/, '');
   if (label === 'legacy' && expected !== 'legacy') return 'different';
   const named = canonicalRobinModelId(`gemini-${label}`).replace(/^gemini-/, '');
-  if (label === 'auto-model-selection') return expected === 'auto' ? 'confirmed' : 'different';
+  if (expected === 'auto') {
+    if (input.fallback || input.downgradeReason || requested !== undefined) return 'different';
+    if (attr === 'used auto model selection') return 'confirmed';
+    // Auto can disclose a concrete choice. Only accept consistent, known labels.
+    if (knownRobinModel(`gemini-${label}`) && /^used .+ model$/.test(attr)) {
+      if (resolved === undefined) return 'unconfirmed';
+      return resolveRobinMode(`gemini-${named}`,true).modeCategory === resolved ? 'confirmed' : 'different';
+    }
+    return 'unconfirmed';
+  }
+  // Mode 6 reports the Auto label even when Flash-Lite was explicitly selected.
+  // Confirm the route, not an undisclosed underlying model.
+  if (expected === '3.5-flash-lite' && requested === 6 && attr === 'used auto model selection') {
+    if (input.fallback || input.downgradeReason) return 'different';
+    if (resolved === undefined) return 'unconfirmed';
+    return resolved === 6 ? 'confirmed' : 'different';
+  }
+  if (label === 'auto-model-selection') return 'different';
   if (label && named !== expected && /^(?:\d+(?:\.\d+)?-)?(?:neon|helium|hydrogen|carbon|argon|pro|flash(?:-lite)?)$/.test(label)) {
     return 'different';
   }
@@ -295,6 +314,17 @@ export function buildRobinListedModels(options: BuildRobinListedModelsOptions): 
     });
   }
 
+  if (options.includeAuto && result.length && !merged.has('gemini-auto')) {
+    const meta = resolveMeta('gemini-auto');
+    const hint = robinTierContextHint(plan,userTier);
+    const auto = {
+      id:'gemini-auto', displayName:'Gemini Auto [自动调度 · 上游选择模型与思考深度]',
+      contextWindow:hint?.recommendedTokens ?? meta?.contextWindow ?? 1_048_576,
+      maxOutputTokens:meta?.maxOutputTokens ?? 65_536, inputImages:true,
+    };
+    if (isFreePlan(plan,userTier)) result.unshift(auto);
+    else result.push(auto);
+  }
   return result;
 }
 
@@ -395,7 +425,7 @@ export function buildRobinRouteSummary(opts: {
     ...(userStatus?.policy ? { policy: userStatus.policy } : {}),
     ...(resolved.modeCategory !== undefined ? { requestedModeCategory: resolved.modeCategory } : {}),
     ...(requestedThinkingLevel !== undefined ? { requestedThinkingLevel } : {}),
-    ...(userStatus ? { officialEntitled: Boolean(official) } : {}),
+    ...(userStatus && model !== 'gemini-auto' ? { officialEntitled: Boolean(official) } : {}),
     ...(officialModeCategories ? { officialModeCategories } : {}),
     ...(official ? { officialLabel: `${official.modelName} (mode ${official.modeCategory})` } : {}),
     ...(ultraOnly ? { ultraOnly: true } : {}),

@@ -137,6 +137,7 @@ export interface GatewayInstanceControl {
   cleanup?: () => RobinCleanup | undefined;
   diagnostics?: () => Record<string, unknown>;
   oauth: GatewayControl;
+  getLastRouteReceipt: () => ReturnType<GatewayControl['getLastRouteReceipt']>;
   status: () => ReturnType<GatewayControl['status']>;
   apiKeyStatus: () => ReturnType<GatewayControl['apiKeyStatus']>;
   queryQuota: (signal?: AbortSignal, accountId?: string) => Promise<QuotaSnapshot>;
@@ -420,6 +421,16 @@ export const GEMINI_GATEWAY = {
           }
           return oauth.pickAccountOrder(cfg.accountRouting, model);
         },
+        get planRobinRoute() {
+          // Capture the endpoint policy before the call waits for a queue slot.
+          const cur = current();
+          const cfg = configuration(cur);
+          if (!cfg.robinIdleMinutes) return undefined;
+          const snapshot = {...cur,options:{...cur.options}};
+          return (model?:string,signal?:AbortSignal) => model
+            ? oauth.planOfficialRobinRoute(snapshot,host,cfg.accountRouting,model,signal)
+            : undefined;
+        },
         isAccountCoolingDown: accountId => oauth.isAccountCoolingDown(accountId),
         isAccountStickyHealthy: (accountId, model) => oauth.isAccountStickyHealthy(accountId, model),
         accessTokenFor: (accountId, force, failedToken) => {
@@ -500,6 +511,7 @@ export const GEMINI_GATEWAY = {
       },
       resolveRobinModeCategory: (model, accountId) => {
         const cfg = configuration(current());
+        if (canonicalRobinModelId(model) === 'gemini-auto') return undefined;
         if (cfg.robinIdleMinutes && accountId && model!=='gemini-auto') {
           const exact=oauth.strictCatalogMode(model,accountId);
           if (typeof exact!=='number') throw new GatewayError(409,'generation',{detail:'Robin catalog expired or unavailable'});
@@ -548,10 +560,12 @@ export const GEMINI_GATEWAY = {
       },
       onRobinTransientError: info => host.log.warn('Robin backend transient failure', info),
       onRobinAttemptSettled: info => {
+        oauth.recordRobinAttempt(info);
         const r=info.robinRouting;
         if (configuration(current()).robinQuotaTelemetry) setBoundedMap(recentRoutes,cleanupDir,{
           model:knownRobinModel(info.model)?canonicalRobinModelId(info.model):'other', migrated:!!r.migratedFrom,
           ...(r.migratedFrom?{target:'gemini-helium'}:{}),
+          ...(r.autoReason ? {autoReason:r.autoReason} : {}),
           account:oauth.auth.listAccounts().findIndex(a=>a.id===info.accountId)+1,
           verification:r.verification, attribution:r.attribution, requested:r.requestedModeCategory, actual:r.resolvedModeCategory,
           requestedLevel:r.requestedThinkingLevel, level:r.resolvedThinkingLevel,
@@ -573,6 +587,7 @@ export const GEMINI_GATEWAY = {
       diagnostics:()=>({catalogs:oauth.catalogDiagnostics(),cleanup:activeCleanup.get(cleanupDir)?.status(),
         recent:configuration(current()).robinQuotaTelemetry?recentRoutes.get(cleanupDir):undefined}),
       oauth,
+      getLastRouteReceipt: () => oauth.getLastRouteReceipt(),
       status: () => oauth.status(current()),
       apiKeyStatus: () => oauth.apiKeyStatus(current(), host),
       queryQuota: (signal, accountId) => oauth.queryQuota(current(), host, signal, accountId),
@@ -698,6 +713,7 @@ export const GEMINI_GATEWAY = {
           const poolStatuses=[...refreshed.values()];
           const acct = oauth.getCachedAccountInfo(activeId);
           return buildRobinListedModels({
+            includeAuto: !!curCfg.robinIdleMinutes,
             userStatus,
             poolStatuses,
             plan: acct.plan ?? quota?.plan,

@@ -1205,6 +1205,11 @@
 }
 .ggw-panel [hidden] { display:none !important; }
 .ggw-session { display:grid; gap:8px; min-width:0; }
+.ggw-routing { min-width:0; overflow-wrap:anywhere; }
+.ggw-routing label { display:inline-flex; align-items:center; gap:8px; min-block-size:44px; cursor:pointer; }
+.ggw-routing label:has(:disabled) { opacity:.6; cursor:not-allowed; }
+.ggw-routing input:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+.ggw-routing p { margin:0 0 6px; }
 .ggw-session p { margin:0; }
 .ggw-session textarea { width:100%; font:12px/1.5 var(--mono,monospace); resize:vertical; }
 .ggw-modes {

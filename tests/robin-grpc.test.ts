@@ -690,6 +690,10 @@ describe('Robin native HTTP/2 gRPC wire codec and transport', () => {
     expect(freeList.map(m => m.id)).toEqual(['gemini-3.5-flash-lite']);
     expect(freeList[0].displayName).toContain('官方下发');
     expect(freeList[0].displayName).toContain('Free');
+    const withStrategy = buildRobinListedModels({userStatus:decoded, plan:'Free', includeAuto:true, resolveMeta:geminiBaseline});
+    expect(withStrategy.map(m=>m.id)).toEqual(['gemini-auto','gemini-3.5-flash-lite']);
+    expect(withStrategy[0].contextWindow).toBe(32_768);
+    expect(withStrategy[0].displayName).not.toContain('官方下发');
 
     // Pro account list with multiple official modes:
     const proStatus = {

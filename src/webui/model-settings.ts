@@ -52,6 +52,14 @@ export interface SessionView {
 }
 
 export interface ModelSettings extends ModelInputs {
+  routing?: {
+    strict: boolean;
+    quotaAuto: boolean;
+    receipt?: {
+      preference: string; effective: string; reason?: 'free' | 'quota'; attribution?: string;
+      requestedLevel?: number; resolvedLevel?: number; verification: string; completed: boolean; delivered: boolean;
+    };
+  };
   session?: SessionView;
   configuredContextWindow?: number | null;
   automatic: boolean;
@@ -173,6 +181,9 @@ export function modelSettings(
   const isOfficialGemini = cfg.protocol === 'gemini' && isOfficialGeminiBaseUrl(entry.baseUrl);
   return {
     ...inputs,
+    ...(cfg.robinIdleMinutes ? {routing: {
+      strict: cfg.strictModelRouting === true, quotaAuto: cfg.robinQuotaAutoFallback === true,
+    }} : {}),
     configuredContextWindow: entry.spec?.contextWindow ?? null,
     automatic: !matching.length,
     mirrorSubscriptionSpend,
