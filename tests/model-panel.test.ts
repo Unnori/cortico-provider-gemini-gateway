@@ -930,14 +930,15 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
       }}});
     });
     cleanups.push(fx.dispose);
-    const [lock, consent] = fx.root.querySelector('.ggw-routing')!.querySelectorAll('input');
+    const switches = () => fx.root.querySelectorAll('.ggw-option-list input.connection-switch');
+    const [lock, consent] = switches();
     expect(fx.root.querySelector('.ggw-last-route')!.textContent).toContain('具体模型未披露');
     expect(consent.checked).toBe(true);
     lock.checked=true;
     lock.dispatchEvent(new Event('change'));
-    await vi.waitFor(()=>expect(lock.disabled).toBe(false));
-    expect(consent.checked).toBe(true);
-    expect(consent.disabled).toBe(true);
+    await vi.waitFor(()=>expect(switches()[0].checked && !switches()[0].disabled).toBe(true));
+    expect(switches()[1].checked).toBe(true);
+    expect(switches()[1].disabled).toBe(true);
   });
 
   it('renders grouped Robin switches with uniform controls and dispatches robin-session-save and quota-telemetry-save cleanly', async () => {

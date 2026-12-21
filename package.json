@@ -54,13 +54,13 @@
       "unofficial-api"
     ],
     "describe": "describe.json",
-    "webUiClient": "dist/webui-76ea3e2654f4.js",
-    "webUiStyle": "dist/webui-c2ced86f3d55.css"
+    "webUiClient": "dist/webui-31a8862dde77.js",
+    "webUiStyle": "dist/webui-96cbd0c5e24b.css"
   },
   "files": [
     "assets/icon.png",
-    "dist/webui-76ea3e2654f4.js",
-    "dist/webui-c2ced86f3d55.css",
+    "dist/webui-31a8862dde77.js",
+    "dist/webui-96cbd0c5e24b.css",
     "assets/icons/nori",
     "src",
     "resources/desktop-oauth.example.json",

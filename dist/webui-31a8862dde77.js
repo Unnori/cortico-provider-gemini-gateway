@@ -281,52 +281,16 @@ var modelSettingsPanel = {
     const sourceNote = ui.h("p", "tdesc");
     const routeNote = ui.h("p", "tdesc ggw-route-note");
     const tr = (zh, hant, english) => en ? english : zhHant ? hant : zh;
-    const policy = ui.h("div", "ggw-routing");
-    policy.hidden = true;
-    const policyControls = ui.rowbar();
-    const policyHint = ui.h("p", "tdesc");
     const lastRoute = ui.h("p", "tdesc ggw-last-route");
     lastRoute.hidden = true;
     lastRoute.setAttribute("role", "status");
-    const [strict, quotaAuto] = ["strictModelRouting", "robinQuotaAutoFallback"].map((key) => {
-      const label2 = ui.h("label");
-      const toggle = ui.h("input", "connection-switch");
-      toggle.type = "checkbox";
-      toggle.name = key;
-      label2.append(toggle, key === "strictModelRouting" ? tr("\u4E25\u683C\u6A21\u578B\u8DEF\u7531", "\u56B4\u683C\u6A21\u578B\u8DEF\u7531", "Strict routing") : tr("\u989D\u5EA6\u8017\u5C3D\u540E\u5141\u8BB8 Auto", "\u984D\u5EA6\u8017\u76E1\u5F8C\u5141\u8A31 Auto", "Allow Auto when quota is exhausted"));
-      toggle.addEventListener("change", async () => {
-        strict.disabled = quotaAuto.disabled = true;
-        try {
-          await saveSwitch("robin-routing-save", toggle, { key });
-        } finally {
-          strict.disabled = false;
-          quotaAuto.disabled = strict.checked;
-        }
-      }, { signal: ctx.signal });
-      policyControls.append(label2);
-      return toggle;
-    });
-    policy.append(policyControls, policyHint);
-    function paintPolicy(next) {
-      const routing = next.routing;
-      policy.hidden = !routing;
-      lastRoute.hidden = !routing?.receipt;
-      if (!routing?.receipt) lastRoute.textContent = "";
-      if (!routing) return;
-      strict.checked = routing.strict;
-      quotaAuto.checked = routing.quotaAuto;
-      quotaAuto.disabled = routing.strict;
-      policyHint.textContent = routing.strict ? tr(
-        "\u6307\u5B9A\u6A21\u578B\u548C\u601D\u8003\u6863\u4F4D\u5FC5\u987B\u547D\u4E2D\uFF0C\u989D\u5EA6\u8017\u5C3D\u5373\u505C\u6B62\u3002\u4E3B\u52A8\u9009 Auto \u65F6\u7531\u4E0A\u6E38\u51B3\u5B9A\u6A21\u578B\u4E0E\u6DF1\u5EA6\u3002",
-        "\u6307\u5B9A\u6A21\u578B\u8207\u601D\u8003\u6A94\u4F4D\u5FC5\u9808\u547D\u4E2D\uFF0C\u984D\u5EA6\u8017\u76E1\u5373\u505C\u6B62\u3002\u4E3B\u52D5\u9078 Auto \u6642\u7531\u4E0A\u6E38\u6C7A\u5B9A\u6A21\u578B\u8207\u6DF1\u5EA6\u3002",
-        "Require the selected model and level. Stop on exhaustion. Explicit Auto lets the backend choose both."
-      ) : tr(
-        "\u4EC5\u6709 Free \u8D26\u53F7\u65F6\uFF0C\u672A\u5217\u51FA\u7684 Helium \u504F\u597D\u8D70 Auto\u3002\u5F00\u542F\u989D\u5EA6\u964D\u7EA7\u540E\uFF0C\u540C\u6A21\u578B\u8D26\u53F7\u989D\u5EA6\u5168\u90E8\u7528\u5C3D\u624D\u8F6C Auto\u3002\u6A21\u578B\u548C\u6DF1\u5EA6\u53EF\u80FD\u6539\u53D8\uFF0C\u9A8C\u8BC1\u901A\u8FC7\u7684\u5DE5\u5177\u4ECD\u4F1A\u6267\u884C\u3002",
-        "\u50C5\u6709 Free \u5E33\u865F\u6642\uFF0C\u672A\u5217\u51FA\u7684 Helium \u504F\u597D\u8D70 Auto\u3002\u958B\u555F\u984D\u5EA6\u964D\u7D1A\u5F8C\uFF0C\u540C\u6A21\u578B\u5E33\u865F\u984D\u5EA6\u5168\u90E8\u7528\u76E1\u624D\u8F49 Auto\u3002\u6A21\u578B\u8207\u6DF1\u5EA6\u53EF\u80FD\u6539\u8B8A\uFF0C\u9A57\u8B49\u901A\u904E\u7684\u5DE5\u5177\u4ECD\u6703\u57F7\u884C\u3002",
-        "Free-only: unlisted Helium uses Auto. With permission, Auto also takes over when all matching accounts run out. Model and level may change; verified tools can still run."
-      );
-      const r = routing.receipt;
-      if (!r) return;
+    function paintReceipt(next) {
+      const r = next.routing?.receipt;
+      lastRoute.hidden = !r;
+      if (!r) {
+        lastRoute.textContent = "";
+        return;
+      }
       const level = (n) => formatThinkingLevel(n, en, zhHant) ?? "\u2014";
       const via = r.reason === "free" ? tr("Free \u517C\u5BB9", "Free \u76F8\u5BB9", "Free compatibility") : r.reason === "quota" ? tr("\u989D\u5EA6\u964D\u7EA7", "\u984D\u5EA6\u964D\u7D1A", "Quota fallback") : "";
       const actual = /^used auto model selection$/i.test(r.attribution ?? "") ? tr("Auto\uFF08\u5177\u4F53\u6A21\u578B\u672A\u62AB\u9732\uFF09", "Auto\uFF08\u5177\u9AD4\u6A21\u578B\u672A\u62AB\u9732\uFF09", "Auto (model undisclosed)") : r.attribution || tr("\u672A\u77E5", "\u672A\u77E5", "Unknown");
@@ -423,7 +387,7 @@ var modelSettingsPanel = {
     const pricing = ui.h("details", "ggw-details");
     pricing.append(ui.h("summary", null, en ? "Pricing & route details" : zhHant ? "\u8A08\u50F9\u8207\u8DEF\u7531\u8A73\u60C5" : "\u8BA1\u4EF7\u4E0E\u8DEF\u7531\u8BE6\u60C5"), headerRow, routeNote, formatDetails, info, fields, actions, advanced);
     const settings = ui.h("details", "ggw-details");
-    settings.append(ui.h("summary", null, tr("\u8DEF\u7531\u3001\u7EED\u63A5\u4E0E\u7528\u91CF\u7EDF\u8BA1", "\u8DEF\u7531\u3001\u7E8C\u63A5\u8207\u7528\u91CF\u7D71\u8A08", "Routing, continuation & usage")), policy, mirror);
+    settings.append(ui.h("summary", null, tr("\u8DEF\u7531\u3001\u7EED\u63A5\u4E0E\u7528\u91CF\u7EDF\u8BA1", "\u8DEF\u7531\u3001\u7E8C\u63A5\u8207\u7528\u91CF\u7D71\u8A08", "Routing, continuation & usage")), mirror);
     const session = sessionPanel(ctx);
     ctx.root.append(session.root, lastRoute, tierNotice, manualRouteBar, switches, historyMediaBox, settings, pricing);
     let state;
@@ -734,7 +698,7 @@ var modelSettingsPanel = {
           routeNote.hidden = true;
         }
         renderTierNotice(next);
-        paintPolicy(next);
+        paintReceipt(next);
         renderManualRoute(next);
         const inferred = next.inputs.some((s) => s.inferred);
         inputTypes.textContent = inferred ? en ? "No model declaration. Choose which Robin inputs to send using the switches above." : zhHant ? "\u6A21\u578B\u5C1A\u672A\u8072\u660E\u8F38\u5165\u683C\u5F0F\uFF0C\u53EF\u7528\u4E0A\u65B9\u958B\u95DC\u9078\u64C7\u8981\u50B3\u9001\u7684\u9644\u4EF6\u985E\u578B\u3002" : "\u6A21\u578B\u5C1A\u672A\u58F0\u660E\u8F93\u5165\u683C\u5F0F\uFF0C\u53EF\u7528\u4E0A\u65B9\u5F00\u5173\u9009\u62E9\u8981\u53D1\u9001\u7684\u9644\u4EF6\u7C7B\u578B\u3002" : next.input.join(", ") || (en ? 'No format declarations yet. Click "Refresh formats & prices".' : "\u6682\u672A\u83B7\u5F97\u58F0\u660E\uFF0C\u8BF7\u70B9\u51FB\u4E0A\u65B9\u300C\u83B7\u53D6\u58F0\u660E\u683C\u5F0F\u4E0E\u4EF7\u683C\u300D\u6216\u5148\u9009\u62E9\u6A21\u578B\u3002");
@@ -828,8 +792,9 @@ var modelSettingsPanel = {
           historyMediaBox.replaceChildren(head, seg, desc);
         }
         mirror.replaceChildren();
-        if (typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean" || typeof next.robinStatefulSession === "boolean" || typeof next.robinQuotaTelemetry === "boolean") {
+        if (next.routing || typeof next.mirrorSubscriptionSpend === "boolean" || typeof next.estimateRobinTokens === "boolean" || typeof next.robinStatefulSession === "boolean" || typeof next.robinQuotaTelemetry === "boolean") {
           const optionList = ui.h("div", "ggw-option-list");
+          const routeSwitches = [];
           const addOptionRow = (opts2) => {
             const row = ui.h("div", "ggw-option-row");
             const main = ui.h("div", "ggw-option-main");
@@ -844,12 +809,52 @@ var modelSettingsPanel = {
             toggle.checked = opts2.checked;
             toggle.setAttribute("role", "switch");
             toggle.setAttribute("aria-label", opts2.title);
-            toggle.addEventListener("change", () => void saveSwitch(opts2.method, toggle), { signal: ctx.signal });
+            toggle.disabled = !!opts2.disabled;
+            if (opts2.key) {
+              toggle.name = opts2.key;
+              routeSwitches.push(toggle);
+            }
+            toggle.addEventListener("change", async () => {
+              if (opts2.key) for (const item of routeSwitches) item.disabled = true;
+              try {
+                await saveSwitch(opts2.method, toggle, opts2.key ? { key: opts2.key } : {});
+              } finally {
+                if (opts2.key) for (const item of routeSwitches) {
+                  item.disabled = item.name === "robinQuotaAutoFallback" && !!state?.routing?.strict;
+                }
+              }
+            }, { signal: ctx.signal });
             const ctrl = ui.h("div", "ggw-option-control");
             ctrl.append(toggle);
             row.append(main, ctrl);
             optionList.append(row);
           };
+          if (next.routing) {
+            addOptionRow({
+              title: tr("\u4E25\u683C\u6A21\u578B\u8DEF\u7531", "\u56B4\u683C\u6A21\u578B\u8DEF\u7531", "Strict routing"),
+              desc: tr(
+                "\u6307\u5B9A\u6A21\u578B\u548C\u601D\u8003\u6863\u4F4D\u5FC5\u987B\u5339\u914D\uFF0C\u5426\u5219\u505C\u6B62\u751F\u6210\u3002\u4E3B\u52A8\u9009\u62E9 Auto \u65F6\uFF0C\u4E24\u8005\u7531\u4E0A\u6E38\u51B3\u5B9A\u3002",
+                "\u6307\u5B9A\u6A21\u578B\u8207\u601D\u8003\u6A94\u4F4D\u5FC5\u9808\u76F8\u7B26\uFF0C\u5426\u5247\u505C\u6B62\u751F\u6210\u3002\u4E3B\u52D5\u9078\u64C7 Auto \u6642\uFF0C\u5169\u8005\u7531\u4E0A\u6E38\u6C7A\u5B9A\u3002",
+                "Require the selected model and reasoning level. If you choose Auto, the backend decides both."
+              ),
+              checked: next.routing.strict,
+              method: "robin-routing-save",
+              key: "strictModelRouting"
+            });
+            addOptionRow({
+              title: tr("\u989D\u5EA6\u8017\u5C3D\u540E\u5141\u8BB8 Auto", "\u984D\u5EA6\u8017\u76E1\u5F8C\u5141\u8A31 Auto", "Allow Auto when quota is exhausted"),
+              desc: tr(
+                "\u6240\u6709\u652F\u6301\u8BE5\u6A21\u578B\u7684\u8D26\u53F7\u989D\u5EA6\u7528\u5C3D\u540E\uFF0C\u6539\u7528 Auto \u7EE7\u7EED\u5BF9\u8BDD\u3002\u6A21\u578B\u548C\u601D\u8003\u6DF1\u5EA6\u53EF\u80FD\u6539\u53D8\uFF0C\u9A8C\u8BC1\u901A\u8FC7\u7684\u5DE5\u5177\u4ECD\u4F1A\u6267\u884C\u3002",
+                "\u6240\u6709\u652F\u63F4\u8A72\u6A21\u578B\u7684\u5E33\u865F\u984D\u5EA6\u7528\u76E1\u5F8C\uFF0C\u6539\u7528 Auto \u7E7C\u7E8C\u5C0D\u8A71\u3002\u6A21\u578B\u8207\u601D\u8003\u6DF1\u5EA6\u53EF\u80FD\u6539\u8B8A\uFF0C\u9A57\u8B49\u901A\u904E\u7684\u5DE5\u5177\u4ECD\u6703\u57F7\u884C\u3002",
+                "Switch to Auto when all matching accounts run out of quota. The model and reasoning level may change. Verified tools can still run."
+              ),
+              badge: next.routing.strict ? { text: tr("\u4E25\u683C\u6A21\u5F0F\u4E0B\u505C\u7528", "\u56B4\u683C\u6A21\u5F0F\u4E0B\u505C\u7528", "Disabled in strict mode") } : void 0,
+              checked: next.routing.quotaAuto,
+              disabled: next.routing.strict,
+              method: "robin-routing-save",
+              key: "robinQuotaAutoFallback"
+            });
+          }
           if (typeof next.robinStatefulSession === "boolean") {
             addOptionRow({
               title: statefulTitle,

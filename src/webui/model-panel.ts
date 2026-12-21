@@ -55,48 +55,13 @@ export const modelSettingsPanel: WebUiPanel = {
     const sourceNote = ui.h('p', 'tdesc');
     const routeNote = ui.h('p', 'tdesc ggw-route-note');
     const tr = (zh:string, hant:string, english:string) => en ? english : zhHant ? hant : zh;
-    const policy = ui.h('div', 'ggw-routing');
-    policy.hidden = true;
-    const policyControls = ui.rowbar();
-    const policyHint = ui.h('p', 'tdesc');
     const lastRoute = ui.h('p', 'tdesc ggw-last-route');
     lastRoute.hidden = true;
     lastRoute.setAttribute('role','status');
-    const [strict, quotaAuto] = (['strictModelRouting','robinQuotaAutoFallback'] as const).map(key => {
-      const label = ui.h('label');
-      const toggle = ui.h('input', 'connection-switch');
-      toggle.type = 'checkbox';
-      toggle.name = key;
-      label.append(toggle, key === 'strictModelRouting'
-        ? tr('严格模型路由','嚴格模型路由','Strict routing')
-        : tr('额度耗尽后允许 Auto','額度耗盡後允許 Auto','Allow Auto when quota is exhausted'));
-      toggle.addEventListener('change', async () => {
-        strict.disabled = quotaAuto.disabled = true;
-        try { await saveSwitch('robin-routing-save',toggle,{key}); }
-        finally { strict.disabled = false; quotaAuto.disabled = strict.checked; }
-      }, {signal:ctx.signal});
-      policyControls.append(label);
-      return toggle;
-    });
-    policy.append(policyControls,policyHint);
-    function paintPolicy(next:ModelSettings) {
-      const routing = next.routing;
-      policy.hidden = !routing;
-      lastRoute.hidden = !routing?.receipt;
-      if (!routing?.receipt) lastRoute.textContent = '';
-      if (!routing) return;
-      strict.checked = routing.strict;
-      quotaAuto.checked = routing.quotaAuto;
-      quotaAuto.disabled = routing.strict;
-      policyHint.textContent = routing.strict
-        ? tr('指定模型和思考档位必须命中，额度耗尽即停止。主动选 Auto 时由上游决定模型与深度。',
-          '指定模型與思考檔位必須命中，額度耗盡即停止。主動選 Auto 時由上游決定模型與深度。',
-          'Require the selected model and level. Stop on exhaustion. Explicit Auto lets the backend choose both.')
-        : tr('仅有 Free 账号时，未列出的 Helium 偏好走 Auto。开启额度降级后，同模型账号额度全部用尽才转 Auto。模型和深度可能改变，验证通过的工具仍会执行。',
-          '僅有 Free 帳號時，未列出的 Helium 偏好走 Auto。開啟額度降級後，同模型帳號額度全部用盡才轉 Auto。模型與深度可能改變，驗證通過的工具仍會執行。',
-          'Free-only: unlisted Helium uses Auto. With permission, Auto also takes over when all matching accounts run out. Model and level may change; verified tools can still run.');
-      const r = routing.receipt;
-      if (!r) return;
+    function paintReceipt(next:ModelSettings) {
+      const r = next.routing?.receipt;
+      lastRoute.hidden = !r;
+      if (!r) { lastRoute.textContent = ''; return; }
       const level = (n?:number) => formatThinkingLevel(n,en,zhHant) ?? '—';
       const via = r.reason === 'free' ? tr('Free 兼容','Free 相容','Free compatibility')
         : r.reason === 'quota' ? tr('额度降级','額度降級','Quota fallback') : '';
@@ -237,7 +202,7 @@ export const modelSettingsPanel: WebUiPanel = {
     const pricing=ui.h('details','ggw-details');
     pricing.append(ui.h('summary',null,en?'Pricing & route details':zhHant?'計價與路由詳情':'计价与路由详情'),headerRow,routeNote,formatDetails,info,fields,actions,advanced);
     const settings=ui.h('details','ggw-details');
-    settings.append(ui.h('summary',null,tr('路由、续接与用量统计','路由、續接與用量統計','Routing, continuation & usage')),policy,mirror);
+    settings.append(ui.h('summary',null,tr('路由、续接与用量统计','路由、續接與用量統計','Routing, continuation & usage')),mirror);
     const session=sessionPanel(ctx);
     ctx.root.append(session.root,lastRoute,tierNotice,manualRouteBar,switches,historyMediaBox,settings,pricing);
 
@@ -644,7 +609,7 @@ export const modelSettingsPanel: WebUiPanel = {
         routeNote.hidden = true;
       }
       renderTierNotice(next);
-      paintPolicy(next);
+      paintReceipt(next);
       renderManualRoute(next);
 
       const inferred = next.inputs.some(s => s.inferred);
@@ -799,19 +764,22 @@ export const modelSettingsPanel: WebUiPanel = {
 
       mirror.replaceChildren();
       if (
-        typeof next.mirrorSubscriptionSpend === 'boolean'
+        next.routing || typeof next.mirrorSubscriptionSpend === 'boolean'
         || typeof next.estimateRobinTokens === 'boolean'
         || typeof next.robinStatefulSession === 'boolean'
         || typeof next.robinQuotaTelemetry === 'boolean'
       ) {
         const optionList = ui.h('div', 'ggw-option-list');
+        const routeSwitches: HTMLInputElement[] = [];
 
         const addOptionRow = (opts: {
           title: string;
           desc: string;
           badge?: { text: string; tone?: '' | 'primary' | 'warn' };
           checked: boolean;
-          method: 'robin-session-save' | 'quota-telemetry-save' | 'pricing-estimate' | 'pricing-mirror';
+          method: 'robin-session-save' | 'quota-telemetry-save' | 'pricing-estimate' | 'pricing-mirror' | 'robin-routing-save';
+          key?: 'strictModelRouting' | 'robinQuotaAutoFallback';
+          disabled?: boolean;
         }) => {
           const row = ui.h('div', 'ggw-option-row');
           const main = ui.h('div', 'ggw-option-main');
@@ -827,7 +795,21 @@ export const modelSettingsPanel: WebUiPanel = {
           toggle.checked = opts.checked;
           toggle.setAttribute('role', 'switch');
           toggle.setAttribute('aria-label', opts.title);
-          toggle.addEventListener('change', () => void saveSwitch(opts.method, toggle), { signal: ctx.signal });
+          toggle.disabled = !!opts.disabled;
+          if (opts.key) {
+            toggle.name = opts.key;
+            routeSwitches.push(toggle);
+          }
+          toggle.addEventListener('change', async () => {
+            if (opts.key) for (const item of routeSwitches) item.disabled = true;
+            try {
+              await saveSwitch(opts.method, toggle, opts.key ? {key:opts.key} : {});
+            } finally {
+              if (opts.key) for (const item of routeSwitches) {
+                item.disabled = item.name === 'robinQuotaAutoFallback' && !!state?.routing?.strict;
+              }
+            }
+          }, { signal: ctx.signal });
 
           const ctrl = ui.h('div', 'ggw-option-control');
           ctrl.append(toggle);
@@ -835,6 +817,25 @@ export const modelSettingsPanel: WebUiPanel = {
           optionList.append(row);
         };
 
+        if (next.routing) {
+          addOptionRow({
+            title: tr('严格模型路由','嚴格模型路由','Strict routing'),
+            desc: tr('指定模型和思考档位必须匹配，否则停止生成。主动选择 Auto 时，两者由上游决定。',
+              '指定模型與思考檔位必須相符，否則停止生成。主動選擇 Auto 時，兩者由上游決定。',
+              'Require the selected model and reasoning level. If you choose Auto, the backend decides both.'),
+            checked: next.routing.strict,
+            method: 'robin-routing-save', key: 'strictModelRouting',
+          });
+          addOptionRow({
+            title: tr('额度耗尽后允许 Auto','額度耗盡後允許 Auto','Allow Auto when quota is exhausted'),
+            desc: tr('所有支持该模型的账号额度用尽后，改用 Auto 继续对话。模型和思考深度可能改变，验证通过的工具仍会执行。',
+              '所有支援該模型的帳號額度用盡後，改用 Auto 繼續對話。模型與思考深度可能改變，驗證通過的工具仍會執行。',
+              'Switch to Auto when all matching accounts run out of quota. The model and reasoning level may change. Verified tools can still run.'),
+            badge: next.routing.strict ? { text: tr('严格模式下停用','嚴格模式下停用','Disabled in strict mode') } : undefined,
+            checked: next.routing.quotaAuto, disabled: next.routing.strict,
+            method: 'robin-routing-save', key: 'robinQuotaAutoFallback',
+          });
+        }
         if (typeof next.robinStatefulSession === 'boolean') {
           addOptionRow({
             title: statefulTitle,
