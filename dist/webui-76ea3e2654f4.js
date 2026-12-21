@@ -286,6 +286,7 @@ var modelSettingsPanel = {
     const policyControls = ui.rowbar();
     const policyHint = ui.h("p", "tdesc");
     const lastRoute = ui.h("p", "tdesc ggw-last-route");
+    lastRoute.hidden = true;
     lastRoute.setAttribute("role", "status");
     const [strict, quotaAuto] = ["strictModelRouting", "robinQuotaAutoFallback"].map((key) => {
       const label2 = ui.h("label");
@@ -305,10 +306,12 @@ var modelSettingsPanel = {
       policyControls.append(label2);
       return toggle;
     });
-    policy.append(policyControls, policyHint, lastRoute);
+    policy.append(policyControls, policyHint);
     function paintPolicy(next) {
       const routing = next.routing;
       policy.hidden = !routing;
+      lastRoute.hidden = !routing?.receipt;
+      if (!routing?.receipt) lastRoute.textContent = "";
       if (!routing) return;
       strict.checked = routing.strict;
       quotaAuto.checked = routing.quotaAuto;
@@ -323,11 +326,7 @@ var modelSettingsPanel = {
         "Free-only: unlisted Helium uses Auto. With permission, Auto also takes over when all matching accounts run out. Model and level may change; verified tools can still run."
       );
       const r = routing.receipt;
-      lastRoute.hidden = !r;
-      if (!r) {
-        lastRoute.textContent = "";
-        return;
-      }
+      if (!r) return;
       const level = (n) => formatThinkingLevel(n, en, zhHant) ?? "\u2014";
       const via = r.reason === "free" ? tr("Free \u517C\u5BB9", "Free \u76F8\u5BB9", "Free compatibility") : r.reason === "quota" ? tr("\u989D\u5EA6\u964D\u7EA7", "\u984D\u5EA6\u964D\u7D1A", "Quota fallback") : "";
       const actual = /^used auto model selection$/i.test(r.attribution ?? "") ? tr("Auto\uFF08\u5177\u4F53\u6A21\u578B\u672A\u62AB\u9732\uFF09", "Auto\uFF08\u5177\u9AD4\u6A21\u578B\u672A\u62AB\u9732\uFF09", "Auto (model undisclosed)") : r.attribution || tr("\u672A\u77E5", "\u672A\u77E5", "Unknown");
@@ -424,9 +423,9 @@ var modelSettingsPanel = {
     const pricing = ui.h("details", "ggw-details");
     pricing.append(ui.h("summary", null, en ? "Pricing & route details" : zhHant ? "\u8A08\u50F9\u8207\u8DEF\u7531\u8A73\u60C5" : "\u8BA1\u4EF7\u4E0E\u8DEF\u7531\u8BE6\u60C5"), headerRow, routeNote, formatDetails, info, fields, actions, advanced);
     const settings = ui.h("details", "ggw-details");
-    settings.append(ui.h("summary", null, en ? "Continuation, telemetry & usage" : zhHant ? "\u7E8C\u63A5\u3001\u7D71\u8A08\u8207\u7528\u91CF" : "\u7EED\u63A5\u3001\u7EDF\u8BA1\u4E0E\u7528\u91CF"), mirror);
+    settings.append(ui.h("summary", null, tr("\u8DEF\u7531\u3001\u7EED\u63A5\u4E0E\u7528\u91CF\u7EDF\u8BA1", "\u8DEF\u7531\u3001\u7E8C\u63A5\u8207\u7528\u91CF\u7D71\u8A08", "Routing, continuation & usage")), policy, mirror);
     const session = sessionPanel(ctx);
-    ctx.root.append(session.root, policy, tierNotice, manualRouteBar, switches, historyMediaBox, settings, pricing);
+    ctx.root.append(session.root, lastRoute, tierNotice, manualRouteBar, switches, historyMediaBox, settings, pricing);
     let state;
     let fingerprint = "";
     let pricingFingerprint = "";

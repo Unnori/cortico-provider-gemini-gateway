@@ -60,6 +60,7 @@ export const modelSettingsPanel: WebUiPanel = {
     const policyControls = ui.rowbar();
     const policyHint = ui.h('p', 'tdesc');
     const lastRoute = ui.h('p', 'tdesc ggw-last-route');
+    lastRoute.hidden = true;
     lastRoute.setAttribute('role','status');
     const [strict, quotaAuto] = (['strictModelRouting','robinQuotaAutoFallback'] as const).map(key => {
       const label = ui.h('label');
@@ -77,10 +78,12 @@ export const modelSettingsPanel: WebUiPanel = {
       policyControls.append(label);
       return toggle;
     });
-    policy.append(policyControls,policyHint,lastRoute);
+    policy.append(policyControls,policyHint);
     function paintPolicy(next:ModelSettings) {
       const routing = next.routing;
       policy.hidden = !routing;
+      lastRoute.hidden = !routing?.receipt;
+      if (!routing?.receipt) lastRoute.textContent = '';
       if (!routing) return;
       strict.checked = routing.strict;
       quotaAuto.checked = routing.quotaAuto;
@@ -93,8 +96,7 @@ export const modelSettingsPanel: WebUiPanel = {
           '僅有 Free 帳號時，未列出的 Helium 偏好走 Auto。開啟額度降級後，同模型帳號額度全部用盡才轉 Auto。模型與深度可能改變，驗證通過的工具仍會執行。',
           'Free-only: unlisted Helium uses Auto. With permission, Auto also takes over when all matching accounts run out. Model and level may change; verified tools can still run.');
       const r = routing.receipt;
-      lastRoute.hidden = !r;
-      if (!r) { lastRoute.textContent=''; return; }
+      if (!r) return;
       const level = (n?:number) => formatThinkingLevel(n,en,zhHant) ?? '—';
       const via = r.reason === 'free' ? tr('Free 兼容','Free 相容','Free compatibility')
         : r.reason === 'quota' ? tr('额度降级','額度降級','Quota fallback') : '';
@@ -235,9 +237,9 @@ export const modelSettingsPanel: WebUiPanel = {
     const pricing=ui.h('details','ggw-details');
     pricing.append(ui.h('summary',null,en?'Pricing & route details':zhHant?'計價與路由詳情':'计价与路由详情'),headerRow,routeNote,formatDetails,info,fields,actions,advanced);
     const settings=ui.h('details','ggw-details');
-    settings.append(ui.h('summary',null,en?'Continuation, telemetry & usage':zhHant?'續接、統計與用量':'续接、统计与用量'),mirror);
+    settings.append(ui.h('summary',null,tr('路由、续接与用量统计','路由、續接與用量統計','Routing, continuation & usage')),policy,mirror);
     const session=sessionPanel(ctx);
-    ctx.root.append(session.root,policy,tierNotice,manualRouteBar,switches,historyMediaBox,settings,pricing);
+    ctx.root.append(session.root,lastRoute,tierNotice,manualRouteBar,switches,historyMediaBox,settings,pricing);
 
     let state: ModelSettings | undefined;
     let fingerprint = '';

@@ -54,12 +54,12 @@
       "unofficial-api"
     ],
     "describe": "describe.json",
-    "webUiClient": "dist/webui-1ed674d0edcd.js",
+    "webUiClient": "dist/webui-76ea3e2654f4.js",
     "webUiStyle": "dist/webui-c2ced86f3d55.css"
   },
   "files": [
     "assets/icon.png",
-    "dist/webui-1ed674d0edcd.js",
+    "dist/webui-76ea3e2654f4.js",
     "dist/webui-c2ced86f3d55.css",
     "assets/icons/nori",
     "src",
