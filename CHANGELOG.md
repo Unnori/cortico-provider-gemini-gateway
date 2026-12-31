@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.3 · Robin 协议对齐、Office 上传与宿主多模态兼容 / Robin wire alignment, Office uploads & host dropdown sync
+
+- **宿主 v0.2.29+ 多模态下拉框兼容**：兼容宿主模型区「接受图片」改为「是／否」下拉框的变更，隐藏重复控件并保持与宿主 `multimodal` 草稿双向同步（兼容旧版拨动开关）。
+- **Robin 协议对齐**：`ProcessQuery` 统一附带 `field 39 = 1`（`isPersonalContextDisabled`）；客户端版本升至 `1.159.4.1815`，并按账号持久化固定 `clientInstanceId`（不暴露至前端或诊断）。
+- **gzip 响应帧与拒答变体**：`GrpcMessageReader` 支持有界 `flag === 1` gzip 解压（含分片与混发流）；补齐 `"I'm getting stuck on this one because of my safety filters..."` 单段无工具拒答拦截。
+- **PDF 与 Office OOXML 上传**：PDF 与 `.xlsx` 编码 `Blob.FileType = 11`（其余为 `1`）；仅在原生 Robin 通道新增 `.docx`/`.xlsx`/`.pptx` 支持，有界 ZIP 嗅探拒绝普通 `.zip` 与伪造 MIME，不影响官方 API。
+- **被动配额与续接调优**：隔离解码 `field 20 / 29 / 33` 被动配额与 `refillAt`（不改 `GetUsageInfo` 进度条与曲线），缺重置时间时对齐降级与 429 冷却；游标宽限扩至 `15s`，空闲 TTL 扩至 `60m` 并增设 `180m` 上限（高速模式清理规则不变）。
+
+- **Host v0.2.29+ dropdown sync:** Hides the duplicate Yes/No **Accept images** dropdown in newer Cortico / Coopanion hosts once **Session & model settings** renders, keeping two-way `multimodal` draft sync across old and new hosts.
+- **Robin wire alignment:** Sends `field 39 = 1` (`isPersonalContextDisabled`) on `ProcessQuery`, bumps `ROBIN_CLIENT_VERSION` to `1.159.4.1815`, and persists a per-account `clientInstanceId` locally (hidden from UI and diagnostics).
+- **Compressed frames & refusal variant:** Adds bounded `flag === 1` gzip frame decoding (split and mixed streams) and catches the single-paragraph `"I'm getting stuck on this one because of my safety filters..."` refusal (zero tool calls).
+- **PDF & native Office OOXML:** Encodes `Blob.FileType = 11` for PDF and `.xlsx` (`1` otherwise) and enables `.docx`/`.xlsx`/`.pptx` on native Robin only, with bounded ZIP inspection rejecting plain `.zip` and spoofed MIMEs without touching Official Gemini API.
+- **Passive quota & continuation tuning:** Decodes `field 20 / 29 / 33` passive quota in isolation (leaving `GetUsageInfo` bars and curves untouched) as cooldown fallback; widens cursor grace to `15s`, idle TTL to `60m`, and caps session age at `180m` (Fast mode `robinIdleMinutes` unchanged).
+
 ## 0.4.2 · Robin 自动调度与归属 / Robin routing and attribution
 
 - 修复 Free 手填 Helium 和 Flash-Lite 收到正常 Auto 标签时的两类 409。面板展示上游实际报告的模型和思考深度，未披露型号时标明 Auto。

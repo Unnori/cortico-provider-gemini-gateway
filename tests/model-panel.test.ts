@@ -1127,4 +1127,134 @@ describe('model-panel host switch sync, manual model updates, and tier notices',
     tempField.input.dispatchEvent(new Event('input'));
     expect(advTail.querySelector('.ggw-tag')?.textContent).toBe('已自定义');
   });
+
+  it('marks and syncs v0.2.29+ host Yes/No <select> image dropdown without touching reasoning <select>', async () => {
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../src/webui/style.css', import.meta.url), 'utf8');
+    expect(css).toContain('.connection-flow:has(.ggw-input-switches > .connection-toggle)');
+    expect(css).toContain('[data-ggw-host-image="1"]');
+    expect(css).toContain('option[value="true"]:first-child + option[value="false"]:last-child');
+
+    const panelUrl = new URL('../src/webui/model-panel.ts', import.meta.url).href;
+    const { modelSettingsPanel } = await import(panelUrl) as {
+      modelSettingsPanel: { mount: (ctx: unknown) => Promise<void> };
+    };
+
+    const flow = new FakeElement('div', 'connection-flow');
+    const stepModel = new FakeElement('div', 'connection-step');
+    const secModel = new FakeElement('div', 'connection-section');
+    const bodyModel = new FakeElement('div', 'foldbody');
+
+    const modelField = new FakeElement('div', 'connection-field connection-model-row');
+    const modelLabel = new FakeElement('label', 'fieldrow');
+    const hostModelInput = new FakeElement('input', 'field');
+    hostModelInput.type = 'text';
+    hostModelInput.value = 'gemini-4-neon';
+    modelLabel.append(new FakeElement('span', 'fieldlabel', '模型'), hostModelInput);
+    modelField.append(modelLabel);
+
+    const makeSelectRow = (label: string, options: Array<[string, string]>, initial: string) => {
+      const row = new FakeElement('label', 'fieldrow');
+      const select = new FakeElement('select', 'field');
+      for (const [val, text] of options) {
+        const opt = new FakeElement('option', null, text);
+        opt.value = val;
+        select.append(opt);
+      }
+      select.value = initial;
+      row.append(new FakeElement('span', 'fieldlabel', label), select);
+      return { row, select };
+    };
+
+    const reasoning = makeSelectRow('推理强度', [['medium', '思考 · 标准'], ['high', '思考 · 深入']], 'medium');
+    const hostImage = makeSelectRow('接受图片', [['true', '是'], ['false', '否']], 'false');
+    const selectChanges: string[] = [];
+    hostImage.select.addEventListener('change', () => {
+      selectChanges.push(hostImage.select.value);
+    });
+
+    bodyModel.append(modelField, reasoning.row, hostImage.row);
+    secModel.append(bodyModel);
+    stepModel.append(secModel);
+
+    const stepPanel = new FakeElement('div', 'connection-step');
+    const secPanel = new FakeElement('div', 'connection-section');
+    const bodyPanel = new FakeElement('div', 'foldbody');
+    const root = new FakeElement('div');
+    bodyPanel.append(root);
+    secPanel.append(bodyPanel);
+    stepPanel.append(secPanel);
+    flow.append(stepModel, stepPanel);
+
+    let imageEnabled = true;
+    let currentSettings = () => makeSettings({
+      model: hostModelInput.value,
+      inputs: [
+        { kind: 'image', declared: true, available: true, enabled: imageEnabled },
+        { kind: 'audio', declared: true, available: true, enabled: true },
+        { kind: 'video', declared: true, available: true, enabled: true },
+        { kind: 'file', declared: true, available: true, enabled: true },
+      ],
+    });
+    const invoke = vi.fn(async (method: string, args?: unknown[]) => {
+      if (method === 'input-save') {
+        const req = (args?.[0] ?? {}) as { kind?: string; enabled?: boolean };
+        if (req.kind === 'image') imageEnabled = Boolean(req.enabled);
+      }
+      return currentSettings();
+    });
+
+    const controller = new AbortController();
+    cleanups.push(() => controller.abort());
+    await modelSettingsPanel.mount({
+      root,
+      ui: createMockUi(),
+      language: 'zh',
+      scope: { instance: 'gemini-main' },
+      signal: controller.signal,
+      invoke,
+      interval: () => ({ dispose: () => {} }),
+      guardLeave: () => {},
+    });
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // Only the boolean image row is tagged; reasoning select is untouched.
+    expect(hostImage.row.dataset.ggwHostImage).toBe('1');
+    expect(reasoning.row.dataset.ggwHostImage).toBeUndefined();
+    expect(hostImage.select.value).toBe('true');
+    expect(selectChanges).toEqual(['true']);
+
+    // Panel Image toggle OFF -> host <select> flips to "false" and persists via input-save.
+    const panelImage = findPanelToggle(root, '接受图片');
+    panelImage.checked = false;
+    panelImage.dispatchEvent(new Event('change'));
+    expect(hostImage.select.value).toBe('false');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(imageEnabled).toBe(false);
+    expect(selectChanges).toEqual(['true', 'false']);
+
+    // Host <select> changed to "true" -> persists via input-save and flips panel switch ON.
+    hostImage.select.value = 'true';
+    hostImage.select.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(imageEnabled).toBe(true);
+    expect(findPanelToggle(root, '接受图片').checked).toBe(true);
+
+    // Unavailable TTS model sets select visually to "false" without emitting a draft opt-out change event.
+    const changesBeforeTts = selectChanges.length;
+    currentSettings = () => makeSettings({
+      model: 'gemini-2.5-pro-preview-tts',
+      inputs: [
+        { kind: 'image', declared: false, available: false, enabled: false },
+        { kind: 'audio', declared: false, available: false, enabled: false },
+        { kind: 'video', declared: false, available: false, enabled: false },
+        { kind: 'file', declared: false, available: false, enabled: false },
+      ],
+    });
+    hostModelInput.value = 'gemini-2.5-pro-preview-tts';
+    hostModelInput.dispatchEvent(new Event('change'));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(hostImage.select.value).toBe('false');
+    expect(selectChanges).toHaveLength(changesBeforeTts);
+  });
 });

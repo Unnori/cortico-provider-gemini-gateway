@@ -438,6 +438,10 @@ export const GEMINI_GATEWAY = {
           oauth.setProxyUrl(configuration(current()).proxyUrl);
           return oauth.auth.accessTokenFor(accountId, force, failedToken);
         },
+        clientInstanceIdFor: accountId => oauth.clientInstanceIdFor(accountId),
+        onAccountPassiveQuota: (accountId, quota, modeCategory) => {
+          oauth.recordAccountPassiveQuota(accountId, quota, modeCategory);
+        },
         onAccountSuccess: (accountId, preserveHardStatus, attemptStartedAt) => {
           if (!preserveHardStatus) oauth.clearAccountCooldown(accountId, attemptStartedAt);
           const cur = current();
@@ -446,14 +450,14 @@ export const GEMINI_GATEWAY = {
             oauth.markAccountTermsAccepted(accountId);
           }
         },
-        onAccountDowngrade: (accountId, detail) => {
+        onAccountDowngrade: (accountId, detail, modeCategory) => {
           const cur = current();
           const curCfg = configuration(cur);
           if (curCfg.protocol === 'robin') {
             oauth.markAccountTermsAccepted(accountId);
           }
           const cooldownMs = oauth.auth.listAccounts().length > 1
-            ? oauth.recordAccountDowngradeCooldown(accountId, detail)
+            ? oauth.recordAccountDowngradeCooldown(accountId, detail, undefined, modeCategory)
             : ROBIN_DOWNGRADE_COOLDOWN_MS;
           host.log.warn('Robin routing differed from requested model; trying another account', {
             accountId,
@@ -488,7 +492,9 @@ export const GEMINI_GATEWAY = {
           } else if (status === 429) {
             const rt = oauth.getAccountRuntime(accountId);
             const fiveHr = rt.quota?.windows.find(w => w.id === 'fiveHour');
-            const resetMs = fiveHr?.resetsAt ? Date.parse(fiveHr.resetsAt) - Date.now() : NaN;
+            const fallbackRefill = oauth.getAccountPassiveRefillAt(accountId);
+            const resetIso = fiveHr?.resetsAt ?? fallbackRefill;
+            const resetMs = resetIso ? Date.parse(resetIso) - Date.now() : NaN;
             if (Number.isFinite(resetMs) && resetMs > 60_000) {
               cooldownMs = Math.min(resetMs, 30 * 60_000);
             }
@@ -571,6 +577,8 @@ export const GEMINI_GATEWAY = {
           requestedLevel:r.requestedThinkingLevel, level:r.resolvedThinkingLevel,
           connectMs:r.connectMs, reused:r.reusedConnection, firstWireMs:r.firstWireTextMs, firstBodyMs:r.firstBodyMs,
           firstToolMs:r.firstToolMs, upstreamMs:r.upstreamMs, tailMs:r.tailMs, totalMs:info.elapsedMs, session:r.sessionReuse,
+          ...(r.passiveRefillAt ? {passiveRefillAt:r.passiveRefillAt} : {}),
+          ...(r.passiveBudgetCount !== undefined ? {passiveBudgetCount:r.passiveBudgetCount} : {}),
           completed:info.completed,
         },MAX_CATALOG_CACHE);
         telemetry.recordTurn(info);

@@ -9,7 +9,7 @@ import {
   type HistoryMediaMode,
 } from '../options.ts';
 import { automaticPriceForModel, priceBasisForEntry } from '../pricing.ts';
-import { ROBIN_MAX_ATTACHMENT_BYTES, ROBIN_MAX_ATTACHMENTS_PER_REQUEST, ROBIN_NATIVE_ATTACHMENT_MIMES } from '../robin-grpc.ts';
+import { ROBIN_MAX_ATTACHMENT_BYTES, ROBIN_MAX_ATTACHMENTS_PER_REQUEST, ROBIN_NATIVE_ATTACHMENT_MIMES, ROBIN_OOXML_MIMES } from '../robin-grpc.ts';
 import type { RobinRouteSummary } from '../robin-models.ts';
 
 export const MODEL_SETTINGS_PANEL = 'model-settings';
@@ -97,6 +97,9 @@ export function acceptsGatewayMime(entry: LLMProviderEntry, meta: ModelMetadata 
   if (type.startsWith('audio/') && cfg.inputAudio === false) return false;
   if (type.startsWith('video/') && cfg.inputVideo === false) return false;
   if (!/^(image|audio|video)\//.test(type) && type !== 'text/plain' && cfg.inputFiles === false) return false;
+  if (cfg.protocol === 'robin' && !cfg.uploadEndpoint && ROBIN_OOXML_MIMES.has(type)) {
+    return Boolean(meta && (meta.inferredInputs || acceptsMime(meta, 'application/pdf')));
+  }
   if (cfg.protocol === 'robin' && cfg.robinMaxAttachments && meta?.inferredInputs) {
     return MULTIMODAL_VIDEO_MIME.some(m => canonicalMime(m) === type);
   }

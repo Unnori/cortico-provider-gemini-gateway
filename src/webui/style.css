@@ -1404,8 +1404,14 @@
 }
 
 /* The model-settings panel owns multimodal toggles too. Hide the host's duplicate
- * "Accept images" checkbox once our unified switches render in this gateway flow. */
+ * "Accept images" control (legacy switch or v0.2.29+ Yes/No select) once our unified switches render. */
 .connection-flow:has(.ggw-input-switches > .connection-toggle)
-  > .connection-step > .connection-section > .foldbody > .connection-toggle {
+  > .connection-step > .connection-section > .foldbody
+  > :is(
+    .connection-toggle,
+    [data-ggw-host-image="1"],
+    .fieldrow:has(> select > option[value="true"]:first-child + option[value="false"]:last-child),
+    .connection-field:has(> .fieldrow > select > option[value="true"]:first-child + option[value="false"]:last-child)
+  ) {
   display: none;
 }

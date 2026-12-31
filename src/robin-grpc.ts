@@ -4,7 +4,7 @@ import http2 from 'node:http2';
 import { TextDecoder } from 'node:util';
 import { canonicalMime } from './catalog.ts';
 import { connectHttp2, type Http2Connector } from './http.ts';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { GatewayError, isRobinTermsError, sanitizeUpstreamText } from './queue.ts';
 import type { QuotaSnapshot, QuotaWindow } from './quota.ts';
 
@@ -15,7 +15,7 @@ export const ROBIN_GRPC_GET_TERMS_VERSION = '/assistant.mobile.robin.RobinServic
 export const ROBIN_GRPC_ACCEPT_TERMS = '/assistant.mobile.robin.RobinService/AcceptTermsOfService';
 export const ROBIN_UPLOAD_ORIGIN = 'https://push.clients6.google.com';
 export const ROBIN_UPLOAD_PATH = '/upload/';
-export const ROBIN_CLIENT_VERSION = '1.135.1.1291';
+export const ROBIN_CLIENT_VERSION = '1.159.4.1815';
 export const ROBIN_DEFAULT_ATTACHMENTS_PER_REQUEST = 4;
 // Local ceiling follows Gemini Apps' documented per-prompt limit, shared across media types.
 export const ROBIN_MAX_ATTACHMENTS_PER_REQUEST = 10;
@@ -57,16 +57,32 @@ export const ROBIN_ATTACHMENT_EXT: Readonly<Record<string, string>> = {
   'video/x-flv': 'flv',
   'video/3gpp': '3gp',
   'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
   'text/plain': 'txt',
   'text/markdown': 'md',
   'text/csv': 'csv',
   'application/json': 'json',
 };
 
+export const ROBIN_OOXML_MIMES: ReadonlySet<string> = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
 export const ROBIN_NATIVE_ATTACHMENT_MIMES: ReadonlySet<string> = new Set(Object.keys(ROBIN_ATTACHMENT_EXT));
 export type RobinAttachmentKind = 'image' | 'audio' | 'video' | 'file';
 
-const STRICT_MAGIC_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']);
+const STRICT_MAGIC_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  ...ROBIN_OOXML_MIMES,
+]);
 
 export interface RobinUploadedImage {
   blobId: string;
@@ -111,8 +127,109 @@ export function detectRobinImageMime(bytes: Buffer): RobinImageMime | null {
   return null;
 }
 
+const ZIP_MAX_SCAN_ENTRIES = 512;
+const ZIP_MAX_EOCD_SEARCH_BYTES = 65_557;
+const ZIP_LOCAL_HEADER_SIG = 0x04034b50;
+const ZIP_CENTRAL_HEADER_SIG = 0x02014b50;
+const ZIP_EOCD_SIG = 0x06054b50;
+
+function collectZipEntryNames(bytes: Buffer): Set<string> | null {
+  if (bytes.length < 30 || bytes.readUInt32LE(0) !== ZIP_LOCAL_HEADER_SIG) return null;
+  const entries = new Set<string>();
+  const minEocdOffset = Math.max(0, bytes.length - ZIP_MAX_EOCD_SEARCH_BYTES);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= minEocdOffset; i--) {
+    if (bytes.readUInt32LE(i) === ZIP_EOCD_SIG) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset >= 0) {
+    const cdSize = bytes.readUInt32LE(eocdOffset + 12);
+    const cdOffset = bytes.readUInt32LE(eocdOffset + 16);
+    const cdEnd = cdOffset + cdSize;
+    if (cdOffset <= eocdOffset && cdEnd <= eocdOffset) {
+      let pos = cdOffset;
+      let count = 0;
+      while (pos + 46 <= cdEnd && count < ZIP_MAX_SCAN_ENTRIES) {
+        if (bytes.readUInt32LE(pos) !== ZIP_CENTRAL_HEADER_SIG) break;
+        const nameLen = bytes.readUInt16LE(pos + 28);
+        const extraLen = bytes.readUInt16LE(pos + 30);
+        const commentLen = bytes.readUInt16LE(pos + 32);
+        const nameStart = pos + 46;
+        const nameEnd = nameStart + nameLen;
+        if (nameEnd > cdEnd) return null;
+        entries.add(bytes.subarray(nameStart, nameEnd).toString('utf8').toLowerCase());
+        pos = nameEnd + extraLen + commentLen;
+        count += 1;
+      }
+      if (entries.size > 0) return entries;
+    }
+  }
+  // Fallback: bounded walk over Local File Headers when EOCD is absent/truncated.
+  let pos = 0;
+  let count = 0;
+  while (pos + 30 <= bytes.length && count < ZIP_MAX_SCAN_ENTRIES) {
+    if (bytes.readUInt32LE(pos) !== ZIP_LOCAL_HEADER_SIG) break;
+    const flags = bytes.readUInt16LE(pos + 6);
+    const compSize = bytes.readUInt32LE(pos + 18);
+    const nameLen = bytes.readUInt16LE(pos + 26);
+    const extraLen = bytes.readUInt16LE(pos + 28);
+    const nameStart = pos + 30;
+    const nameEnd = nameStart + nameLen;
+    if (nameEnd > bytes.length) return null;
+    entries.add(bytes.subarray(nameStart, nameEnd).toString('utf8').toLowerCase());
+    if ((flags & 0x0008) !== 0) break;
+    const nextPos = nameEnd + extraLen + compSize;
+    if (nextPos <= pos || nextPos > bytes.length) break;
+    pos = nextPos;
+    count += 1;
+  }
+  return entries.size > 0 ? entries : null;
+}
+
 /**
- * Resolves a Robin-supported native attachment MIME type (images, audio, video, PDF, text)
+ * Detects Office OOXML packages (`.docx`, `.xlsx`, `.pptx`) strictly from ZIP entry names
+ * without decompressing any payload. Plain `.zip` archives return `null`.
+ */
+export function detectRobinOoxmlMime(bytes: Buffer): string | null {
+  const entries = collectZipEntryNames(bytes);
+  if (!entries || !entries.has('[content_types].xml')) return null;
+  for (const name of entries) {
+    if (name.startsWith('word/')) {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+  }
+  for (const name of entries) {
+    if (name.startsWith('xl/')) {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+  }
+  for (const name of entries) {
+    if (name.startsWith('ppt/')) {
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    }
+  }
+  return null;
+}
+
+/**
+ * Verified `UserQueryAttachment.Blob.FileType` mapping:
+ * `11` for PDF and `.xlsx` spreadsheets, `1` for all other supported attachments.
+ */
+export function resolveRobinBlobFileType(mimeType: string): number {
+  const norm = normalizeRobinMime(mimeType);
+  if (
+    norm === 'application/pdf'
+    || norm === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ) {
+    return 11;
+  }
+  return 1;
+}
+
+/**
+ * Resolves a Robin-supported native attachment MIME type (images, audio, video, PDF, OOXML, text)
  * from magic bytes with safe fallback to declared MIME for container/text formats.
  */
 export function resolveRobinAttachmentMime(bytes: Buffer, declaredMime?: string): string | null {
@@ -151,6 +268,9 @@ export function resolveRobinAttachmentMime(bytes: Buffer, declaredMime?: string)
     return declared === 'audio/aac' ? 'audio/aac' : 'audio/mpeg';
   }
 
+  const ooxml = detectRobinOoxmlMime(bytes);
+  if (ooxml) return ooxml;
+
   if (declared && ROBIN_NATIVE_ATTACHMENT_MIMES.has(declared) && !STRICT_MAGIC_MIMES.has(declared)) {
     return declared;
   }
@@ -179,10 +299,10 @@ export function encodeRobinAttachments(attachments: readonly RobinUploadedAttach
       throw new TypeError('Invalid Robin attachment blob ID');
     }
     // UserQuery.attachments (field 3) -> Attachment.blob (field 1), name (field 2).
-    // Blob fields: blobId (1), type (2 = 1), mimeType (3), source (4 = 1).
+    // Blob fields: blobId (1), type (2 = FileType), mimeType (3), source (4 = 1).
     const blob = Buffer.concat([
       stringField(1, attachment.blobId),
-      varintField(2, 1),
+      varintField(2, resolveRobinBlobFileType(mimeType)),
       stringField(3, mimeType),
       varintField(4, 1),
     ]);
@@ -383,16 +503,19 @@ export function frameGrpcMessage(bytes: Buffer): Buffer {
 
 export class GrpcMessageReader {
   private readonly maxBytes: number;
+  private readonly maxDecodedBytes: number;
   private pending: Buffer = Buffer.alloc(0);
   private closed = false;
 
-  constructor(maxBytes = MAX_FRAME_BYTES) {
+  constructor(maxBytes = MAX_FRAME_BYTES, maxDecodedBytes = Math.max(maxBytes, MAX_WIRE_BYTES)) {
     this.maxBytes = maxBytes;
+    this.maxDecodedBytes = maxDecodedBytes;
   }
 
   push(bytes: Buffer): Buffer[] {
     if (this.closed) throw new Error('gRPC reader already closed');
     const frames: Buffer[] = [];
+    let decodedBytes = 0;
     let offset = 0;
     while (offset < bytes.length) {
       const needed = this.pending.length < 5
@@ -402,12 +525,32 @@ export class GrpcMessageReader {
       this.pending = Buffer.concat([this.pending, bytes.subarray(offset, offset + take)]);
       offset += take;
       if (this.pending.length < 5) continue;
-      if (this.pending[0] !== 0) throw new Error('Compressed gRPC messages are not supported');
+      const flag = this.pending[0];
+      if (flag !== 0 && flag !== 1) throw new Error('Invalid gRPC compression flag');
       const length = this.pending.readUInt32BE(1);
       if (length > this.maxBytes) throw new RangeError('gRPC frame exceeds budget');
       if (this.pending.length === length + 5) {
-        frames.push(this.pending.subarray(5));
+        const payload = this.pending.subarray(5);
         this.pending = Buffer.alloc(0);
+        if (flag === 1) {
+          if (payload.length === 0) throw new Error('Compressed gRPC frame is empty');
+          const remaining = Math.min(this.maxBytes, this.maxDecodedBytes - decodedBytes);
+          if (remaining < 1) throw new RangeError('gRPC decoded frame exceeds budget');
+          let inflated: Buffer;
+          try {
+            inflated = gunzipSync(payload, { maxOutputLength: remaining });
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code;
+            if (code === 'ERR_BUFFER_TOO_LARGE') {
+              throw new RangeError('gRPC decoded frame exceeds budget');
+            }
+            throw err;
+          }
+          decodedBytes += inflated.length;
+          frames.push(inflated);
+        } else {
+          frames.push(payload);
+        }
       }
     }
     return frames;
@@ -596,6 +739,8 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
     varintField(15, 1), // Disable built-in workspace/extension tools for clean model turns.
   );
   if (temporaryChat) clientGenerateFields.push(varintField(31, 1));
+  // Request-scoped personal context isolation, independent of temporary chat and account preferences.
+  clientGenerateFields.push(varintField(39, 1)); // isPersonalContextDisabled
   clientGenerateFields.push(varintField(55, 0));
   clientGenerateFields.push(varintField(56, mode.smartModelSelection ? 1 : 0));
   if (mode.modeCategory !== undefined) clientGenerateFields.push(varintField(47, mode.modeCategory));
@@ -625,6 +770,29 @@ export function buildProcessQueryWire(options: BuildProcessQueryOptions): Buffer
   }));
 }
 
+export interface RobinPassiveQuotaBudget {
+  sourcePath: string;
+  available?: number;
+  max?: number;
+  remainingPercent?: number;
+  providerPercent?: number;
+  unit?: number;
+  refillAt?: string;
+}
+
+export interface RobinPassiveQuotaRefill {
+  sourcePath: string;
+  refillAt: string;
+  action?: number;
+  featureMode?: number;
+}
+
+export interface RobinPassiveQuotaObservation {
+  observedAt: string;
+  budgets: RobinPassiveQuotaBudget[];
+  refills: RobinPassiveQuotaRefill[];
+}
+
 export interface DecodedProcessQueryFrame {
   text?: string;
   thought?: string;
@@ -639,7 +807,113 @@ export interface DecodedProcessQueryFrame {
   routingVariantId?: string;
   resolvedModeCategory?: number;
   resolvedThinkingLevel?: number;
+  passiveQuota?: RobinPassiveQuotaObservation;
   completed: boolean;
+}
+
+const MAX_PASSIVE_QUOTA_ITEMS = 32;
+
+/**
+ * Decodes optional in-generation passive quota metadata (`field 20`, `29`, `33`) from
+ * `ClientGenerateResponse`. Malformed metadata is silently isolated so it never interrupts a turn.
+ */
+export function decodeRobinPassiveQuota(
+  fields: ProtobufField[],
+  observedAt = new Date().toISOString(),
+): RobinPassiveQuotaObservation | undefined {
+  if (!fields.some(f => f.number === 20 || f.number === 29 || f.number === 33)) return undefined;
+  try {
+    const budgets: RobinPassiveQuotaBudget[] = [];
+    const refills: RobinPassiveQuotaRefill[] = [];
+
+    for (const n of [20, 29, 33]) {
+      const matches = fields.filter(f => f.number === n);
+      if (matches.length > 1 || (matches.length && matches[0].wire !== 2)) return undefined;
+    }
+
+    const field20 = singularField(fields, 20, 2);
+    if (field20 && field20.payload.length <= 64 * 1024) {
+      const rows = parseProtobuf(field20.payload).filter(f => f.number === 1);
+      if (rows.length > MAX_PASSIVE_QUOTA_ITEMS) return undefined;
+      rows.forEach((row, idx) => {
+        if (row.wire !== 2 || row.payload.length > 4096) return;
+        const bf = parseProtobuf(row.payload);
+        const unit = decodeVarintScalar(singularField(bf, 2, 0));
+        const rawPct = decodeVarintScalar(singularField(bf, 4, 0));
+        const providerPercent = rawPct !== undefined && rawPct >= 0 && rawPct <= 100 ? rawPct : undefined;
+        const refillField = singularField(bf, 5, 2);
+        const refillAt = refillField ? decodeTimestamp(refillField.payload) : undefined;
+        const availField = singularField(bf, 7, 5);
+        const maxField = singularField(bf, 8, 5);
+        const rawAvail = availField && availField.payload.length === 4 ? availField.payload.readFloatLE(0) : undefined;
+        const rawMax = maxField && maxField.payload.length === 4 ? maxField.payload.readFloatLE(0) : undefined;
+        const available = rawAvail !== undefined && Number.isFinite(rawAvail) && rawAvail >= 0 ? rawAvail : undefined;
+        const max = rawMax !== undefined && Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : undefined;
+        const remainingPercent = available !== undefined && max !== undefined && max > 0 && available <= max
+          ? round4((available / max) * 100)
+          : undefined;
+        budgets.push({
+          sourcePath: `clientGenerateResponse.20.1[${idx}]`,
+          ...(available !== undefined ? { available } : {}),
+          ...(max !== undefined ? { max } : {}),
+          ...(remainingPercent !== undefined ? { remainingPercent } : {}),
+          ...(providerPercent !== undefined ? { providerPercent } : {}),
+          ...(unit !== undefined && unit >= 0 && unit <= 0x7fffffff ? { unit } : {}),
+          ...(refillAt ? { refillAt } : {}),
+        });
+      });
+    }
+
+    const field29 = singularField(fields, 29, 2);
+    if (field29 && field29.payload.length <= 64 * 1024) {
+      const rows = parseProtobuf(field29.payload).filter(f => f.number === 2);
+      if (rows.length > MAX_PASSIVE_QUOTA_ITEMS) return undefined;
+      rows.forEach((row, idx) => {
+        if (row.wire !== 2 || row.payload.length > 2048) return;
+        const rf = parseProtobuf(row.payload);
+        const timeField = singularField(rf, 1, 2);
+        const refillAt = timeField ? decodeTimestamp(timeField.payload) : undefined;
+        if (!refillAt) return;
+        const action = decodeVarintScalar(singularField(rf, 2, 0));
+        refills.push({
+          sourcePath: `clientGenerateResponse.29.2[${idx}]`,
+          refillAt,
+          ...(action !== undefined && action >= 0 && action <= 0x7fffffff ? { action } : {}),
+        });
+      });
+    }
+
+    const field33 = singularField(fields, 33, 2);
+    if (field33 && field33.payload.length <= 64 * 1024) {
+      const f33 = parseProtobuf(field33.payload);
+      const timeField = singularField(f33, 6, 2);
+      const topRefill = timeField ? decodeTimestamp(timeField.payload) : undefined;
+      if (topRefill) {
+        refills.push({ sourcePath: 'clientGenerateResponse.33.6', refillAt: topRefill });
+      }
+      const modeRows = f33.filter(f => f.number === 4);
+      if (modeRows.length > MAX_PASSIVE_QUOTA_ITEMS) return undefined;
+      for (const dis of modeRows) {
+        if (dis.wire !== 2 || dis.payload.length > 2048) continue;
+        const df = parseProtobuf(dis.payload);
+        const mode = decodeVarintScalar(singularField(df, 1, 0));
+        const tf = singularField(df, 2, 2);
+        const refillAt = tf ? decodeTimestamp(tf.payload) : undefined;
+        if (!refillAt) continue;
+        refills.push({
+          sourcePath: 'clientGenerateResponse.33.4.2',
+          refillAt,
+          ...(mode !== undefined && mode >= 0 && mode <= 0x7fffffff ? { featureMode: mode } : {}),
+        });
+      }
+    }
+
+    if (budgets.length > MAX_PASSIVE_QUOTA_ITEMS || refills.length > MAX_PASSIVE_QUOTA_ITEMS) return undefined;
+    if (!budgets.length && !refills.length) return undefined;
+    return { observedAt, budgets, refills };
+  } catch {
+    return undefined;
+  }
 }
 
 export function decodeProcessQueryFrame(bytes: Buffer): DecodedProcessQueryFrame | null {
@@ -680,6 +954,7 @@ export function decodeProcessQueryFrame(bytes: Buffer): DecodedProcessQueryFrame
   const routingVariantId = decodeStringField(fields, 40);
   const resolvedModeCategory = decodeVarintScalar(singularField(fields, 41, 0));
   const resolvedThinkingLevel = decodeVarintScalar(singularField(fields, 42, 0));
+  const passiveQuota = decodeRobinPassiveQuota(fields);
 
   return {
     ...(text !== undefined ? { text } : {}),
@@ -694,6 +969,7 @@ export function decodeProcessQueryFrame(bytes: Buffer): DecodedProcessQueryFrame
     ...(routingVariantId ? { routingVariantId } : {}),
     ...(resolvedModeCategory !== undefined ? { resolvedModeCategory } : {}),
     ...(resolvedThinkingLevel !== undefined ? { resolvedThinkingLevel } : {}),
+    ...(passiveQuota ? { passiveQuota } : {}),
     completed,
   };
 }
@@ -918,6 +1194,7 @@ export interface StreamRobinGrpcOptions {
   nativeTemporary?: boolean;
   gzip?: boolean;
   continuation?: RobinContinuation;
+  clientInstanceId?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Optional max time to wait before initial progress (or between thought-only progress chunks) before visible text or completion arrives. Defaults to `0` (disabled) because high-reasoning Robin models may think silently without streaming thought text for over 60s on large contexts. */
@@ -1005,6 +1282,7 @@ export async function* streamRobinGrpc(options: StreamRobinGrpcOptions): AsyncGe
     nativeTemporary: options.nativeTemporary,
     gzip: options.gzip,
     continuation: options.continuation,
+    clientInstanceId: options.clientInstanceId,
   });
 
   options.signal?.throwIfAborted();

@@ -39,6 +39,7 @@ import {
   uploadRobinAttachments,
   type RobinContinuation,
   type RobinGrpcStreamSummary,
+  type RobinPassiveQuotaObservation,
   type RobinRoutingObservation,
   type RobinUploadedAttachment,
 } from './robin-grpc.ts';
@@ -97,9 +98,11 @@ export interface GatewayAuthProvider {
   isAccountCoolingDown?: (accountId: string) => boolean;
   isAccountStickyHealthy?: (accountId: string, model?: string) => boolean;
   accessTokenFor?: (accountId: string, force?: boolean, failedToken?: string) => Promise<string>;
+  clientInstanceIdFor?: (accountId: string) => string | undefined;
+  onAccountPassiveQuota?: (accountId: string, quota: RobinPassiveQuotaObservation, modeCategory?: number) => void;
   onAccountSuccess?: (accountId: string, preserveHardStatus?: boolean, attemptStartedAt?: number) => void;
   onAccountFailure?: (accountId: string, status: number | null, detail?: string) => void;
-  onAccountDowngrade?: (accountId: string, detail: string) => void;
+  onAccountDowngrade?: (accountId: string, detail: string, modeCategory?: number) => void;
 }
 
 export interface GatewayClientOptions {
@@ -220,7 +223,7 @@ const ROBIN_UPLOAD_CACHE_MAX = 32;
  * `completed: true` frame on real Robin streams. Extend the post-completion grace window only while
  * stateful session continuation is active and those IDs have not yet arrived.
  */
-const ROBIN_STATEFUL_CURSOR_GRACE_MS = 6_000;
+const ROBIN_STATEFUL_CURSOR_GRACE_MS = 15_000;
 
 /**
  * TEST-ONLY fast-cut hook, armed either by the WebUI advanced-connection toggle (process-local) or
@@ -827,6 +830,7 @@ export class GatewayClient {
     let latestR2: string | undefined;
     let latestRc: string | undefined;
 
+    const clientInstanceId = accountId ? this.options.auth?.clientInstanceIdFor?.(accountId) : undefined;
     for await (const frame of streamRobinGrpc({
       baseUrl: this.base,
       path: route,
@@ -842,6 +846,7 @@ export class GatewayClient {
       onDispatch:()=>{if(policy) policy.dispatched=true;},
       onConversationId: policy?.observe,
       gzip: policy?.gzip,
+      ...(clientInstanceId ? { clientInstanceId } : {}),
       ...(session?.plan.mode === 'continue' ? { continuation: session.plan.continuation } : {}),
       signal,
       ...streamTimeouts,
@@ -879,6 +884,9 @@ export class GatewayClient {
       }
       if (frame.turnResponseId) latestR2 = frame.turnResponseId;
       if (frame.responseId) latestRc = frame.responseId;
+      if (frame.passiveQuota && accountId) {
+        this.options.auth?.onAccountPassiveQuota?.(accountId, frame.passiveQuota, requestedMode.modeCategory);
+      }
       tracker.observeFrame(frame, Math.round(performance.now() - startedAt));
       if (policy) {
         const ready=verifiedRoute(policy.receipt,{strict});
@@ -1549,7 +1557,7 @@ export class GatewayClient {
                   );
                   this.options.auth?.onAccountSuccess?.(accountId, true, started);
                 } else if (downgradedDetail) {
-                  this.options.auth?.onAccountDowngrade?.(accountId, downgradedDetail);
+                  this.options.auth?.onAccountDowngrade?.(accountId, downgradedDetail, readRouting?.().requestedModeCategory);
                 } else {
                   this.options.auth?.onAccountSuccess?.(accountId, false, started);
                 }
@@ -1678,7 +1686,7 @@ export class GatewayClient {
               throw new GatewayError(502, 'generation', { detail: error.message });
             }
             if (!signal.aborted && !observed && error instanceof RobinDowngradeError) {
-              if (accountId) this.options.auth?.onAccountDowngrade?.(accountId, error.detail);
+              if (accountId) this.options.auth?.onAccountDowngrade?.(accountId, error.detail, readRouting?.().requestedModeCategory);
               const maxDowngradeFailovers = strict ? 1 : 2;
               const canFailoverDowngrade = allowDowngradeFailover && downgradeFailovers < maxDowngradeFailovers;
               this.options.onRobinTransientError?.({

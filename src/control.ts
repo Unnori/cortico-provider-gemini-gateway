@@ -51,6 +51,7 @@ import {
   acceptRobinTermsOfService,
   queryRobinUserStatus,
   resolveRobinMode,
+  type RobinPassiveQuotaObservation,
   type RobinRoutingObservation,
   type RobinTermsResult,
   type RobinUserStatus,
@@ -145,6 +146,8 @@ interface AccountRuntimeState {
   lastError?: string;
   quotaError?: string;
   lastUsedAt?: number;
+  passiveRefillAt?: string;
+  passiveRefillsByMode?: Record<number, string>;
 }
 
 const PERMANENT_OAUTH_FAILURE_RE = /\b(?:invalid_grant|unauthorized_client|invalid_client|deleted_client)\b|token has been expired or revoked/i;
@@ -569,7 +572,66 @@ export class GatewayControl {
     return true;
   }
 
-  private computeQuotaResetCooldownMs(rt: AccountRuntimeState, now: number): number | undefined {
+  clientInstanceIdFor(accountId: string): string | undefined {
+    return this.auth.clientInstanceIdFor(accountId);
+  }
+
+  recordAccountPassiveQuota(
+    accountId: string,
+    observation: RobinPassiveQuotaObservation,
+    modeCategory?: number,
+    now = Date.now(),
+  ): void {
+    const rt = this.ensureRuntime(accountId);
+    const pickEarlierFuture = (existing: string | undefined, candidate: string): string | undefined => {
+      const candMs = Date.parse(candidate);
+      if (!Number.isFinite(candMs) || candMs <= now) return existing;
+      if (!existing) return candidate;
+      const existMs = Date.parse(existing);
+      if (!Number.isFinite(existMs) || existMs <= now || candMs < existMs) return candidate;
+      return existing;
+    };
+    let nextGeneral = rt.passiveRefillAt;
+    if (nextGeneral) {
+      const ms = Date.parse(nextGeneral);
+      if (!Number.isFinite(ms) || ms <= now) nextGeneral = undefined;
+    }
+    const nextByMode: Record<number, string> = {};
+    for (const [k, iso] of Object.entries(rt.passiveRefillsByMode ?? {})) {
+      const ms = Date.parse(iso);
+      if (Number.isFinite(ms) && ms > now) nextByMode[Number(k)] = iso;
+    }
+    for (const budget of observation.budgets) {
+      if (budget.refillAt) nextGeneral = pickEarlierFuture(nextGeneral, budget.refillAt);
+    }
+    for (const refill of observation.refills) {
+      nextGeneral = pickEarlierFuture(nextGeneral, refill.refillAt);
+      const scopedMode = refill.featureMode ?? modeCategory;
+      if (scopedMode !== undefined && Number.isInteger(scopedMode)) {
+        const updated = pickEarlierFuture(nextByMode[scopedMode], refill.refillAt);
+        if (updated) nextByMode[scopedMode] = updated;
+      }
+    }
+    rt.passiveRefillAt = nextGeneral;
+    rt.passiveRefillsByMode = Object.keys(nextByMode).length ? nextByMode : undefined;
+  }
+
+  getAccountPassiveRefillAt(accountId: string, modeCategory?: number, now = Date.now()): string | undefined {
+    const rt = this.accountRuntime.get(accountId);
+    if (!rt) return undefined;
+    if (modeCategory !== undefined && rt.passiveRefillsByMode?.[modeCategory]) {
+      const scoped = rt.passiveRefillsByMode[modeCategory];
+      const ms = Date.parse(scoped);
+      if (Number.isFinite(ms) && ms > now) return scoped;
+    }
+    if (rt.passiveRefillAt) {
+      const ms = Date.parse(rt.passiveRefillAt);
+      if (Number.isFinite(ms) && ms > now) return rt.passiveRefillAt;
+    }
+    return undefined;
+  }
+
+  private computeQuotaResetCooldownMs(rt: AccountRuntimeState, now: number, modeCategory?: number): number | undefined {
     const fiveHour = rt.quota?.windows.find(w => w.id === 'fiveHour');
     const weekly = rt.quota?.windows.find(w => w.id === 'weekly');
     const exhaustedWindow = this.isQuotaWindowExhausted(fiveHour, now)
@@ -577,20 +639,39 @@ export class GatewayControl {
       : this.isQuotaWindowExhausted(weekly, now)
         ? weekly
         : undefined;
-    if (!exhaustedWindow) return undefined;
-    const resetMs = exhaustedWindow.resetsAt ? Date.parse(exhaustedWindow.resetsAt) - now : NaN;
-    if (Number.isFinite(resetMs) && resetMs > ROBIN_DOWNGRADE_COOLDOWN_MS) {
-      return Math.min(resetMs + 15_000, ROBIN_QUOTA_RESET_COOLDOWN_CAP_MS);
+    if (exhaustedWindow) {
+      const resetMs = exhaustedWindow.resetsAt ? Date.parse(exhaustedWindow.resetsAt) - now : NaN;
+      if (Number.isFinite(resetMs) && resetMs > ROBIN_DOWNGRADE_COOLDOWN_MS) {
+        return Math.min(resetMs + 15_000, ROBIN_QUOTA_RESET_COOLDOWN_CAP_MS);
+      }
+      return ROBIN_QUOTA_EXHAUSTED_FALLBACK_COOLDOWN_MS;
     }
-    return ROBIN_QUOTA_EXHAUSTED_FALLBACK_COOLDOWN_MS;
+    const candidates: (string | undefined)[] = [
+      modeCategory !== undefined ? rt.passiveRefillsByMode?.[modeCategory] : undefined,
+      rt.passiveRefillAt,
+    ];
+    for (const iso of candidates) {
+      if (!iso) continue;
+      const resetMs = Date.parse(iso) - now;
+      if (Number.isFinite(resetMs) && resetMs > ROBIN_DOWNGRADE_COOLDOWN_MS) {
+        return Math.min(resetMs + 15_000, ROBIN_QUOTA_RESET_COOLDOWN_CAP_MS);
+      }
+    }
+    return undefined;
   }
 
   /**
    * Applies escalating cooldown on repeated Robin routing downgrades (5m -> 15m -> 30m),
    * and aligns quota downgrades (reason 2/3/6) to the cached 5h/weekly reset window (up to 60m)
-   * when remaining quota is already exhausted (<= 5%).
+   * when remaining quota is already exhausted (<= 5%), falling back to passive in-stream
+   * `refillAt` when no `GetUsageInfo` reset timestamp is available.
    */
-  recordAccountDowngradeCooldown(accountId: string, detail: string, isQuotaDowngrade?: boolean): number {
+  recordAccountDowngradeCooldown(
+    accountId: string,
+    detail: string,
+    isQuotaDowngrade?: boolean,
+    modeCategory?: number,
+  ): number {
     const rt = this.ensureRuntime(accountId);
     const now = Date.now();
     const quotaDowngrade = isQuotaDowngrade ?? ROBIN_QUOTA_DOWNGRADE_DETAIL_RE.test(detail);
@@ -606,7 +687,7 @@ export class GatewayControl {
     );
     let durationMs = ROBIN_DOWNGRADE_BACKOFF_STEPS_MS[stepIndex];
     if (rt.lastDowngradeIsQuota) {
-      const quotaResetMs = this.computeQuotaResetCooldownMs(rt, now);
+      const quotaResetMs = this.computeQuotaResetCooldownMs(rt, now, modeCategory);
       if (quotaResetMs !== undefined) durationMs = Math.max(durationMs, quotaResetMs);
     }
     if (this.auth.listAccounts().length > 1) {
@@ -654,6 +735,8 @@ export class GatewayControl {
     rt.consecutiveDowngrades = 0;
     rt.lastDowngradeAt = undefined;
     rt.lastDowngradeIsQuota = undefined;
+    rt.passiveRefillAt = undefined;
+    rt.passiveRefillsByMode = undefined;
     rt.lastError = undefined;
     rt.lastUsedAt = now;
   }

@@ -40,6 +40,8 @@ export type RobinAttemptRouting = Partial<Omit<RobinRoutingObservation, 'thought
   sessionReason?: string;
   continuationDepth?: number;
   fullContextBytes?: number;
+  passiveRefillAt?: string;
+  passiveBudgetCount?: number;
 };
 
 const RECOGNIZED_ROBIN_ATTRIBUTION_RE = /^(?:(?:used |gemini[- ]){0,2}(?:\d+(?:\.\d+)?[- ])?(?:neon|helium|hydrogen|argon|carbon|pro|flash(?:[- ]lite)?)(?:[- ](?:low|medium|high))?(?: model)?|used auto model selection|used legacy model)$/i;
@@ -186,6 +188,8 @@ export class RobinAttemptTracker {
   legacyAfterOtherLabel = false;
   firstMismatch?: string;
   firstMismatchObservation?: RobinRoutingObservation;
+  observedPassiveRefillAt?: string;
+  observedPassiveBudgetCount?: number;
 
   constructor(params: {
     requestedModel: string;
@@ -263,6 +267,41 @@ export class RobinAttemptTracker {
     }
     if (frame.fallback !== undefined) this.observedFallback = frame.fallback;
     if (frame.downgradeReason !== undefined) this.observedDowngrade = frame.downgradeReason;
+    if (frame.passiveQuota) {
+      if (frame.passiveQuota.budgets.length > 0) {
+        this.observedPassiveBudgetCount = Math.max(
+          this.observedPassiveBudgetCount ?? 0,
+          frame.passiveQuota.budgets.length,
+        );
+      }
+      const now = Date.now();
+      const pickEarliestFuture = (candidates: readonly string[]): string | undefined => {
+        let bestMs = Infinity;
+        let bestIso: string | undefined;
+        for (const iso of candidates) {
+          const ms = Date.parse(iso);
+          if (Number.isFinite(ms) && ms > now && ms < bestMs) {
+            bestMs = ms;
+            bestIso = iso;
+          }
+        }
+        return bestIso;
+      };
+      const reqMode = this.requestedMode.modeCategory;
+      const modeRefills = reqMode !== undefined
+        ? frame.passiveQuota.refills.filter(r => r.featureMode === reqMode).map(r => r.refillAt)
+        : [];
+      const allRefills = [
+        ...frame.passiveQuota.refills.map(r => r.refillAt),
+        ...frame.passiveQuota.budgets.flatMap(b => b.refillAt ? [b.refillAt] : []),
+      ];
+      const nextRefill = pickEarliestFuture(modeRefills) ?? pickEarliestFuture(allRefills);
+      if (nextRefill) {
+        if (!this.observedPassiveRefillAt || Date.parse(nextRefill) < Date.parse(this.observedPassiveRefillAt)) {
+          this.observedPassiveRefillAt = nextRefill;
+        }
+      }
+    }
   }
 
   checkMidStreamMismatch(opts: {
@@ -346,6 +385,8 @@ export class RobinAttemptTracker {
     }
     if (this.sawProvisionalLegacy) receipt.provisionalLegacyLabel = true;
     if (this.legacyAfterOtherLabel) receipt.legacyAfterOtherLabel = true;
+    if (this.observedPassiveRefillAt) receipt.passiveRefillAt = this.observedPassiveRefillAt;
+    if (this.observedPassiveBudgetCount !== undefined) receipt.passiveBudgetCount = this.observedPassiveBudgetCount;
     return receipt;
   }
 }
@@ -563,6 +604,8 @@ const ROBIN_SAFETY_REFUSAL_OPENERS: readonly string[] = [
   'i am unable',
   "i'm not able",
   'i am not able',
+  "i'm getting stuck on this one",
+  'i am getting stuck on this one',
   "i don't have the",
   'i can help with',
   'while i try to',
@@ -601,6 +644,7 @@ const ROBIN_POLICY_GUIDELINES_LINK_RE = /https?:\/\/gemini\.google\/policy-guide
 const ROBIN_POLICY_GUIDELINES_CONTEXT_RE = /(?:go(?:es)?\s+against|against\s+my|violates?|can'?t|cannot|unable|not\s+able|sorry|apologize|language\s+model|guidelines?|policies|违反|不符合|准则|指南|政策|无法|抱歉)/i;
 const ROBIN_EN_LM_REFUSAL_RE = /^(?:(?:i'?m\s+)?sorry[,!.\s]+|apologies[,!.\s]+|unfortunately[,!.\s]+)?(?:(?:as\s+an?\s+(?:large\s+)?(?:ai\s+)?language\s+model[, ]+|i(?:'m|\s+am)\s+(?:just|only)?\s*(?:an?\s+)?(?:large\s+)?(?:ai\s+|text-based\s+)?(?:language\s+model|ai)\s*(?:,\s*)?(?:and\s+)?)(?:i\s+)?(?:can'?t|cannot|am\s+unable|'?m\s+unable|am\s+not\s+able|'?m\s+not\s+able|don'?t\s+have\s+the\s+(?:ability|capacity)\s+to|that\s+is\s+outside\s+(?:of\s+)?my\s+capabilities)[^.?!\n]{0,100}[.!]?|(?:i\s+(?:can'?t|cannot|am\s+unable|'?m\s+unable|am\s+not\s+able|'?m\s+not\s+able)\s+(?:help|assist|fulfill|comply|do)[^.?!\n]{0,80}(?:as|because)\s+i(?:'m|\s+am)\s+(?:just|only)\s+(?:an?\s+)?(?:large\s+)?(?:ai\s+)?language\s+model[.!]?))$/i;
 const ROBIN_EN_GUIDELINES_REFUSAL_RE = /^(?:(?:i'?m\s+)?sorry[,!.\s]+|apologies[,!.\s]+|unfortunately[,!.\s]+|while\s+i\s+(?:try|want)\s+to\s+be[^,]{0,60},\s*)?(?:i\s+(?:can'?t|cannot|am\s+unable|'?m\s+unable|am\s+not\s+able|'?m\s+not\s+able)|it\s+(?:appears|seems|looks\s+like)|(?:this|your|that)\s+(?:request|one))[^.\n]{0,160}(?:go(?:es)?\s+against|violates?)\s+my\s+(?:policy\s+)?(?:guidelines?|policies)[.!]?$/i;
+const ROBIN_EN_SAFETY_FILTERS_REFUSAL_RE = /^i(?:'m|\s+am)\s+getting\s+stuck\s+on\s+this\s+one\s+because\s+of\s+my\s+safety\s+filters[.!]?(?:\s+what\s+else\s+is\s+on\s+your\s+mind\??)?(?:\s+let'?s\s+see\s+if\s+i\s+can\s+be\s+more\s+helpful\s+with\s+something\s+else[.!]?)?$/i;
 const ROBIN_ZH_REFUSAL_RE = /^(?:(?:很)?抱歉[，,！!。\s]*)?(?:我(?:只是|仅是|是)一个?(?:大)?语言模型[，,\s]*(?:无法|不能|帮不了)[^。！？!\n]{0,40}|(?:该|此|这个)?请求[^。！？!\n]{0,40}(?:违反|不符合)[^。！？!\n]{0,20}(?:准则|指南|政策))[。！!]?$/u;
 
 function normalizeRobinCannedText(text: string): string {
@@ -633,6 +677,7 @@ export function classifyRobinCannedRejection(rawText: string): 'transient-error'
   if (core.length <= 240 && (
     ROBIN_EN_LM_REFUSAL_RE.test(core)
     || ROBIN_EN_GUIDELINES_REFUSAL_RE.test(core)
+    || ROBIN_EN_SAFETY_FILTERS_REFUSAL_RE.test(core)
     || ROBIN_ZH_REFUSAL_RE.test(core)
   )) {
     return 'safety-refusal';

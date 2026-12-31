@@ -414,18 +414,52 @@ var modelSettingsPanel = {
       });
       return next;
     }
+    function isHostImageSelect(el) {
+      if (el.tagName.toLowerCase() !== "select") return false;
+      const select = el;
+      const rawOptions = select.options ? Array.from(select.options) : Array.from(select.children ?? []).filter((child) => child.tagName?.toLowerCase() === "option");
+      return rawOptions.length === 2 && rawOptions[0]?.value === "true" && rawOptions[1]?.value === "false";
+    }
+    function readHostImageControl(ctrl) {
+      return ctrl.tagName.toLowerCase() === "select" ? ctrl.value === "true" : ctrl.checked;
+    }
+    function writeHostImageControl(ctrl, enabled) {
+      if (ctrl.tagName.toLowerCase() === "select") {
+        const next = String(enabled);
+        if (ctrl.value === next) return false;
+        ctrl.value = next;
+        return true;
+      }
+      const checkbox = ctrl;
+      if (checkbox.checked === enabled) return false;
+      checkbox.checked = enabled;
+      return true;
+    }
     function findHostControls() {
       const flow = ctx.root.closest(".connection-flow");
-      if (!flow) return { modelFoldBody: null, hostImageSwitch: null, hostModelInput: null };
-      const hostImageSwitch = flow.querySelector(
+      if (!flow) return { modelFoldBody: null, hostImageControl: null, hostModelInput: null };
+      let hostImageControl = flow.querySelector(
         ':scope > .connection-step > .connection-section > .foldbody > .connection-toggle input.connection-switch[type="checkbox"]'
       );
-      const imageFoldBody = hostImageSwitch?.closest(".foldbody") ?? null;
+      if (!hostImageControl) {
+        const candidateSelects = flow.querySelectorAll(
+          ":scope > .connection-step > .connection-section > .foldbody > .fieldrow select, :scope > .connection-step > .connection-section > .foldbody > .connection-field select, :scope > .connection-step > .connection-section > .foldbody > label select"
+        );
+        for (const sel of candidateSelects) {
+          if (isHostImageSelect(sel)) {
+            hostImageControl = sel;
+            break;
+          }
+        }
+      }
+      const hostImageRow = hostImageControl?.closest(".connection-field") ?? hostImageControl?.closest(".fieldrow") ?? hostImageControl?.closest(".connection-toggle") ?? hostImageControl?.closest("label");
+      if (hostImageRow?.dataset) hostImageRow.dataset.ggwHostImage = "1";
+      const imageFoldBody = hostImageControl?.closest(".foldbody") ?? null;
       const hostModelInput = imageFoldBody ? imageFoldBody.querySelector(':scope > .connection-field input[type="text"]') : flow.querySelector(
         ':scope > .connection-step > .connection-section > .foldbody > .connection-field input[type="text"]'
       );
       const modelFoldBody = imageFoldBody ?? hostModelInput?.closest(".foldbody") ?? null;
-      return { modelFoldBody, hostImageSwitch, hostModelInput };
+      return { modelFoldBody, hostImageControl, hostModelInput };
     }
     function scheduleHostRefresh(delayMs) {
       if (syncingHostModel || ctx.signal.aborted) return;
@@ -535,24 +569,23 @@ var modelSettingsPanel = {
       }
     }
     function syncHostImageSwitch(enabled, notifyDraft = true) {
-      const { hostImageSwitch } = findHostControls();
-      if (!hostImageSwitch || hostImageSwitch.checked === enabled) return;
+      const { hostImageControl } = findHostControls();
+      if (!hostImageControl || !writeHostImageControl(hostImageControl, enabled)) return;
       syncingHostSwitch = true;
       try {
-        hostImageSwitch.checked = enabled;
-        if (notifyDraft) hostImageSwitch.dispatchEvent(new Event("change"));
+        if (notifyDraft) hostImageControl.dispatchEvent(new Event("change"));
       } finally {
         syncingHostSwitch = false;
       }
     }
     function bindHostControls() {
-      const { modelFoldBody, hostImageSwitch, hostModelInput } = findHostControls();
+      const { modelFoldBody, hostImageControl, hostModelInput } = findHostControls();
       enhanceHostModelBlock(modelFoldBody);
-      if (hostImageSwitch && !boundHostElements.has(hostImageSwitch)) {
-        boundHostElements.add(hostImageSwitch);
-        hostImageSwitch.addEventListener("change", () => {
+      if (hostImageControl && !boundHostElements.has(hostImageControl)) {
+        boundHostElements.add(hostImageControl);
+        hostImageControl.addEventListener("change", () => {
           if (syncingHostSwitch || ctx.signal.aborted) return;
-          const desired = hostImageSwitch.checked;
+          const desired = readHostImageControl(hostImageControl);
           const currentEnabled = Boolean(state?.inputs.find((item) => item.kind === "image")?.enabled);
           if (state && desired !== currentEnabled) {
             void saveImageFromHost(desired);

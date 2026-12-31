@@ -9,13 +9,15 @@ import type { GeminiRequest } from './shim.ts';
 import { record } from './state.ts';
 
 export const ROBIN_SESSION_MAX_ENTRIES = 16;
-export const ROBIN_SESSION_IDLE_TTL_MS = 30 * 60_000;
+export const ROBIN_SESSION_IDLE_TTL_MS = 60 * 60_000;
+export const ROBIN_SESSION_MAX_AGE_MS = 180 * 60_000;
 export const ROBIN_SESSION_MAX_DEPTH = 25;
 export const ROBIN_SESSION_MAX_IMAGES = 4;
 
 export type RobinSessionColdReason =
   | 'no-cursor'
   | 'ttl-expired'
+  | 'max-age-expired'
   | 'depth-limit'
   | 'media-limit'
   | 'model-changed'
@@ -62,6 +64,7 @@ export interface RobinSessionCursor {
   turnDepth: number;
   /** Cumulative image attachments already sent into this temporary Robin conversation. */
   cumulativeImages: number;
+  createdAt: number;
   lastUsedAt: number;
 }
 
@@ -307,12 +310,14 @@ export class RobinSessionCache {
   private readonly cursors = new Map<string, RobinSessionCursor>();
   private readonly maxEntries: number;
   private readonly idleTtlMs: number;
+  private readonly maxAgeMs: number;
   private readonly maxDepth: number;
   private readonly maxImages: number;
 
-  constructor(options?: { maxEntries?: number; idleTtlMs?: number; maxDepth?: number; maxImages?: number }) {
+  constructor(options?: { maxEntries?: number; idleTtlMs?: number; maxAgeMs?: number; maxDepth?: number; maxImages?: number }) {
     this.maxEntries = options?.maxEntries ?? ROBIN_SESSION_MAX_ENTRIES;
     this.idleTtlMs = options?.idleTtlMs ?? ROBIN_SESSION_IDLE_TTL_MS;
+    this.maxAgeMs = options?.maxAgeMs ?? ROBIN_SESSION_MAX_AGE_MS;
     this.maxDepth = options?.maxDepth ?? ROBIN_SESSION_MAX_DEPTH;
     this.maxImages = options?.maxImages ?? ROBIN_SESSION_MAX_IMAGES;
   }
@@ -323,7 +328,7 @@ export class RobinSessionCache {
 
   private pruneExpired(now: number): void {
     for (const [k, cursor] of this.cursors) {
-      if (now - cursor.lastUsedAt > this.idleTtlMs) {
+      if (now - cursor.lastUsedAt > this.idleTtlMs || now - cursor.createdAt > this.maxAgeMs) {
         this.drop(k);
       }
     }
@@ -342,6 +347,7 @@ export class RobinSessionCache {
     now: number,
   ): { ok: true; deltaStartIndex: number } | { ok: false; reason: RobinSessionColdReason } {
     if (now - cursor.lastUsedAt > this.idleTtlMs) return { ok: false, reason: 'ttl-expired' };
+    if (now - cursor.createdAt > this.maxAgeMs) return { ok: false, reason: 'max-age-expired' };
     if (cursor.turnDepth >= this.maxDepth) return { ok: false, reason: 'depth-limit' };
     if (cursor.cumulativeImages >= this.maxImages) return { ok: false, reason: 'media-limit' };
     if (cursor.model !== model) return { ok: false, reason: 'model-changed' };
@@ -444,6 +450,12 @@ export class RobinSessionCache {
     const now = input.now ?? Date.now();
     const cacheKey = this.key(input.sessionKey, input.accountId);
     const syncedDialogCount = input.dialogHashes.length;
+    const existing = this.cursors.get(cacheKey);
+    const createdAt = existing
+      && existing.accountId === input.accountId
+      && existing.conversationId === input.continuation.conversationId
+      ? existing.createdAt
+      : now;
     const cursor: RobinSessionCursor = {
       sessionKey: input.sessionKey,
       accountId: input.accountId,
@@ -460,9 +472,10 @@ export class RobinSessionCache {
       expectedAssistantHash: input.expectedAssistantHash,
       turnDepth: (input.previousDepth ?? 0) + 1,
       cumulativeImages: (input.previousImages ?? 0) + (input.turnImages ?? 0),
+      createdAt,
       lastUsedAt: now,
     };
-    if (this.cursors.get(cacheKey)?.conversationId !== cursor.conversationId) this.drop(cacheKey);
+    if (existing?.conversationId !== cursor.conversationId) this.drop(cacheKey);
     else this.cursors.delete(cacheKey);
     this.cursors.set(cacheKey, cursor);
     this.pruneExpired(now);

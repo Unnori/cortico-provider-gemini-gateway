@@ -929,11 +929,11 @@ describe('Robin stateful temporary-session continuation', () => {
   });
 
   it('hardens long tool chains: skips cursor commit on malformed JSON repair, enforces 25-turn depth cap, and rotates cold at 4 cumulative images', async () => {
-    expect(ROBIN_SESSION_IDLE_TTL_MS).toBe(30 * 60_000);
+    expect(ROBIN_SESSION_IDLE_TTL_MS).toBe(60 * 60_000);
     expect(ROBIN_SESSION_MAX_DEPTH).toBe(25);
     expect(ROBIN_SESSION_MAX_IMAGES).toBe(4);
 
-    // 0) Default 30m idle TTL keeps cursor warm at 25m and expires cleanly past 30m.
+    // 0) Default 60m idle TTL keeps cursor warm at 45m and expires cleanly past 60m.
     const ttlCache = new RobinSessionCache();
     const baseNow = 1_700_000_000_000;
     ttlCache.commit({
@@ -960,8 +960,8 @@ describe('Robin stateful temporary-session continuation', () => {
       fullContextEstTokens: 1000,
       fullContextBytes: 4000,
     };
-    expect(ttlCache.plan(ttlDesc, 'acct-a', 'gemini-4-neon', 2, { now: baseNow + 25 * 60_000 }).mode).toBe('continue');
-    expect(ttlCache.plan(ttlDesc, 'acct-a', 'gemini-4-neon', 2, { now: baseNow + 30 * 60_000 + 1_000 })).toMatchObject({
+    expect(ttlCache.plan(ttlDesc, 'acct-a', 'gemini-4-neon', 2, { now: baseNow + 45 * 60_000 }).mode).toBe('continue');
+    expect(ttlCache.plan(ttlDesc, 'acct-a', 'gemini-4-neon', 2, { now: baseNow + 60 * 60_000 + 1_000 })).toMatchObject({
       mode: 'cold',
       reason: 'ttl-expired',
     });

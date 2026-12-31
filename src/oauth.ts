@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import { join } from 'node:path';
@@ -34,6 +34,7 @@ interface StoredAccountTokens extends StoredTokens {
   termsStatus: AccountTermsStatus;
   termsVersion?: number;
   termsAcceptedAt?: string;
+  clientInstanceId?: string;
 }
 
 interface StoredAccountsState {
@@ -246,6 +247,8 @@ export class DesktopOAuth {
     const termsAcceptedAt = typeof item.termsAcceptedAt === 'string' && item.termsAcceptedAt.trim()
       ? item.termsAcceptedAt
       : undefined;
+    const rawInstanceId = typeof item.clientInstanceId === 'string' ? item.clientInstanceId.trim() : '';
+    const clientInstanceId = /^[a-zA-Z0-9-]{8,64}$/.test(rawInstanceId) ? rawInstanceId : undefined;
     return {
       id: item.id,
       profile: this.profile,
@@ -257,6 +260,7 @@ export class DesktopOAuth {
       termsStatus,
       ...(termsVersion !== undefined ? { termsVersion } : {}),
       ...(termsAcceptedAt ? { termsAcceptedAt } : {}),
+      ...(clientInstanceId ? { clientInstanceId } : {}),
     };
   }
 
@@ -325,6 +329,7 @@ export class DesktopOAuth {
         termsStatus: a.termsStatus,
         ...(a.termsVersion !== undefined ? { termsVersion: a.termsVersion } : {}),
         ...(a.termsAcceptedAt ? { termsAcceptedAt: a.termsAcceptedAt } : {}),
+        ...(a.clientInstanceId ? { clientInstanceId: a.clientInstanceId } : {}),
       })),
     });
     const primary = accounts.find(a => a.id === resolvedPrimary) ?? accounts[0];
@@ -357,6 +362,19 @@ export class DesktopOAuth {
 
   primaryAccountId(): string | undefined {
     return this.readStore().primaryId;
+  }
+
+  clientInstanceIdFor(accountId: string): string | undefined {
+    const store = this.readStore();
+    const idx = store.accounts.findIndex(a => a.id === accountId);
+    if (idx < 0) return undefined;
+    const current = store.accounts[idx];
+    if (current.clientInstanceId) return current.clientInstanceId;
+    const generated = randomUUID();
+    const nextAccounts = [...store.accounts];
+    nextAccounts[idx] = { ...current, clientInstanceId: generated };
+    this.writeStore(store.primaryId, nextAccounts);
+    return generated;
   }
 
   status(options: { revealEmail?: boolean } = {}): OAuthStatus {
@@ -525,6 +543,7 @@ export class DesktopOAuth {
         refreshToken,
         expiresAt,
         ...(fetchedEmail ? { email: fetchedEmail } : {}),
+        clientInstanceId: latest.clientInstanceId ?? randomUUID(),
       };
       accounts[idx] = updated;
       nextPrimary ??= updated.id;
@@ -543,6 +562,7 @@ export class DesktopOAuth {
           refreshToken,
           expiresAt,
           ...(fetchedEmail ? { email: fetchedEmail } : {}),
+          clientInstanceId: existing.clientInstanceId ?? randomUUID(),
         };
         nextPrimary ??= existing.id;
         updatedAccountId = existing.id;
@@ -556,6 +576,7 @@ export class DesktopOAuth {
           ...(fetchedEmail ? { email: fetchedEmail } : {}),
           addedAt: new Date().toISOString(),
           termsStatus: 'pending',
+          clientInstanceId: randomUUID(),
         };
         accounts.push(newAccount);
         nextPrimary ??= newAccount.id;
